@@ -7,9 +7,8 @@ Write Soroban smart contracts in **TypeScript**, deploy **auditable Rust**.
 Stellar toolchain. The deployed contract is a regular Soroban contract: same spec, same auth model,
 same storage semantics, same bindings.
 
-> **Status:** Day 2. `tsoroban build` compiles the TypeScript subset to Rust and builds the wasm
-> with the official Stellar toolchain. The three examples build (`counter` 974 B, `token` 3,254 B,
-> `escrow` 3,899 B) and run on Stellar testnet; `deploy` and the demo land next.
+> **Status:** Day 3. `tsoroban check`, `tsoroban build` and `tsoroban deploy` work end to end; the
+> three examples are built and deployed to Stellar testnet by the scripts in this repository.
 
 ## Why
 
@@ -32,10 +31,35 @@ npm ci
 npm test          # builds with tsc and runs the test suite (node:test)
 node dist/src/cli.js --help
 
-node dist/src/cli.js check examples/token/token.ts          # validate a contract
-node dist/src/cli.js build examples/token/token.ts --out out  # emit Rust and build the wasm
-bash scripts/verify-examples.sh                             # build all three examples
+# validate, compile and deploy one contract
+node dist/src/cli.js check examples/token/token.ts
+node dist/src/cli.js build examples/token/token.ts --out out
+node dist/src/cli.js deploy examples/token/token.ts --out out --network testnet --source dev \
+  --alias my-token -- --admin G... --decimals 7 --name "Demo" --symbol DMO
+
+# or run everything: all examples
+bash scripts/verify-examples.sh    # build all three examples, check the wasm artifacts
+bash scripts/deploy-examples.sh    # deploy to testnet and smoke test each contract
 ```
+
+## Verified testnet deployments
+
+Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on Stellar testnet
+(Protocol 30, `soroban-sdk` 30.1.0):
+
+| Contract | Source | Wasm | sha256 | Contract ID |
+|---|---|---|---|---|
+| Counter | `examples/counter/counter.ts` | 974 B | `9cc55c85b19ad073ae45f00082e93c7509a92808dbc43b4f8d076f370b23318e` | `CC5NLOABNJ6WCMHQSYETIVZETG4JH5ZL42BSYF2N4DZ3FIL2C6FQH5RQ` |
+| Token | `examples/token/token.ts` | 3,254 B | `3c279114d7189ff4786b2db5f093114e526450ccb664165ea64f1a1ea2952cca` | `CDZYJBQ7GAFG4IQBCOE2GM2ETCL4KUA6FBWY4Z5GHUSZTQIKRXHSYLN2` |
+| Escrow | `examples/escrow/escrow.ts` | 3,899 B | `5e5ecb7164a5a9970fa5d5cc7909fbe13d1b2b014476d91af1336812b2d14d1d` | `CDAVEWWMH3ZRTP2T2Z4IOMS5NPNQ4EGHWICMLTNEV2K43ED43J726JRL` |
+
+An open escrow funded with 250,000 TSO (token above) is left for inspection:
+`CBCS7TKWTDCALUFVQQO7JQZYQAUDWPQQ3JXQKBYIRFKUAIO2MGK6UCXC`.
+
+The flow that was exercised on testnet: `mint` → `balance` → `transfer` (and
+`Error(Contract, #2)` on insufficient balance, `Error(Auth, InvalidAction)` without the owner's
+signature), plus `fund` → `release` on the escrow (`#4 TooEarly` and `#3 AlreadyReleased` on the
+error paths).
 
 ## Layout
 
@@ -52,6 +76,7 @@ src/
     check.ts        parse -> validate -> IR pipeline behind `tsoroban check`
     emit-rust.ts    IR -> soroban-sdk Rust, clone pass, line map, project scaffolding
     build.ts        writes the cargo project and runs `stellar contract build`
+    deploy.ts       runs `stellar contract deploy` and parses the contract id
   runtime/
     tsoroban.d.ts   ambient types for your editor (Address, Map, i128, builtins)
 examples/
@@ -60,6 +85,7 @@ docs/
   language.md       the accepted TypeScript subset, the Rust mapping, diagnostics
 scripts/
   verify-examples.sh  builds all examples and checks the wasm artifacts
+  deploy-examples.sh  deploys the examples to testnet and smoke tests them
 tests/
   *.test.ts         node:test suites, compiled alongside src
   expected/*.rs     golden Rust output for the three examples
@@ -67,8 +93,8 @@ tests/
 
 ## Roadmap
 
-1. **v0.1.0** — `check` and `build` (done), `deploy` and the testnet verification of
-   `counter`, `token` and `escrow` (Day 3).
+1. **v0.1.0** — `check`, `build` and `deploy` (done); working on the demo and the submission
+   package for Stellar Hacks: Full Orbit.
 2. Structs and enums end to end, cross-contract clients, generated Rust tests.
 3. Agent tooling: a skill and an MCP server so coding agents can write, check and deploy contracts.
 

@@ -4,6 +4,7 @@ import { relative } from "node:path";
 import { parseArgs, UsageError } from "./args.js";
 import { buildContract } from "./compiler/build.js";
 import { checkSource } from "./compiler/check.js";
+import { deployContract } from "./compiler/deploy.js";
 import { formatDiagnostic, hasErrors } from "./diagnostics.js";
 import { VERSION } from "./version.js";
 
@@ -71,6 +72,49 @@ export function runBuild(file: string, flags: Record<string, string | boolean>):
   return 0;
 }
 
+export function runDeploy(
+  file: string,
+  flags: Record<string, string | boolean>,
+  passthrough: string[],
+): number {
+  const network = flags["network"];
+  if (typeof network !== "string") {
+    console.error("tsoroban: 'deploy' needs --network <testnet|mainnet|futurenet|localnet>");
+    return 2;
+  }
+  const source = flags["source"];
+  if (typeof source !== "string") {
+    console.error("tsoroban: 'deploy' needs --source <identity>");
+    return 2;
+  }
+  const sourceCode = readSource(file);
+  if (sourceCode === undefined) return 1;
+  const outRoot = typeof flags["out"] === "string" ? flags["out"] : "out";
+  const alias = typeof flags["alias"] === "string" ? flags["alias"] : undefined;
+  const outcome = deployContract(sourceCode, file, {
+    outRoot,
+    network,
+    source,
+    ...(alias ? { alias } : {}),
+    ctorArgs: passthrough,
+  });
+  for (const diagnostic of outcome.diagnostics) {
+    console.error(formatDiagnostic(diagnostic));
+  }
+  if (flags["print-rust"] === true && outcome.rust) {
+    console.log(outcome.rust);
+  }
+  if (!outcome.ok) {
+    if (outcome.toolOutput) console.error(outcome.toolOutput);
+    return 1;
+  }
+  const wasmPath = outcome.wasmPath ? relative(process.cwd(), outcome.wasmPath) : "";
+  console.log(`wasm: ${wasmPath} (${outcome.wasmSize} bytes)`);
+  console.log(`hash: ${outcome.wasmHash}`);
+  console.log(`contract: ${outcome.contractId}`);
+  return 0;
+}
+
 export function main(argv: string[]): number {
   let parsed;
   try {
@@ -94,6 +138,8 @@ export function main(argv: string[]): number {
       return runCheck(parsed.file as string);
     case "build":
       return runBuild(parsed.file as string, parsed.flags);
+    case "deploy":
+      return runDeploy(parsed.file as string, parsed.flags, parsed.passthrough);
     default:
       console.error(
         `tsoroban: the '${parsed.action}' command is not implemented yet (day 2-4 of the build schedule)`,

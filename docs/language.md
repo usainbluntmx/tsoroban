@@ -129,3 +129,16 @@ Format: `file:line:col TSB### message`.
 | TSB015 | Duplicate name (type, field, method, parameter, local, variant) |
 | TSB016 | Invalid `@error` value (missing, zero, duplicate, non-integer) |
 | TSB100 | Warning: state-writing method with an `Address` parameter never calls `requireAuth()` |
+
+## CLI
+
+```bash
+tsoroban check <file.ts>                       # validate, print diagnostics, "ok"
+tsoroban build <file.ts> [--out dir]           # emit Rust, build the wasm, print wasm path/size/sha256
+tsoroban deploy <file.ts> --network <net> --source <identity> [--alias name] [-- <ctor args>]
+tsoroban build <file.ts> --print-rust          # also print the generated Rust
+```
+
+Exit codes: `0` success, `1` diagnostics or tool failure (message on stderr), `2` usage error.
+`deploy` requires `--network` (`testnet`, `mainnet`, `futurenet`, `localnet`) and `--source`; the
+constructor arguments go after `--`, exactly like `stellar contract deploy`.

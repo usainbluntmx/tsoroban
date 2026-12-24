@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Deploys the three examples to a Stellar network with `tsoroban deploy` and runs a smoke test
+# on each one. Requires: npm deps, Rust stable with wasm32v1-none, and the stellar CLI on PATH.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+NETWORK="${NETWORK:-testnet}"
+OUT="${OUT_DIR:-out}"
+DEPLOYER="${DEPLOYER:-dev}"
+SELLER="${SELLER:-alice}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/tsoroban-target}"
+
+npm run build >/dev/null
+
+ensure_key() {
+  local alias="$1"
+  if ! stellar keys address "$alias" >/dev/null 2>&1; then
+    stellar keys generate "$alias" --network "$NETWORK" --fund >/dev/null
+  fi
+}
+
+ensure_key "$DEPLOYER"
+ensure_key "$SELLER"
+
+DEPLOYER_ADDR=$(stellar keys address "$DEPLOYER")
+SELLER_ADDR=$(stellar keys address "$SELLER")
+
+deploy() {
+  local file="$1" alias="$2"
+  shift 2
+  node dist/src/cli.js deploy "$file" --out "$OUT" --network "$NETWORK" --source "$DEPLOYER" --alias "$alias" -- "$@" \
+    | sed -n 's/^contract: //p'
+}
+
+invoke() {
+  local id="$1"
+  shift
+  stellar contract invoke --id "$id" --network "$NETWORK" --source "$DEPLOYER" "$@"
+}
+
+echo "== counter"
+COUNTER_ID=$(deploy examples/counter/counter.ts tso-counter)
+echo "counter: $COUNTER_ID"
+invoke tso-counter --send=yes -- increment >/dev/null
+COUNTER_VALUE=$(invoke tso-counter -- value 2>/dev/null | tail -1 | tr -d '"')
+echo "counter value: $COUNTER_VALUE"
+test "$COUNTER_VALUE" = "1"
+
+echo "== token"
+TOKEN_ID=$(deploy examples/token/token.ts tso-token \
+  --admin "$DEPLOYER_ADDR" --decimals 7 --name "Tsoroban Token" --symbol TSO)
+echo "token: $TOKEN_ID"
+invoke tso-token --send=yes -- mint --to "$DEPLOYER_ADDR" --amount 10000000 >/dev/null
+BALANCE=$(invoke tso-token -- balance --owner "$DEPLOYER_ADDR" 2>/dev/null | tail -1 | tr -d '"')
+echo "token balance: $BALANCE"
+test "$BALANCE" = "10000000"
+
+echo "== escrow"
+DEADLINE=$(($(date +%s) + 86400))
+ESCROW_ID=$(deploy examples/escrow/escrow.ts tso-escrow \
+  --buyer "$DEPLOYER_ADDR" --seller "$SELLER_ADDR" --token "$TOKEN_ID" \
+  --amount 1000000 --deadline "$DEADLINE")
+echo "escrow: $ESCROW_ID"
+invoke tso-escrow --send=yes -- fund >/dev/null
+ESCROW_BALANCE=$(invoke tso-token -- balance --owner "$ESCROW_ID" 2>/dev/null | tail -1 | tr -d '"')
+echo "escrow token balance after fund: $ESCROW_BALANCE"
+test "$ESCROW_BALANCE" = "1000000"
+invoke tso-escrow --send=yes -- release >/dev/null
+ESCROW_BALANCE=$(invoke tso-token -- balance --owner "$ESCROW_ID" 2>/dev/null | tail -1 | tr -d '"')
+echo "escrow token balance after release: $ESCROW_BALANCE"
+test "$ESCROW_BALANCE" = "0"
+
+echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID"

@@ -61,10 +61,17 @@ describe("cli", () => {
     assert.equal(result.stdout, "");
   });
 
-  it("reports that deploy is not implemented yet and exits 1", () => {
-    const result = runCli(["deploy", "examples/token/token.ts", "--network", "testnet", "--source", "dev"]);
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /'deploy' command is not implemented yet/);
+  it("requires --network for deploy", () => {
+    const result = runCli(["deploy", "examples/token/token.ts", "--source", "dev"]);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /'deploy' needs --network/);
+  });
+
+  it("requires --source for deploy", () => {
+    const result = runCli(["deploy", "examples/token/token.ts", "--network", "testnet"]);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /'deploy' needs --source/);
   });
 
   it("ships an executable bin entry that exists after build", () => {
