@@ -17,5 +17,5 @@
     "sourceMap": true
   },
   "include": ["src/**/*.ts", "tests/**/*.ts"],
-  "exclude": ["node_modules", "dist", "out", "examples"]
+  "exclude": ["node_modules", "dist", "out", "examples", "src/runtime"]
 }

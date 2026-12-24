@@ -1,0 +1,203 @@
+import type { Durability, TypeRef } from "./types.js";
+
+export interface Position {
+  line: number;
+  col: number;
+}
+
+// ---------- expressions ----------
+
+export interface NumberLiteral extends Position {
+  kind: "number";
+  raw: string;
+  isBigInt: boolean;
+}
+
+export interface BoolLiteral extends Position {
+  kind: "bool";
+  value: boolean;
+}
+
+export interface Ident extends Position {
+  kind: "ident";
+  name: string;
+}
+
+export interface ThisExpr extends Position {
+  kind: "this";
+}
+
+export interface PropAccess extends Position {
+  kind: "prop";
+  object: Expr;
+  name: string;
+}
+
+export interface CallExpr extends Position {
+  kind: "call";
+  callee: Expr;
+  args: Expr[];
+}
+
+export interface BinaryExpr extends Position {
+  kind: "binary";
+  op: string;
+  left: Expr;
+  right: Expr;
+}
+
+export interface NullishExpr extends Position {
+  kind: "nullish";
+  left: Expr;
+  right: Expr;
+}
+
+export interface UnaryExpr extends Position {
+  kind: "unary";
+  op: "!" | "-";
+  operand: Expr;
+}
+
+export interface ObjectExpr extends Position {
+  kind: "object";
+  props: { name: string; value: Expr }[];
+}
+
+export interface ErrorRef extends Position {
+  kind: "errorRef";
+  variant: string;
+}
+
+export type Expr =
+  | NumberLiteral
+  | BoolLiteral
+  | Ident
+  | ThisExpr
+  | PropAccess
+  | CallExpr
+  | BinaryExpr
+  | NullishExpr
+  | UnaryExpr
+  | ObjectExpr
+  | ErrorRef;
+
+// ---------- statements ----------
+
+export interface VarDecl extends Position {
+  kind: "var";
+  name: string;
+  isConst: boolean;
+  type: TypeRef;
+  init: Expr;
+}
+
+export type AssignTarget =
+  | { kind: "state"; name: string }
+  | { kind: "local"; name: string };
+
+export interface AssignStmt extends Position {
+  kind: "assign";
+  target: AssignTarget;
+  value: Expr;
+}
+
+export interface IfStmt extends Position {
+  kind: "if";
+  test: Expr;
+  then: Stmt[];
+  else?: Stmt[];
+}
+
+export interface WhileStmt extends Position {
+  kind: "while";
+  test: Expr;
+  body: Stmt[];
+}
+
+export interface ReturnStmt extends Position {
+  kind: "return";
+  value?: Expr;
+}
+
+export interface ThrowStmt extends Position {
+  kind: "throw";
+  variant: string;
+}
+
+export interface ExprStmt extends Position {
+  kind: "expr";
+  expr: Expr;
+}
+
+export type Stmt =
+  | VarDecl
+  | AssignStmt
+  | IfStmt
+  | WhileStmt
+  | ReturnStmt
+  | ThrowStmt
+  | ExprStmt;
+
+// ---------- declarations ----------
+
+export interface VariantDecl extends Position {
+  name: string;
+  value: number | undefined;
+}
+
+export interface ErrorEnumDecl extends Position {
+  kind: "errorEnum";
+  name: string;
+  variants: VariantDecl[];
+}
+
+export interface FieldDecl extends Position {
+  name: string;
+  type: TypeRef;
+}
+
+export interface StructDecl extends Position {
+  kind: "struct";
+  name: string;
+  fields: FieldDecl[];
+}
+
+export interface EventDecl extends Position {
+  kind: "event";
+  name: string;
+  fields: FieldDecl[];
+}
+
+export interface StateField extends Position {
+  name: string;
+  durability: Durability;
+  type: TypeRef;
+}
+
+export interface Param extends Position {
+  name: string;
+  type: TypeRef;
+}
+
+export interface MethodDecl extends Position {
+  name: string;
+  isConstructor: boolean;
+  params: Param[];
+  returnType: TypeRef;
+  body: Stmt[];
+}
+
+export interface ContractDecl extends Position {
+  kind: "contract";
+  name: string;
+  fields: StateField[];
+  methods: MethodDecl[];
+}
+
+export interface SubsetAST {
+  file: string;
+  errorEnums: ErrorEnumDecl[];
+  structs: StructDecl[];
+  events: EventDecl[];
+  contract?: ContractDecl;
+}

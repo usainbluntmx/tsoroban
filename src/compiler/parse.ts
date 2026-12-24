@@ -1,0 +1,708 @@
+import ts from "typescript";
+import type { Diagnostic, Severity } from "../diagnostics.js";
+import type {
+  AssignTarget,
+  ContractDecl,
+  ErrorEnumDecl,
+  EventDecl,
+  Expr,
+  FieldDecl,
+  MethodDecl,
+  Param,
+  Position,
+  StateField,
+  Stmt,
+  StructDecl,
+  SubsetAST,
+  VariantDecl,
+} from "./ast.js";
+import type { Durability } from "./types.js";
+
+export interface ParseResult {
+  ast: SubsetAST;
+  diagnostics: Diagnostic[];
+}
+
+export function parse(source: string, file: string): ParseResult {
+  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.ES2022, true);
+  const diagnostics: Diagnostic[] = [];
+
+  function pos(node: ts.Node): Position {
+    const { line, character } = sourceFile.getLineAndCharacterOfPosition(
+      node.getStart(sourceFile),
+    );
+    return { line: line + 1, col: character + 1 };
+  }
+
+  function err(code: string, at: Position, message: string): undefined {
+    diagnostics.push({ code, severity: "error", message, file, line: at.line, col: at.col });
+    return undefined;
+  }
+
+  function decoratorsOf(node: ts.Node): { names: string[]; at: Position } {
+    const at = pos(node);
+    const decorators = ts.getDecorators(node as ts.HasDecorators) ?? [];
+    const names: string[] = [];
+    for (const decorator of decorators) {
+      if (ts.isIdentifier(decorator.expression)) {
+        names.push(decorator.expression.text);
+      } else {
+        err("TSB001", pos(decorator), "unsupported decorator expression");
+      }
+    }
+    return { names, at };
+  }
+
+  function modifierKinds(node: ts.Node): ts.SyntaxKind[] {
+    if (!ts.canHaveModifiers(node)) return [];
+    return (ts.getModifiers(node) ?? []).map((m) => m.kind);
+  }
+
+  function checkOnlyExportModifier(node: ts.Node): boolean {
+    const allowed = new Set<ts.SyntaxKind>([
+      ts.SyntaxKind.ExportKeyword,
+      ts.SyntaxKind.DefaultKeyword,
+    ]);
+    for (const kind of modifierKinds(node)) {
+      if (!allowed.has(kind)) {
+        err("TSB001", pos(node), `unsupported modifier '${ts.SyntaxKind[kind]}'`);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // ---------- types ----------
+
+  function parseType(node: ts.TypeNode | undefined, at: Position): ts.TypeNode | undefined {
+    if (!node) {
+      err("TSB004", at, "missing type annotation");
+      return undefined;
+    }
+    if (ts.isTypeReferenceNode(node)) {
+      if (!ts.isIdentifier(node.typeName)) {
+        err("TSB002", pos(node), "qualified type names are not supported");
+        return undefined;
+      }
+      const name = node.typeName.text;
+      const args: ts.TypeNode[] = [];
+      for (const argument of node.typeArguments ?? []) {
+        const parsed = parseType(argument, pos(argument));
+        if (!parsed) return undefined;
+        args.push(parsed);
+      }
+      return ts.factory.createTypeReferenceNode(
+        name,
+        args.length > 0 ? args : undefined,
+      );
+    }
+    if (
+      node.kind === ts.SyntaxKind.StringKeyword ||
+      node.kind === ts.SyntaxKind.BooleanKeyword ||
+      node.kind === ts.SyntaxKind.VoidKeyword
+    ) {
+      return node;
+    }
+    if (node.kind === ts.SyntaxKind.NumberKeyword) {
+      err(
+        "TSB003",
+        pos(node),
+        "floating point is not supported; use u32, u64, i64 or i128",
+      );
+      return undefined;
+    }
+    if (node.kind === ts.SyntaxKind.BigIntKeyword) {
+      err("TSB002", pos(node), "unknown type 'bigint'; use i128, i64 or u64");
+      return undefined;
+    }
+    err("TSB001", pos(node), `unsupported type syntax '${node.getText(sourceFile)}'`);
+    return undefined;
+  }
+
+  function typeFromNode(node: ts.TypeNode): TypeRefLike {
+    if (ts.isTypeReferenceNode(node)) {
+      const name = (node.typeName as ts.Identifier).text;
+      return {
+        name,
+        args: (node.typeArguments ?? []).map(typeFromNode),
+      };
+    }
+    if (node.kind === ts.SyntaxKind.StringKeyword) return { name: "string", args: [] };
+    if (node.kind === ts.SyntaxKind.BooleanKeyword) return { name: "bool", args: [] };
+    return { name: "void", args: [] };
+  }
+
+  // ---------- expressions ----------
+
+  const BINARY_OPS: Partial<Record<ts.SyntaxKind, string>> = {
+    [ts.SyntaxKind.PlusToken]: "+",
+    [ts.SyntaxKind.MinusToken]: "-",
+    [ts.SyntaxKind.AsteriskToken]: "*",
+    [ts.SyntaxKind.SlashToken]: "/",
+    [ts.SyntaxKind.PercentToken]: "%",
+    [ts.SyntaxKind.LessThanToken]: "<",
+    [ts.SyntaxKind.LessThanEqualsToken]: "<=",
+    [ts.SyntaxKind.GreaterThanToken]: ">",
+    [ts.SyntaxKind.GreaterThanEqualsToken]: ">=",
+    [ts.SyntaxKind.EqualsEqualsEqualsToken]: "===",
+    [ts.SyntaxKind.ExclamationEqualsEqualsToken]: "!==",
+    [ts.SyntaxKind.EqualsEqualsToken]: "==",
+    [ts.SyntaxKind.ExclamationEqualsToken]: "!=",
+    [ts.SyntaxKind.AmpersandAmpersandToken]: "&&",
+    [ts.SyntaxKind.BarBarToken]: "||",
+  };
+
+  function parseExpression(node: ts.Expression): Expr | undefined {
+    if (ts.isParenthesizedExpression(node)) {
+      return parseExpression(node.expression);
+    }
+    if (ts.isNumericLiteral(node)) {
+      return {
+        kind: "number",
+        raw: node.getText(sourceFile),
+        isBigInt: false,
+        ...pos(node),
+      };
+    }
+    if (node.kind === ts.SyntaxKind.BigIntLiteral) {
+      const text = node.getText(sourceFile);
+      return {
+        kind: "number",
+        raw: text.endsWith("n") ? text.slice(0, -1) : text,
+        isBigInt: true,
+        ...pos(node),
+      };
+    }
+    if (node.kind === ts.SyntaxKind.TrueKeyword) {
+      return { kind: "bool", value: true, ...pos(node) };
+    }
+    if (node.kind === ts.SyntaxKind.FalseKeyword) {
+      return { kind: "bool", value: false, ...pos(node) };
+    }
+    if (ts.isIdentifier(node)) {
+      return { kind: "ident", name: node.text, ...pos(node) };
+    }
+    if (node.kind === ts.SyntaxKind.ThisKeyword) {
+      return { kind: "this", ...pos(node) };
+    }
+    if (ts.isPropertyAccessExpression(node)) {
+      if (node.questionDotToken) {
+        err("TSB009", pos(node), "optional chaining '?.' is not supported");
+        return undefined;
+      }
+      const object = parseExpression(node.expression);
+      if (!object) return undefined;
+      if (!ts.isIdentifier(node.name)) {
+        err("TSB009", pos(node), "private or computed property access is not supported");
+        return undefined;
+      }
+      return { kind: "prop", object, name: node.name.text, ...pos(node) };
+    }
+    if (ts.isCallExpression(node)) {
+      if (node.questionDotToken) {
+        err("TSB009", pos(node), "optional calls '?.()' are not supported");
+        return undefined;
+      }
+      if (node.typeArguments && node.typeArguments.length > 0) {
+        err("TSB001", pos(node), "generic call arguments are not supported");
+        return undefined;
+      }
+      const callee = parseExpression(node.expression);
+      if (!callee) return undefined;
+      const args: Expr[] = [];
+      for (const argument of node.arguments) {
+        if (ts.isSpreadElement(argument)) {
+          err("TSB009", pos(argument), "spread arguments are not supported");
+          return undefined;
+        }
+        const parsed = parseExpression(argument);
+        if (!parsed) return undefined;
+        args.push(parsed);
+      }
+      return { kind: "call", callee, args, ...pos(node) };
+    }
+    if (ts.isPrefixUnaryExpression(node)) {
+      if (node.operator === ts.SyntaxKind.ExclamationToken) {
+        const operand = parseExpression(node.operand);
+        if (!operand) return undefined;
+        return { kind: "unary", op: "!", operand, ...pos(node) };
+      }
+      if (node.operator === ts.SyntaxKind.MinusToken) {
+        const operand = parseExpression(node.operand);
+        if (!operand) return undefined;
+        return { kind: "unary", op: "-", operand, ...pos(node) };
+      }
+      err("TSB009", pos(node), "unsupported unary operator");
+      return undefined;
+    }
+    if (ts.isBinaryExpression(node)) {
+      const kind = node.operatorToken.kind;
+      if (kind === ts.SyntaxKind.QuestionQuestionToken) {
+        const left = parseExpression(node.left);
+        if (!left) return undefined;
+        const right = parseExpression(node.right);
+        if (!right) return undefined;
+        return { kind: "nullish", left, right, ...pos(node) };
+      }
+      const op = BINARY_OPS[kind];
+      if (!op) {
+        if (kind === ts.SyntaxKind.EqualsToken) {
+          err("TSB009", pos(node), "assignments are statements, not expressions");
+          return undefined;
+        }
+        err("TSB009", pos(node), "unsupported binary operator");
+        return undefined;
+      }
+      const left = parseExpression(node.left);
+      if (!left) return undefined;
+      const right = parseExpression(node.right);
+      if (!right) return undefined;
+      return { kind: "binary", op, left, right, ...pos(node) };
+    }
+    if (ts.isObjectLiteralExpression(node)) {
+      const props: { name: string; value: Expr }[] = [];
+      for (const property of node.properties) {
+        if (ts.isShorthandPropertyAssignment(property)) {
+          props.push({
+            name: property.name.text,
+            value: { kind: "ident", name: property.name.text, ...pos(property.name) },
+          });
+          continue;
+        }
+        if (ts.isPropertyAssignment(property)) {
+          let name: string;
+          if (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) {
+            name = property.name.text;
+          } else {
+            err("TSB009", pos(property.name), "computed property names are not supported");
+            return undefined;
+          }
+          const value = parseExpression(property.initializer);
+          if (!value) return undefined;
+          props.push({ name, value });
+          continue;
+        }
+        err("TSB009", pos(property), "only plain 'key: value' object properties are supported");
+        return undefined;
+      }
+      return { kind: "object", props, ...pos(node) };
+    }
+    err("TSB001", pos(node), `unsupported expression '${node.getText(sourceFile)}'`);
+    return undefined;
+  }
+
+  // ---------- statements ----------
+
+  function parseBlock(block: ts.Block): Stmt[] {
+    const out: Stmt[] = [];
+    for (const statement of block.statements) {
+      const parsed = parseStatement(statement);
+      if (parsed) out.push(parsed);
+    }
+    return out;
+  }
+
+  function parseBranch(node: ts.Statement): Stmt[] | undefined {
+    if (ts.isBlock(node)) return parseBlock(node);
+    const parsed = parseStatement(node);
+    return parsed ? [parsed] : undefined;
+  }
+
+  function parseStatement(node: ts.Statement): Stmt | undefined {
+    if (ts.isEmptyStatement(node)) {
+      return undefined;
+    }
+    if (ts.isVariableStatement(node)) {
+      const list = node.declarationList;
+      if (list.declarations.length !== 1) {
+        return err("TSB001", pos(node), "declare one variable per statement");
+      }
+      const declaration = list.declarations[0] as ts.VariableDeclaration;
+      if (!ts.isIdentifier(declaration.name)) {
+        return err("TSB001", pos(declaration), "destructuring declarations are not supported");
+      }
+      const typeNode = parseType(declaration.type, pos(declaration));
+      if (!typeNode) return undefined;
+      if (!declaration.initializer) {
+        return err("TSB001", pos(declaration), "a variable needs an initializer");
+      }
+      const init = parseExpression(declaration.initializer);
+      if (!init) return undefined;
+      return {
+        kind: "var",
+        name: declaration.name.text,
+        isConst: (list.flags & ts.NodeFlags.Const) !== 0,
+        type: typeFromNode(typeNode),
+        init,
+        ...pos(node),
+      };
+    }
+    if (ts.isExpressionStatement(node)) {
+      const expression = node.expression;
+      if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        let target: AssignTarget | undefined;
+        const left = expression.left;
+        if (ts.isPropertyAccessExpression(left) && left.expression.kind === ts.SyntaxKind.ThisKeyword) {
+          if (!ts.isIdentifier(left.name)) {
+            return err("TSB009", pos(left), "private or computed property assignment is not supported");
+          }
+          target = { kind: "state", name: left.name.text };
+        } else if (ts.isIdentifier(left)) {
+          target = { kind: "local", name: left.text };
+        } else {
+          return err("TSB009", pos(left), "unsupported assignment target");
+        }
+        const value = parseExpression(expression.right);
+        if (!value) return undefined;
+        return { kind: "assign", target, value, ...pos(node) };
+      }
+      const expr = parseExpression(expression);
+      if (!expr) return undefined;
+      return { kind: "expr", expr, ...pos(node) };
+    }
+    if (ts.isIfStatement(node)) {
+      const test = parseExpression(node.expression);
+      if (!test) return undefined;
+      const then = parseBranch(node.thenStatement);
+      if (!then) return undefined;
+      const stmt: Stmt = { kind: "if", test, then, ...pos(node) };
+      if (node.elseStatement) {
+        const alternate = parseBranch(node.elseStatement);
+        if (!alternate) return undefined;
+        stmt.else = alternate;
+      }
+      return stmt;
+    }
+    if (ts.isWhileStatement(node)) {
+      const test = parseExpression(node.expression);
+      if (!test) return undefined;
+      if (!ts.isBlock(node.statement)) {
+        return err("TSB001", pos(node.statement), "a while body must be a block");
+      }
+      return { kind: "while", test, body: parseBlock(node.statement), ...pos(node) };
+    }
+    if (ts.isReturnStatement(node)) {
+      if (!node.expression) return { kind: "return", ...pos(node) };
+      const value = parseExpression(node.expression);
+      if (!value) return undefined;
+      return { kind: "return", value, ...pos(node) };
+    }
+    if (ts.isThrowStatement(node)) {
+      const expression = node.expression;
+      if (
+        ts.isPropertyAccessExpression(expression) &&
+        ts.isIdentifier(expression.expression) &&
+        expression.expression.text === "Error" &&
+        ts.isIdentifier(expression.name)
+      ) {
+        return { kind: "throw", variant: expression.name.text, ...pos(node) };
+      }
+      return err("TSB006", pos(node), "throw expects 'Error.<Variant>' from the @error enum");
+    }
+    if (ts.isBlock(node)) {
+      return undefined;
+    }
+    return err("TSB001", pos(node), `unsupported statement '${node.getText(sourceFile).split("\n")[0]}'`);
+  }
+
+  // ---------- declarations ----------
+
+  function parseFields(members: ts.NodeArray<ts.TypeElement>): FieldDecl[] | undefined {
+    const fields: FieldDecl[] = [];
+    for (const member of members) {
+      if (!ts.isPropertySignature(member)) {
+        err("TSB001", pos(member), "only plain 'name: type' members are supported");
+        return undefined;
+      }
+      if (member.questionToken) {
+        err("TSB001", pos(member), "optional members are not supported");
+        return undefined;
+      }
+      if (!ts.isIdentifier(member.name)) {
+        err("TSB001", pos(member.name), "member names must be identifiers");
+        return undefined;
+      }
+      const typeNode = parseType(member.type, pos(member));
+      if (!typeNode) return undefined;
+      fields.push({
+        name: member.name.text,
+        type: typeFromNode(typeNode),
+        ...pos(member),
+      });
+    }
+    return fields;
+  }
+
+  function parseErrorEnum(node: ts.EnumDeclaration, at: Position): ErrorEnumDecl | undefined {
+    if (!ts.isIdentifier(node.name)) {
+      return err("TSB001", at, "enum names must be identifiers");
+    }
+    const variants: VariantDecl[] = [];
+    for (const member of node.members) {
+      if (!ts.isIdentifier(member.name)) {
+        return err("TSB001", pos(member), "enum member names must be identifiers");
+      }
+      let value: number | undefined;
+      if (member.initializer) {
+        if (ts.isNumericLiteral(member.initializer)) {
+          value = Number(member.initializer.text);
+        } else {
+          err("TSB016", pos(member.initializer), "error values must be integer literals");
+          return undefined;
+        }
+      }
+      variants.push({ name: member.name.text, value, ...pos(member) });
+    }
+    return { kind: "errorEnum", name: node.name.text, variants, ...at };
+  }
+
+  function parseClass(node: ts.ClassDeclaration, at: Position, decoratorNames: string[]): ContractDecl | undefined {
+    if (!decoratorNames.includes("contract")) {
+      return err("TSB001", at, "a class must be decorated with @contract");
+    }
+    for (const name of decoratorNames) {
+      if (name !== "contract") {
+        err("TSB001", at, `unsupported class decorator '@${name}'`);
+        return undefined;
+      }
+    }
+    if (!node.name) {
+      return err("TSB001", at, "the contract class needs a name");
+    }
+    if (node.typeParameters && node.typeParameters.length > 0) {
+      return err("TSB001", at, "generic contracts are not supported");
+    }
+    if (node.heritageClauses && node.heritageClauses.length > 0) {
+      return err("TSB001", at, "inheritance is not supported");
+    }
+    checkOnlyExportModifier(node);
+
+    const fields: StateField[] = [];
+    const methods: MethodDecl[] = [];
+
+    for (const member of node.members) {
+      const memberAt = pos(member);
+      if (ts.isPropertyDeclaration(member)) {
+        const decorators = decoratorsOf(member);
+        if (decorators.names.length !== 1) {
+          err(
+            "TSB001",
+            memberAt,
+            "a state field needs exactly one of @instance, @persistent or @temporary",
+          );
+          continue;
+        }
+        const durability = decorators.names[0] as Durability;
+        if (!["instance", "persistent", "temporary"].includes(durability)) {
+          err("TSB001", memberAt, `unknown storage decorator '@${durability}'`);
+          continue;
+        }
+        if (!ts.isIdentifier(member.name)) {
+          err("TSB001", memberAt, "state field names must be identifiers");
+          continue;
+        }
+        if (member.initializer) {
+          err("TSB001", memberAt, "state fields are initialized in the @constructor");
+          continue;
+        }
+        if (member.questionToken || member.exclamationToken) {
+          err("TSB001", memberAt, "optional or definite-assignment fields are not supported");
+          continue;
+        }
+        if (modifierKinds(member).some((kind) => kind !== ts.SyntaxKind.PublicKeyword)) {
+          err("TSB001", memberAt, "unsupported field modifier");
+          continue;
+        }
+        const typeNode = parseType(member.type, memberAt);
+        if (!typeNode) continue;
+        fields.push({
+          name: member.name.text,
+          durability,
+          type: typeFromNode(typeNode),
+          ...memberAt,
+        });
+        continue;
+      }
+
+      if (ts.isMethodDeclaration(member)) {
+        const decorators = decoratorsOf(member);
+        for (const name of decorators.names) {
+          if (name !== "constructor") {
+            err("TSB001", memberAt, `unsupported method decorator '@${name}'`);
+            continue;
+          }
+        }
+        const badModifiers = modifierKinds(member).filter(
+          (kind) => kind !== ts.SyntaxKind.PublicKeyword,
+        );
+        if (badModifiers.length > 0) {
+          err("TSB001", memberAt, "methods must be public and non-static");
+          continue;
+        }
+        if (member.asteriskToken || member.questionToken) {
+          err("TSB001", memberAt, "generators and optional methods are not supported");
+          continue;
+        }
+        if (member.typeParameters && member.typeParameters.length > 0) {
+          err("TSB001", memberAt, "generic methods are not supported");
+          continue;
+        }
+        if (!ts.isIdentifier(member.name)) {
+          err("TSB001", memberAt, "method names must be identifiers");
+          continue;
+        }
+        const params: Param[] = [];
+        let paramsOk = true;
+        for (const parameter of member.parameters) {
+          const parameterAt = pos(parameter);
+          if (
+            parameter.dotDotDotToken ||
+            parameter.questionToken ||
+            parameter.initializer ||
+            !ts.isIdentifier(parameter.name) ||
+            (parameter.modifiers && parameter.modifiers.length > 0) ||
+            (ts.canHaveDecorators(parameter) && (ts.getDecorators(parameter) ?? []).length > 0)
+          ) {
+            err("TSB001", parameterAt, "only plain 'name: type' parameters are supported");
+            paramsOk = false;
+            continue;
+          }
+          const typeNode = parseType(parameter.type, parameterAt);
+          if (!typeNode) {
+            paramsOk = false;
+            continue;
+          }
+          params.push({ name: parameter.name.text, type: typeFromNode(typeNode), ...parameterAt });
+        }
+        if (!paramsOk) continue;
+
+        if (!member.type) {
+          err("TSB004", memberAt, "a method needs an explicit return type (use 'void' if none)");
+          continue;
+        }
+        const returnTypeNode = parseType(member.type, memberAt);
+        if (!returnTypeNode) continue;
+        const isConstructor = decorators.names.includes("constructor");
+        const returnType = typeFromNode(returnTypeNode);
+        if (isConstructor && returnType.name !== "void") {
+          err("TSB001", memberAt, "a @constructor must return void");
+          continue;
+        }
+        if (!member.body) {
+          err("TSB001", memberAt, "a method needs a body");
+          continue;
+        }
+        methods.push({
+          name: member.name.text,
+          isConstructor,
+          params,
+          returnType,
+          body: parseBlock(member.body),
+          ...memberAt,
+        });
+        continue;
+      }
+
+      if (ts.isConstructorDeclaration(member)) {
+        err("TSB001", memberAt, "use @constructor on a named method instead of a constructor keyword");
+        continue;
+      }
+      if (member.kind === ts.SyntaxKind.SemicolonClassElement) continue;
+
+      err("TSB001", memberAt, "unsupported class member");
+    }
+
+    return { kind: "contract", name: node.name.text, fields, methods, ...at };
+  }
+
+  // ---------- top level ----------
+
+  const ast: SubsetAST = { file, errorEnums: [], structs: [], events: [] };
+
+  for (const statement of sourceFile.statements) {
+    const at = pos(statement);
+    if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)) {
+      err("TSB001", at, "imports are not supported; the tsoroban runtime types are ambient");
+      continue;
+    }
+    if (ts.isEnumDeclaration(statement)) {
+      const decorators = decoratorsOf(statement);
+      if (!decorators.names.includes("error")) {
+        err("TSB001", at, "an enum must be decorated with @error");
+        continue;
+      }
+      if (decorators.names.length !== 1) {
+        err("TSB001", at, "only '@error' is allowed on an enum");
+        continue;
+      }
+      const parsed = parseErrorEnum(statement, at);
+      if (parsed) ast.errorEnums.push(parsed);
+      continue;
+    }
+    if (ts.isInterfaceDeclaration(statement)) {
+      const decorators = decoratorsOf(statement);
+      for (const name of decorators.names) {
+        if (name !== "event") {
+          err("TSB001", at, `unsupported interface decorator '@${name}'`);
+        }
+      }
+      if (!ts.isIdentifier(statement.name)) {
+        err("TSB001", at, "interface names must be identifiers");
+        continue;
+      }
+      if (statement.typeParameters && statement.typeParameters.length > 0) {
+        err("TSB001", at, "generic interfaces are not supported");
+        continue;
+      }
+      if (statement.heritageClauses && statement.heritageClauses.length > 0) {
+        err("TSB001", at, "interface inheritance is not supported");
+        continue;
+      }
+      const fields = parseFields(statement.members);
+      if (!fields) continue;
+      if (decorators.names.includes("event")) {
+        const event: EventDecl = {
+          kind: "event",
+          name: statement.name.text,
+          fields,
+          ...at,
+        };
+        ast.events.push(event);
+      } else {
+        const struct: StructDecl = {
+          kind: "struct",
+          name: statement.name.text,
+          fields,
+          ...at,
+        };
+        ast.structs.push(struct);
+      }
+      continue;
+    }
+    if (ts.isClassDeclaration(statement)) {
+      const decorators = decoratorsOf(statement);
+      const parsed = parseClass(statement, at, decorators.names);
+      if (parsed) {
+        if (ast.contract) {
+          err("TSB010", at, "only one @contract class is allowed");
+        } else {
+          ast.contract = parsed;
+        }
+      }
+      continue;
+    }
+    if (ts.isTypeAliasDeclaration(statement)) {
+      err("TSB001", at, "type aliases are not supported");
+      continue;
+    }
+    err("TSB001", at, "only @error enums, interfaces, @event interfaces and the @contract class are allowed at the top level");
+  }
+
+  return { ast, diagnostics };
+}
+
+// Local alias so this module does not depend on the runtime helpers of types.ts.
+interface TypeRefLike {
+  name: string;
+  args: TypeRefLike[];
+}

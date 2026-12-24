@@ -1,0 +1,128 @@
+# The tsoroban language (v0)
+
+`tsoroban` compiles one TypeScript file into one Soroban contract. This page documents the subset
+that the compiler accepts, the Rust it emits, and the diagnostics it reports. Everything here is
+enforced by the test suite.
+
+## File shape
+
+A contract file has exactly one `@contract class`, any number of `@error enum` (at most one),
+`@event interface` declarations, and plain `interface` declarations (structs). Imports, type
+aliases, top-level statements and classes without `@contract` are rejected.
+
+```ts
+@error
+export enum Error { InvalidAmount = 1, InsufficientBalance = 2 }
+
+@event
+export interface Transfer { from: Address; to: Address; amount: i128 }
+
+interface Position { owner: Address; amount: i128 }
+
+@contract
+export class Token {
+  @instance admin: Address;
+  @persistent balances: Map<Address, i128>;
+
+  @constructor
+  init(admin: Address): void { this.admin = admin; }
+
+  transfer(from: Address, to: Address, amount: i128): void {
+    from.requireAuth();
+    if (amount < 0n) throw Error.InvalidAmount;
+    const fromBalance: i128 = this.balances.get(from) ?? 0n;
+    if (fromBalance < amount) throw Error.InsufficientBalance;
+    this.balances.set(from, fromBalance - amount);
+    this.balances.set(to, (this.balances.get(to) ?? 0n) + amount);
+    emit(Transfer, { from: from, to: to, amount: amount });
+  }
+}
+```
+
+## Types
+
+| Type | Notes |
+|---|---|
+| `u32`, `u64`, `i64`, `i128` | Integers only. `u32` uses plain literals (`42`); the wider types use bigint literals (`42n`). Floats are rejected. |
+| `bool` | `true` / `false` |
+| `Address` | Accounts (`G...`) and contracts (`C...`). `addr.requireAuth()` is the only auth primitive. |
+| `string`, `Symbol` | Soroban `String` and `Symbol` |
+| `Map<K, V>` | Only as a `@persistent` state field. One ledger entry per key. `K` must be scalar. Methods: `get(k)` (must be unwrapped with `??`), `set(k, v)`, `has(k)`. |
+| `interface` | `#[contracttype]` struct: fields may be scalar, struct, or `Address`. No recursion, no `Map`. |
+
+## State
+
+State lives in class fields with one storage decorator:
+
+- `@instance` — small global metadata (one ledger entry, 64 KiB cap).
+- `@persistent` — durable per-key data (entries can be archived; the compiler extends their TTL).
+- `@temporary` — entries that are meant to expire.
+
+The compiler emits `DataKey` variants in PascalCase, reads scalar fields with `unwrap_or(0)` /
+`unwrap_or(false)`, and extends TTLs: instance 7 days (threshold 6), persistent 30 days
+(threshold 29), using `DAY_IN_LEDGERS = 17_280`. The instance TTL is extended at the top of every
+public function that touches instance storage, so early `Err` returns still extend it.
+
+## Functions
+
+- Every method is public and takes its parameters explicitly; the compiler adds `env: Env`.
+- Return types are explicit; use `void` when nothing is returned.
+- `@constructor` maps to `__constructor` and may only assign state from its parameters.
+- A method containing `throw` compiles to `Result<T, ContractError>` and `throw Error.X;` compiles
+  to `return Err(ContractError::X);`.
+- `requireAuth()` is never inferred: if a method must authenticate a caller, it calls
+  `who.requireAuth()` itself. The compiler warns (`TSB100`) when a state-writing method that takes
+  an `Address` never calls it.
+
+## Statements
+
+Supported: `const`/`let` with a type annotation, assignments to state fields or locals, `if`/`else`,
+`while`, `return`, `throw`, and expression statements (calls). Not supported: `for`, `try`/`catch`,
+`switch`, `do`, `async`, closures, classes, `new`, template literals, spread, `?.`, ternaries,
+object literals outside `emit`.
+
+## Expressions
+
+Allowed: integer and boolean literals, identifiers, `this.<field>`, calls to the builtins below,
+`this.<map>.<get|set|has>`, `addr.requireAuth()`, arithmetic `+ - * / %`, comparisons
+`< <= > >= === !== == !=`, logical `&& ||`, unary `! -`, and `??` on `Map.get` results.
+
+### Builtins
+
+| Builtin | Meaning | Rust |
+|---|---|---|
+| `emit(Event, { field: value })` | Publish an event | `Event { .. }.publish(&env)` |
+| `tokenTransfer(token, from, to, amount)` | SEP-41 transfer through a token contract | `TokenClient::new(&env, &token).transfer(&from, &to, &amount)` |
+| `contractAddress()` | This contract's address | `env.current_contract_address()` |
+| `now()` | Ledger timestamp (seconds) | `env.ledger().timestamp()` |
+
+## Emitted Rust
+
+Every output is a normal `soroban-sdk 30` contract: `#![no_std]`, `#[contract]`, `#[contractimpl]`,
+`#[contracttype]`, `#[contracterror]`, `#[contractevent]`, plus the `Cargo.toml` (pinned
+`soroban-sdk = "=30.1.0"`), `rust-toolchain.toml` (`stable` + `wasm32v1-none`) and `line-map.json`.
+Addresses and strings are cloned at every non-final use so the generated code always compiles.
+
+## Diagnostics
+
+Format: `file:line:col TSB### message`.
+
+| Code | Meaning |
+|---|---|
+| TSB001 | Unsupported syntax or construct |
+| TSB002 | Unknown type, field, function or identifier |
+| TSB003 | Numeric rule broken (floats, literal suffix/type mismatch, out of range, type mismatch) |
+| TSB004 | Missing type annotation (parameter, method return, local) |
+| TSB005 | Identifier longer than 30 characters |
+| TSB006 | `throw` problem (unknown variant, missing `@error` enum, enum not named `Error`) |
+| TSB007 | `Map` misuse (wrong durability, non-scalar key, arity, Map in a parameter/struct/event) |
+| TSB008 | `requireAuth()` on a non-`Address` |
+| TSB009 | Unsupported statement/expression/method call |
+| TSB010 | Missing or duplicate `@contract` class |
+| TSB011 | Optional value used without `??` (or `??` applied to a non-optional) |
+| TSB012 | `emit` mismatch (unknown event, missing/extra/duplicate field, wrong field type) |
+| TSB013 | `throw` or `requireAuth()` inside a `@constructor` |
+| TSB014 | State read inside a `@constructor` |
+| TSB015 | Duplicate name (type, field, method, parameter, local, variant) |
+| TSB016 | Invalid `@error` value (missing, zero, duplicate, non-integer) |
+| TSB100 | Warning: state-writing method with an `Address` parameter never calls `requireAuth()` |

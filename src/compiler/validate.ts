@@ -1,0 +1,1027 @@
+import type { Diagnostic, Severity } from "../diagnostics.js";
+import type {
+  ContractDecl,
+  EventDecl,
+  Expr,
+  MethodDecl,
+  Param,
+  Position,
+  StateField,
+  Stmt,
+  StructDecl,
+  SubsetAST,
+  VarDecl,
+} from "./ast.js";
+import {
+  describe,
+  isInteger,
+  isMap,
+  isScalar,
+  sameType,
+  type TypeRef,
+} from "./types.js";
+
+const OPTION = "Option";
+const MAX_NAME = 30;
+const U32_MAX = 4294967295n;
+const U64_MAX = 18446744073709551615n;
+const I64_MAX = 9223372036854775807n;
+const RESERVED_TYPES = new Set(["Map", "Option", "Error"]);
+
+function optionOf(inner: TypeRef): TypeRef {
+  return { name: OPTION, args: [inner] };
+}
+
+function isOption(type: TypeRef): boolean {
+  return type.name === OPTION;
+}
+
+interface Local {
+  type: TypeRef;
+  isConst: boolean;
+}
+
+interface FnState {
+  method: MethodDecl;
+  inConstructor: boolean;
+  locals: Map<string, Local>;
+  hasThrow: boolean;
+  hasRequireAuth: boolean;
+  writesState: boolean;
+  hasAddressParam: boolean;
+}
+
+export function validate(ast: SubsetAST): Diagnostic[] {
+  const validator = new Validator(ast);
+  validator.run();
+  return validator.diagnostics;
+}
+
+class Validator {
+  readonly diagnostics: Diagnostic[] = [];
+  private readonly structs = new Map<string, StructDecl>();
+  private readonly events = new Map<string, EventDecl>();
+  private readonly fields = new Map<string, StateField>();
+  private readonly methods = new Map<string, MethodDecl>();
+  private readonly errorVariants = new Set<string>();
+  private hasErrorEnum = false;
+
+  constructor(private readonly ast: SubsetAST) {}
+
+  private error(code: string, at: Position, message: string): void {
+    this.push(code, "error", at, message);
+  }
+
+  private warn(code: string, at: Position, message: string): void {
+    this.push(code, "warning", at, message);
+  }
+
+  private push(code: string, severity: Severity, at: Position, message: string): void {
+    this.diagnostics.push({
+      code,
+      severity,
+      message,
+      file: this.ast.file,
+      line: at.line,
+      col: at.col,
+    });
+  }
+
+  run(): void {
+    this.validateErrorEnums();
+    this.validateStructs();
+    this.validateEvents();
+    if (!this.ast.contract) {
+      this.error("TSB010", { line: 1, col: 1 }, "missing @contract class");
+      return;
+    }
+    this.validateContract(this.ast.contract);
+  }
+
+  // ---------- declarations ----------
+
+  private nameLength(name: string, at: Position, what: string): void {
+    if (name.length > MAX_NAME) {
+      this.error(
+        "TSB005",
+        at,
+        `${what} '${name}' is ${name.length} characters long; the limit is ${MAX_NAME}`,
+      );
+    }
+  }
+
+  private validateErrorEnums(): void {
+    if (this.ast.errorEnums.length > 1) {
+      this.error(
+        "TSB001",
+        this.ast.errorEnums[1] as Position,
+        "only one @error enum is supported",
+      );
+    }
+    const decl = this.ast.errorEnums[0];
+    if (!decl) return;
+    this.hasErrorEnum = true;
+    if (decl.name !== "Error") {
+      this.error(
+        "TSB006",
+        decl,
+        `the @error enum must be named 'Error' so 'throw Error.<Variant>' resolves (found '${decl.name}')`,
+      );
+    }
+    this.nameLength(decl.name, decl, "type");
+    const names = new Set<string>();
+    const values = new Set<number>();
+    for (const variant of decl.variants) {
+      this.nameLength(variant.name, variant, "error variant");
+      if (names.has(variant.name)) {
+        this.error("TSB015", variant, `duplicate error variant '${variant.name}'`);
+      }
+      names.add(variant.name);
+      if (variant.value === undefined) {
+        this.error(
+          "TSB016",
+          variant,
+          `error '${variant.name}' needs an explicit integer value (starting at 1)`,
+        );
+        continue;
+      }
+      if (!Number.isInteger(variant.value) || variant.value < 1) {
+        this.error("TSB016", variant, `error '${variant.name}' must have a value >= 1`);
+        continue;
+      }
+      if (values.has(variant.value)) {
+        this.error(
+          "TSB016",
+          variant,
+          `error value ${variant.value} is used more than once`,
+        );
+        continue;
+      }
+      values.add(variant.value);
+      this.errorVariants.add(variant.name);
+    }
+  }
+
+  private validateTypeRef(type: TypeRef, at: Position, where: string): boolean {
+    if (isMap(type)) {
+      if (type.args.length !== 2) {
+        this.error("TSB007", at, `Map needs exactly two type arguments in ${where}`);
+        return false;
+      }
+      const key = type.args[0] as TypeRef;
+      const value = type.args[1] as TypeRef;
+      if (!isScalar(key)) {
+        this.error(
+          "TSB007",
+          at,
+          `Map keys must be scalar types (got ${describe(key)}) in ${where}`,
+        );
+        return false;
+      }
+      if (!this.isValueType(value)) {
+        this.error("TSB002", at, `unknown Map value type '${describe(value)}' in ${where}`);
+        return false;
+      }
+      if (isMap(value)) {
+        this.error("TSB007", at, `nested Map values are not supported in ${where}`);
+        return false;
+      }
+      return true;
+    }
+    if (!this.isValueType(type)) {
+      this.error("TSB002", at, `unknown type '${describe(type)}' in ${where}`);
+      return false;
+    }
+    return true;
+  }
+
+  private isValueType(type: TypeRef): boolean {
+    if (isScalar(type)) return true;
+    if (type.name === "void") return true;
+    if (this.structs.has(type.name)) return true;
+    if (this.events.has(type.name)) return true;
+    return false;
+  }
+
+  private validateStructs(): void {
+    const allNames = new Set<string>();
+    for (const struct of this.ast.structs) {
+      this.nameLength(struct.name, struct, "type");
+      if (RESERVED_TYPES.has(struct.name)) {
+        this.error("TSB002", struct, `'${struct.name}' is a reserved type name`);
+        continue;
+      }
+      if (allNames.has(struct.name)) {
+        this.error("TSB015", struct, `duplicate type '${struct.name}'`);
+        continue;
+      }
+      allNames.add(struct.name);
+      this.structs.set(struct.name, struct);
+    }
+    for (const struct of this.ast.structs) {
+      if (!this.structs.has(struct.name)) continue;
+      const seen = new Set<string>();
+      for (const field of struct.fields) {
+        this.nameLength(field.name, field, "field");
+        if (seen.has(field.name)) {
+          this.error("TSB015", field, `duplicate field '${field.name}'`);
+        }
+        seen.add(field.name);
+        if (isMap(field.type)) {
+          this.error(
+            "TSB007",
+            field,
+            `Map is only allowed on @persistent state fields, not on struct '${struct.name}'`,
+          );
+          continue;
+        }
+        if (field.type.name === struct.name) {
+          this.error("TSB002", field, `recursive field '${struct.name}.${field.name}' is not supported`);
+          continue;
+        }
+        this.validateTypeRef(field.type, field, `struct '${struct.name}'`);
+      }
+    }
+  }
+
+  private validateEvents(): void {
+    const seenEvents = new Set<string>();
+    for (const event of this.ast.events) {
+      this.nameLength(event.name, event, "event");
+      if (RESERVED_TYPES.has(event.name)) {
+        this.error("TSB002", event, `'${event.name}' is a reserved type name`);
+        continue;
+      }
+      if (this.structs.has(event.name) || seenEvents.has(event.name)) {
+        this.error("TSB015", event, `duplicate type '${event.name}'`);
+        continue;
+      }
+      seenEvents.add(event.name);
+      this.events.set(event.name, event);
+      const seen = new Set<string>();
+      for (const field of event.fields) {
+        this.nameLength(field.name, field, "event field");
+        if (seen.has(field.name)) {
+          this.error("TSB015", field, `duplicate event field '${field.name}'`);
+        }
+        seen.add(field.name);
+        if (isMap(field.type)) {
+          this.error("TSB007", field, `Map is not allowed in event '${event.name}'`);
+          continue;
+        }
+        if (!this.isValueType(field.type)) {
+          this.error("TSB002", field, `unknown type '${describe(field.type)}' in event '${event.name}'`);
+        }
+      }
+    }
+  }
+
+  private validateContract(contract: ContractDecl): void {
+    this.nameLength(contract.name, contract, "contract");
+    if (this.structs.has(contract.name) || this.events.has(contract.name)) {
+      this.error("TSB015", contract, `duplicate type '${contract.name}'`);
+    }
+
+    // fields
+    for (const field of contract.fields) {
+      this.nameLength(field.name, field, "state field");
+      if (this.fields.has(field.name)) {
+        this.error("TSB015", field, `duplicate state field '${field.name}'`);
+        continue;
+      }
+      this.fields.set(field.name, field);
+    }
+    for (const field of contract.fields) {
+      if (isMap(field.type)) {
+        if (field.durability !== "persistent") {
+          this.error(
+            "TSB007",
+            field,
+            `Map '${field.name}' must be @persistent (found @${field.durability})`,
+          );
+          continue;
+        }
+        if (field.type.args.length !== 2) {
+          this.error("TSB007", field, `Map '${field.name}' needs two type arguments`);
+          continue;
+        }
+        const key = field.type.args[0] as TypeRef;
+        const value = field.type.args[1] as TypeRef;
+        if (!isScalar(key)) {
+          this.error("TSB007", field, `Map key in '${field.name}' must be a scalar type`);
+          continue;
+        }
+        if (isMap(value) || !this.isValueType(value) || value.name === "void") {
+          this.error("TSB007", field, `invalid Map value type in '${field.name}'`);
+          continue;
+        }
+        continue;
+      }
+      if (field.type.name === "void") {
+        this.error("TSB002", field, `state field '${field.name}' cannot be void`);
+        continue;
+      }
+      this.validateTypeRef(field.type, field, `state field '${field.name}'`);
+    }
+
+    // methods
+    let constructors = 0;
+    for (const method of contract.methods) {
+      this.nameLength(method.name, method, "method");
+      if (method.name.startsWith("__")) {
+        this.error("TSB001", method, `method name '${method.name}' starts with '__', which is reserved`);
+      }
+      if (method.isConstructor) {
+        constructors += 1;
+        if (constructors > 1) {
+          this.error("TSB015", method, "only one @constructor is allowed");
+        }
+      }
+      const key = method.isConstructor ? "@constructor" : method.name;
+      if (this.methods.has(key)) {
+        this.error("TSB015", method, `duplicate method '${method.name}'`);
+        continue;
+      }
+      this.methods.set(key, method);
+    }
+
+    for (const method of contract.methods) {
+      this.validateMethod(method);
+    }
+  }
+
+  private validateMethod(method: MethodDecl): void {
+    if (isMap(method.returnType)) {
+      this.error("TSB007", method, "a method cannot return a Map");
+    } else if (method.returnType.name !== "void") {
+      this.validateTypeRef(method.returnType, method, `the return type of '${method.name}'`);
+    }
+
+    const seenParams = new Set<string>();
+    for (const param of method.params) {
+      this.nameLength(param.name, param, "parameter");
+      if (seenParams.has(param.name)) {
+        this.error("TSB015", param, `duplicate parameter '${param.name}'`);
+      }
+      seenParams.add(param.name);
+      if (isMap(param.type)) {
+        this.error("TSB007", param, "Map is only allowed on @persistent state fields");
+        continue;
+      }
+      if (param.type.name === "void") {
+        this.error("TSB002", param, `parameter '${param.name}' cannot be void`);
+        continue;
+      }
+      this.validateTypeRef(param.type, param, `parameter '${param.name}'`);
+    }
+
+    const locals = new Map<string, Local>();
+    for (const param of method.params) {
+      locals.set(param.name, { type: param.type, isConst: false });
+    }
+    const state: FnState = {
+      method,
+      inConstructor: method.isConstructor,
+      locals,
+      hasThrow: false,
+      hasRequireAuth: false,
+      writesState: false,
+      hasAddressParam: method.params.some((param) => param.type.name === "Address"),
+    };
+
+    this.validateStmts(method.body, state);
+
+    if (
+      !method.isConstructor &&
+      state.writesState &&
+      state.hasAddressParam &&
+      !state.hasRequireAuth
+    ) {
+      this.warn(
+        "TSB100",
+        method,
+        `'${method.name}' writes state and takes an Address but never calls requireAuth()`,
+      );
+    }
+  }
+
+  // ---------- statements ----------
+
+  private validateStmts(stmts: Stmt[], state: FnState): void {
+    for (const stmt of stmts) {
+      this.validateStmt(stmt, state);
+    }
+  }
+
+  private validateStmt(stmt: Stmt, state: FnState): void {
+    switch (stmt.kind) {
+      case "var":
+        this.validateVar(stmt, state);
+        return;
+      case "assign":
+        this.validateAssign(stmt, state);
+        return;
+      case "if": {
+        const type = this.infer(stmt.test, undefined, state);
+        if (type && type.name !== "bool") {
+          this.error(
+            "TSB003",
+            stmt.test,
+            `if condition must be bool, got ${describe(type)}`,
+          );
+        }
+        this.validateStmts(stmt.then, state);
+        if (stmt.else) this.validateStmts(stmt.else, state);
+        return;
+      }
+      case "while": {
+        const type = this.infer(stmt.test, undefined, state);
+        if (type && type.name !== "bool") {
+          this.error("TSB003", stmt.test, `while condition must be bool, got ${describe(type)}`);
+        }
+        this.validateStmts(stmt.body, state);
+        return;
+      }
+      case "return": {
+        const expected = state.method.returnType;
+        if (!stmt.value) {
+          if (expected.name !== "void") {
+            this.error(
+              "TSB003",
+              stmt,
+              `'${state.method.name}' must return a value of type ${describe(expected)}`,
+            );
+          }
+          return;
+        }
+        if (expected.name === "void") {
+          this.error("TSB003", stmt, `'${state.method.name}' is void and cannot return a value`);
+          return;
+        }
+        const actual = this.infer(stmt.value, expected, state);
+        this.expectType(actual, expected, stmt, "TSB003", "return value");
+        return;
+      }
+      case "throw": {
+        if (state.inConstructor) {
+          this.error("TSB013", stmt, "a @constructor cannot throw");
+          return;
+        }
+        if (!this.hasErrorEnum) {
+          this.error("TSB006", stmt, "throw needs an @error enum");
+          return;
+        }
+        if (!this.errorVariants.has(stmt.variant)) {
+          this.error(
+            "TSB006",
+            stmt,
+            `unknown error variant '${stmt.variant}'; declared: ${[...this.errorVariants].join(", ") || "(none)"}`,
+          );
+          return;
+        }
+        state.hasThrow = true;
+        return;
+      }
+      case "expr": {
+        this.infer(stmt.expr, undefined, state);
+        return;
+      }
+    }
+  }
+
+  private validateVar(stmt: VarDecl, state: FnState): void {
+    this.nameLength(stmt.name, stmt, "variable");
+    if (state.locals.has(stmt.name)) {
+      this.error("TSB015", stmt, `duplicate variable '${stmt.name}'`);
+      return;
+    }
+    if (isMap(stmt.type)) {
+      this.error("TSB007", stmt, "a local variable cannot be a Map");
+      return;
+    }
+    if (stmt.type.name === "void") {
+      this.error("TSB002", stmt, `variable '${stmt.name}' cannot be void`);
+      return;
+    }
+    this.validateTypeRef(stmt.type, stmt, `variable '${stmt.name}'`);
+    const actual = this.infer(stmt.init, stmt.type, state);
+    this.expectType(actual, stmt.type, stmt, "TSB003", `initializer of '${stmt.name}'`);
+    state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst });
+  }
+
+  private validateAssign(
+    stmt: Extract<Stmt, { kind: "assign" }>,
+    state: FnState,
+  ): void {
+    if (stmt.target.kind === "state") {
+      const field = this.fields.get(stmt.target.name);
+      if (!field) {
+        this.error("TSB002", stmt, `unknown state field '${stmt.target.name}'`);
+        return;
+      }
+      if (isMap(field.type)) {
+        this.error(
+          "TSB009",
+          stmt,
+          `Map field '${field.name}' is written with .set(key, value), not assigned directly`,
+        );
+        return;
+      }
+      const actual = this.infer(stmt.value, field.type, state);
+      this.expectType(actual, field.type, stmt, "TSB003", `assignment to '${field.name}'`);
+      state.writesState = true;
+      return;
+    }
+    const local = state.locals.get(stmt.target.name);
+    if (!local) {
+      this.error("TSB002", stmt, `unknown variable '${stmt.target.name}'`);
+      return;
+    }
+    if (local.isConst) {
+      this.error("TSB001", stmt, `cannot assign to const variable '${stmt.target.name}'`);
+      return;
+    }
+    const actual = this.infer(stmt.value, local.type, state);
+    this.expectType(actual, local.type, stmt, "TSB003", `assignment to '${stmt.target.name}'`);
+    state.locals.set(stmt.target.name, { type: local.type, isConst: false });
+  }
+
+  // ---------- expressions ----------
+
+  private expectType(
+    actual: TypeRef | undefined,
+    expected: TypeRef,
+    at: Position,
+    code: string,
+    what: string,
+  ): void {
+    if (!actual) return;
+    if (isOption(actual)) {
+      this.error(
+        "TSB011",
+        at,
+        `${what}: Map.get(...) returns an optional value; unwrap it with '?? <default>'`,
+      );
+      return;
+    }
+    if (!sameType(actual, expected)) {
+      this.error(
+        code,
+        at,
+        `${what}: expected ${describe(expected)}, got ${describe(actual)}`,
+      );
+    }
+  }
+
+  private infer(expr: Expr, expected: TypeRef | undefined, state: FnState): TypeRef | undefined {
+    switch (expr.kind) {
+      case "number":
+        return this.inferNumber(expr, expected);
+      case "bool": {
+        if (expected && expected.name !== "bool") {
+          this.error("TSB003", expr, `expected ${describe(expected)}, got bool`);
+          return undefined;
+        }
+        return { name: "bool", args: [] };
+      }
+      case "ident": {
+        const local = state.locals.get(expr.name);
+        if (local) return local.type;
+        this.error("TSB002", expr, `unknown identifier '${expr.name}'`);
+        return undefined;
+      }
+      case "this":
+        this.error("TSB009", expr, "use this.<field> to read or write state");
+        return undefined;
+      case "prop": {
+        if (expr.object.kind !== "this") {
+          this.error("TSB009", expr, "only this.<field> property access is supported");
+          return undefined;
+        }
+        const field = this.fields.get(expr.name);
+        if (!field) {
+          this.error("TSB002", expr, `unknown state field '${expr.name}'`);
+          return undefined;
+        }
+        if (state.inConstructor) {
+          this.error("TSB014", expr, `a @constructor cannot read state ('${expr.name}')`);
+          return undefined;
+        }
+        if (isMap(field.type)) {
+          this.error(
+            "TSB009",
+            expr,
+            `Map field '${expr.name}' must be used with .get(key), .set(key, value) or .has(key)`,
+          );
+          return undefined;
+        }
+        return field.type;
+      }
+      case "call":
+        return this.inferCall(expr, state);
+      case "binary":
+        return this.inferBinary(expr, state);
+      case "unary": {
+        if (expr.op === "!") {
+          const operand = this.infer(expr.operand, { name: "bool", args: [] }, state);
+          if (operand && operand.name !== "bool") {
+            this.error("TSB003", expr, `'!' expects bool, got ${describe(operand)}`);
+            return undefined;
+          }
+          return { name: "bool", args: [] };
+        }
+        const operand = this.infer(expr.operand, expected, state);
+        if (!operand) return undefined;
+        if (!isInteger(operand)) {
+          this.error("TSB003", expr, `unary '-' expects an integer, got ${describe(operand)}`);
+          return undefined;
+        }
+        if (operand.name === "u32" && expr.operand.kind === "number" && !expr.operand.isBigInt) {
+          this.error("TSB003", expr, "u32 cannot be negative");
+          return undefined;
+        }
+        return operand;
+      }
+      case "nullish": {
+        const left = this.infer(expr.left, undefined, state);
+        if (!left) return undefined;
+        if (!isOption(left)) {
+          this.error(
+            "TSB011",
+            expr,
+            "'??' can only be applied to a Map.get(...) result",
+          );
+          return undefined;
+        }
+        const inner = left.args[0] as TypeRef;
+        const right = this.infer(expr.right, inner, state);
+        if (right && !sameType(right, inner)) {
+          this.error(
+            "TSB003",
+            expr,
+            `'??' default: expected ${describe(inner)}, got ${describe(right)}`,
+          );
+          return undefined;
+        }
+        return inner;
+      }
+      case "object":
+        this.error("TSB009", expr, "object literals are only allowed as the second argument of emit(...)");
+        return undefined;
+      case "errorRef":
+        this.error("TSB006", expr, "unexpected error reference");
+        return undefined;
+    }
+  }
+
+  private inferNumber(
+    expr: Extract<Expr, { kind: "number" }>,
+    expected: TypeRef | undefined,
+  ): TypeRef | undefined {
+    const raw = expr.raw.replace(/_/g, "");
+    if (raw.includes(".") || raw.includes("e") || raw.includes("E")) {
+      this.error(
+        "TSB003",
+        expr,
+        "decimal literals are not supported; the host has no floating point",
+      );
+      return undefined;
+    }
+    let value: bigint;
+    try {
+      value = BigInt(raw);
+    } catch {
+      this.error("TSB003", expr, `invalid integer literal '${expr.raw}'`);
+      return undefined;
+    }
+
+    if (expected && !isInteger(expected)) {
+      this.error("TSB003", expr, `expected ${describe(expected)}, got a number literal`);
+      return undefined;
+    }
+    if (expected) {
+      if (expr.isBigInt) {
+        if (expected.name === "u32") {
+          this.error("TSB003", expr, "use a plain integer literal for u32 (drop the 'n' suffix)");
+          return undefined;
+        }
+        if (!this.fits(value, expected.name)) {
+          this.error("TSB003", expr, `literal ${raw} does not fit in ${expected.name}`);
+          return undefined;
+        }
+        return expected;
+      }
+      if (expected.name === "u32") {
+        if (value > U32_MAX) {
+          this.error("TSB003", expr, `literal ${raw} does not fit in u32`);
+          return undefined;
+        }
+        return expected;
+      }
+      this.error(
+        "TSB003",
+        expr,
+        `use a bigint literal (e.g. ${raw}n) for ${expected.name}; plain integer literals are u32`,
+      );
+      return undefined;
+    }
+    if (expr.isBigInt) {
+      if (!this.fits(value, "i128")) {
+        this.error("TSB003", expr, `literal ${raw} does not fit in i128`);
+        return undefined;
+      }
+      return { name: "i128", args: [] };
+    }
+    if (value > U32_MAX) {
+      this.error(
+        "TSB003",
+        expr,
+        `literal ${raw} does not fit in u32; add an 'n' suffix for i128, u64 or i64`,
+      );
+      return undefined;
+    }
+    return { name: "u32", args: [] };
+  }
+
+  private fits(value: bigint, type: string): boolean {
+    switch (type) {
+      case "u32":
+        return value >= 0n && value <= U32_MAX;
+      case "u64":
+        return value >= 0n && value <= U64_MAX;
+      case "i64":
+        return value <= I64_MAX;
+      case "i128":
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private inferCall(expr: Extract<Expr, { kind: "call" }>, state: FnState): TypeRef | undefined {
+    const callee = expr.callee;
+
+    if (callee.kind === "ident") {
+      switch (callee.name) {
+        case "emit":
+          return this.inferEmit(expr, state);
+        case "tokenTransfer": {
+          if (expr.args.length !== 4) {
+            this.error("TSB009", expr, "tokenTransfer expects (token, from, to, amount)");
+            return undefined;
+          }
+          const expected: TypeRef[] = [
+            { name: "Address", args: [] },
+            { name: "Address", args: [] },
+            { name: "Address", args: [] },
+            { name: "i128", args: [] },
+          ];
+          expr.args.forEach((arg, index) => {
+            const want = expected[index] as TypeRef;
+            const actual = this.infer(arg, want, state);
+            this.expectType(actual, want, arg, "TSB003", `argument ${index + 1} of tokenTransfer`);
+          });
+          return { name: "void", args: [] };
+        }
+        case "contractAddress": {
+          if (expr.args.length !== 0) {
+            this.error("TSB009", expr, "contractAddress() takes no arguments");
+            return undefined;
+          }
+          return { name: "Address", args: [] };
+        }
+        case "now": {
+          if (expr.args.length !== 0) {
+            this.error("TSB009", expr, "now() takes no arguments");
+            return undefined;
+          }
+          return { name: "u64", args: [] };
+        }
+        default:
+          this.error("TSB002", expr, `unknown function '${callee.name}'`);
+          return undefined;
+      }
+    }
+
+    if (callee.kind === "prop") {
+      // Map field methods: this.<field>.get/set/has(...)
+      if (
+        callee.object.kind === "prop" &&
+        callee.object.object.kind === "this"
+      ) {
+        const field = this.fields.get(callee.object.name);
+        if (!field) {
+          this.error("TSB002", callee.object, `unknown state field '${callee.object.name}'`);
+          return undefined;
+        }
+        if (!isMap(field.type)) {
+          // Not a Map field: fall through to the generic method-call rules below
+          // (for example `this.admin.requireAuth()`).
+        } else if (state.inConstructor) {
+          this.error("TSB014", expr, `a @constructor cannot read state ('${field.name}')`);
+          return undefined;
+        } else {
+          const key = field.type.args[0] as TypeRef;
+          const value = field.type.args[1] as TypeRef;
+          switch (callee.name) {
+            case "get": {
+              if (expr.args.length !== 1) {
+                this.error("TSB009", expr, "Map.get takes exactly one key");
+                return undefined;
+              }
+              const arg = expr.args[0] as Expr;
+              const actual = this.infer(arg, key, state);
+              this.expectType(actual, key, arg, "TSB003", `key of '${field.name}'`);
+              return optionOf(value);
+            }
+            case "set": {
+              if (expr.args.length !== 2) {
+                this.error("TSB009", expr, "Map.set takes (key, value)");
+                return undefined;
+              }
+              const keyArg = expr.args[0] as Expr;
+              const valueArg = expr.args[1] as Expr;
+              const actualKey = this.infer(keyArg, key, state);
+              this.expectType(actualKey, key, keyArg, "TSB003", `key of '${field.name}'`);
+              const actualValue = this.infer(valueArg, value, state);
+              this.expectType(actualValue, value, valueArg, "TSB003", `value of '${field.name}'`);
+              state.writesState = true;
+              return { name: "void", args: [] };
+            }
+            case "has": {
+              if (expr.args.length !== 1) {
+                this.error("TSB009", expr, "Map.has takes exactly one key");
+                return undefined;
+              }
+              const arg = expr.args[0] as Expr;
+              const actual = this.infer(arg, key, state);
+              this.expectType(actual, key, arg, "TSB003", `key of '${field.name}'`);
+              return { name: "bool", args: [] };
+            }
+            default:
+              this.error(
+                "TSB009",
+                expr,
+                `Map field '${field.name}' only supports .get(key), .set(key, value) and .has(key)`,
+              );
+              return undefined;
+          }
+        }
+      }
+
+      if (callee.name === "requireAuth") {
+        if (expr.args.length !== 0) {
+          this.error("TSB009", expr, "requireAuth() takes no arguments");
+          return undefined;
+        }
+        const target = this.infer(callee.object, undefined, state);
+        if (!target) return undefined;
+        if (target.name !== "Address") {
+          this.error(
+            "TSB008",
+            expr,
+            `requireAuth() is only available on Address values, got ${describe(target)}`,
+          );
+          return undefined;
+        }
+        if (state.inConstructor) {
+          this.error("TSB013", expr, "a @constructor cannot call requireAuth()");
+          return undefined;
+        }
+        state.hasRequireAuth = true;
+        return { name: "void", args: [] };
+      }
+
+      this.error("TSB009", expr, `unsupported method call '.${callee.name}(...)'`);
+      return undefined;
+    }
+
+    this.error("TSB009", expr, "unsupported call expression");
+    return undefined;
+  }
+
+  private inferEmit(expr: Extract<Expr, { kind: "call" }>, state: FnState): TypeRef | undefined {
+    if (expr.args.length !== 2) {
+      this.error("TSB012", expr, "emit(event, { ...fields }) takes exactly two arguments");
+      return undefined;
+    }
+    const eventArg = expr.args[0] as Expr;
+    const objectArg = expr.args[1] as Expr;
+    if (eventArg.kind !== "ident") {
+      this.error("TSB012", eventArg, "the first argument of emit must be an event name");
+      return undefined;
+    }
+    const event = this.events.get(eventArg.name);
+    if (!event) {
+      this.error("TSB012", eventArg, `unknown event '${eventArg.name}'`);
+      return undefined;
+    }
+    if (objectArg.kind !== "object") {
+      this.error("TSB012", objectArg, "the second argument of emit must be an object literal");
+      return undefined;
+    }
+    const byName = new Map(event.fields.map((field) => [field.name, field]));
+    const seen = new Set<string>();
+    for (const prop of objectArg.props) {
+      if (seen.has(prop.name)) {
+        this.error("TSB012", objectArg, `event '${event.name}': duplicate field '${prop.name}'`);
+        continue;
+      }
+      seen.add(prop.name);
+      const field = byName.get(prop.name);
+      if (!field) {
+        this.error("TSB012", objectArg, `event '${event.name}' has no field '${prop.name}'`);
+        continue;
+      }
+      const actual = this.infer(prop.value, undefined, state);
+      if (actual && !sameType(actual, field.type)) {
+        this.error(
+          "TSB012",
+          objectArg,
+          `event '${event.name}': field '${prop.name}' expects ${describe(field.type)}, got ${describe(actual)}`,
+        );
+      }
+    }
+    for (const field of event.fields) {
+      if (!seen.has(field.name)) {
+        this.error("TSB012", objectArg, `event '${event.name}': missing field '${field.name}'`);
+      }
+    }
+    return { name: "void", args: [] };
+  }
+
+  private inferBinary(expr: Extract<Expr, { kind: "binary" }>, state: FnState): TypeRef | undefined {
+    const op = expr.op;
+
+    if (op === "&&" || op === "||") {
+      const bool = { name: "bool", args: [] };
+      const left = this.infer(expr.left, bool, state);
+      const right = this.infer(expr.right, bool, state);
+      if (left && left.name !== "bool") {
+        this.error("TSB003", expr, `'${op}' expects bool operands, got ${describe(left)}`);
+        return undefined;
+      }
+      if (right && right.name !== "bool") {
+        this.error("TSB003", expr, `'${op}' expects bool operands, got ${describe(right)}`);
+        return undefined;
+      }
+      return bool;
+    }
+
+    const isArithmetic = ["+", "-", "*", "/", "%"].includes(op);
+    const isOrdering = ["<", "<=", ">", ">="].includes(op);
+    const isEquality = ["===", "!==", "==", "!="].includes(op);
+
+    let left = this.infer(expr.left, undefined, state);
+    if (!left) return undefined;
+    if (isOption(left)) {
+      this.error("TSB011", expr.left, "Map.get(...) returns an optional value; unwrap it with '?? <default>'");
+      return undefined;
+    }
+    const right = this.infer(expr.right, left, state);
+    if (!right) return undefined;
+
+    // A literal on the left did not know its type yet; retry with the right operand's type.
+    if (
+      (expr.left.kind === "number" || expr.left.kind === "unary") &&
+      !sameType(left, right) &&
+      isInteger(right)
+    ) {
+      const retyped = this.infer(expr.left, right, state);
+      if (retyped) left = retyped;
+    }
+
+    if (!sameType(left, right)) {
+      this.error(
+        "TSB003",
+        expr,
+        `type mismatch: ${describe(left)} ${op} ${describe(right)}`,
+      );
+      return undefined;
+    }
+
+    if (isArithmetic) {
+      if (!isInteger(left)) {
+        this.error("TSB003", expr, `'${op}' expects integers, got ${describe(left)}`);
+        return undefined;
+      }
+      return left;
+    }
+    if (isOrdering) {
+      if (!isInteger(left)) {
+        this.error("TSB003", expr, `'${op}' expects integers, got ${describe(left)}`);
+        return undefined;
+      }
+      return { name: "bool", args: [] };
+    }
+    if (isEquality) {
+      if (!isScalar(left)) {
+        this.error("TSB003", expr, `'${op}' cannot compare ${describe(left)} values`);
+        return undefined;
+      }
+      return { name: "bool", args: [] };
+    }
+    this.error("TSB009", expr, `unsupported operator '${op}'`);
+    return undefined;
+  }
+}

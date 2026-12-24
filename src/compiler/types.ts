@@ -1,0 +1,52 @@
+export type Durability = "instance" | "persistent" | "temporary";
+
+export interface TypeRef {
+  name: string;
+  args: TypeRef[];
+}
+
+export const INTEGER_TYPES = ["u32", "u64", "i64", "i128"] as const;
+
+export const SCALAR_TYPES = [
+  "u32",
+  "u64",
+  "i64",
+  "i128",
+  "bool",
+  "Address",
+  "Symbol",
+  "string",
+] as const;
+
+export function t(name: string, args: TypeRef[] = []): TypeRef {
+  return { name, args };
+}
+
+export function sameType(a: TypeRef, b: TypeRef): boolean {
+  if (a.name !== b.name || a.args.length !== b.args.length) return false;
+  return a.args.every((arg, index) => sameType(arg, b.args[index] as TypeRef));
+}
+
+export function isInteger(type: TypeRef): boolean {
+  return (INTEGER_TYPES as readonly string[]).includes(type.name);
+}
+
+export function isScalar(type: TypeRef): boolean {
+  return (SCALAR_TYPES as readonly string[]).includes(type.name);
+}
+
+export function isMap(type: TypeRef): boolean {
+  return type.name === "Map";
+}
+
+/** Default value used when reading an unset numeric or bool storage entry. */
+export function zeroDefault(type: TypeRef): string | undefined {
+  if (isInteger(type)) return "0";
+  if (type.name === "bool") return "false";
+  return undefined;
+}
+
+export function describe(type: TypeRef): string {
+  if (type.args.length === 0) return type.name;
+  return `${type.name}<${type.args.map(describe).join(", ")}>`;
+}
