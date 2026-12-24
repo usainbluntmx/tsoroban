@@ -1,0 +1,51 @@
+# AGENTS.md
+
+Short instructions for AI agents (and judges) working in this repository.
+
+## What this is
+
+`tsoroban` compiles a typed subset of TypeScript into Rust for Stellar Soroban contracts, then
+builds the wasm with the official Stellar toolchain. The deployed contract is a normal
+`soroban-sdk 30.1.0` contract compiled for `wasm32v1-none`.
+
+- Language reference: [`docs/language.md`](docs/language.md)
+- Public README (what, who for, how to run): [`README.md`](README.md)
+
+## How to run
+
+Requirements: Node >= 20, Rust stable with the `wasm32v1-none` target, Stellar CLI 30.x on `PATH`.
+
+```bash
+npm ci
+npm test                         # tsc + node:test, 188 tests, no network needed
+node dist/src/cli.js check examples/token/token.ts
+node dist/src/cli.js build examples/token/token.ts --out out
+bash scripts/verify-examples.sh  # builds the three examples with stellar contract build
+bash scripts/demo-fresh.sh       # self-contained: own keys, deploys, funds, releases (~40 s)
+```
+
+`bash scripts/demo-fresh.sh` is the one command that demonstrates everything. `npm run demo` also
+works: it releases the open escrow listed in the README if the local `dev` identity exists, and
+otherwise falls back to read-only balances. `npm run demo -- --read-only` never sends.
+
+Environment variables are optional and documented in the README (`TOKEN_ID`, `ESCROW_ID`,
+`DEMO_SELLER`, `DEMO_SOURCE`, `DEMO_SECRET`, `RPC_URL`, `CARGO_TARGET_DIR`).
+
+## Rules for agents working here
+
+- Do not put secrets, seed phrases or secret keys in the repository or in command lines. The demo
+  reads keys from the Stellar CLI keystore (`~/.config/stellar/identity/*.toml`) or `DEMO_SECRET`.
+- `src/compiler/ir.ts` is the boundary: the emitter reads the IR, never the TypeScript AST.
+- Diagnostics are part of the contract: codes `TSB001`–`TSB016` and `TSB100` have tests in
+  `tests/validate.test.ts`; do not reuse a code for a different meaning.
+- Golden Rust output lives in `tests/expected/*.rs`; after an intentional emitter change, regenerate
+  it with `node -e` or by running the tests and updating the three files deliberately.
+- New language features need: parser support, validator rules with a stable code, IR, emitter,
+  at least one positive and one negative test, and an example that builds.
+- `npm test` and `bash scripts/verify-examples.sh` must stay green before any commit.
+
+## Status
+
+See "What is not done yet" in the README. In short: no floating point, no generics, no
+cross-contract client bindings, no generated Rust tests, no mainnet deployment, no agent tooling
+yet. Testnet only.

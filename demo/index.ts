@@ -23,40 +23,60 @@ const SELLER =
   process.env["DEMO_SELLER"] ?? "GBMA4MFKNKBY2BRCX2VIEXTSNOXOH52DYJNAEDGI7LP5BVMZDVXOP52Y";
 const READ_ONLY = process.argv.includes("--read-only");
 
+interface LoadedSigner {
+  signer?: Keypair;
+  problem?: string;
+}
+
 function line(label: string, value: string): void {
   console.log(`  ${label.padEnd(8)} ${value}`);
 }
 
 /**
  * Local demo only: sign with a key from the Stellar CLI keystore (or DEMO_SECRET).
- * The secret never leaves this process and is never printed.
+ * The secret never leaves this process and is never printed. Without a key the demo
+ * still runs in read-only mode, so a fresh clone can show live state.
  */
-function loadSigner(): Keypair {
+function loadSigner(): LoadedSigner {
   const fromEnv = process.env["DEMO_SECRET"];
-  if (fromEnv) return Keypair.fromSecret(fromEnv.trim());
-  const secret = execFileSync("stellar", ["keys", "secret", SOURCE], {
-    encoding: "utf8",
-  }).trim();
-  return Keypair.fromSecret(secret);
+  if (fromEnv) {
+    try {
+      return { signer: Keypair.fromSecret(fromEnv.trim()) };
+    } catch {
+      return { problem: "DEMO_SECRET is not a valid Stellar secret key" };
+    }
+  }
+  try {
+    const secret = execFileSync("stellar", ["keys", "secret", SOURCE], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return { signer: Keypair.fromSecret(secret) };
+  } catch {
+    return {
+      problem: `no signing key found: set DEMO_SECRET, or create a Stellar CLI identity named '${SOURCE}' (stellar keys generate ${SOURCE} --network testnet --fund)`,
+    };
+  }
 }
 
 async function main(): Promise<void> {
-  const signer = loadSigner();
-  const buyer = signer.publicKey();
+  const { signer, problem } = loadSigner();
+  const buyer = signer?.publicKey();
+  const signerOptions = signer
+    ? { publicKey: buyer, signTransaction: signer }
+    : {};
 
   const token = new TokenClient({
     contractId: TOKEN_ID,
     networkPassphrase: NETWORK_PASSPHRASE,
     rpcUrl: RPC_URL,
-    publicKey: buyer,
-    signTransaction: signer,
+    ...signerOptions,
   });
   const escrow = new EscrowClient({
     contractId: ESCROW_ID,
     networkPassphrase: NETWORK_PASSPHRASE,
     rpcUrl: RPC_URL,
-    publicKey: buyer,
-    signTransaction: signer,
+    ...signerOptions,
   });
 
   const balanceOf = async (owner: string): Promise<bigint> =>
@@ -66,23 +86,28 @@ async function main(): Promise<void> {
   line("network", "testnet");
   line("token", TOKEN_ID);
   line("escrow", ESCROW_ID);
-  line("buyer", buyer);
+  if (buyer) line("buyer", buyer);
+  if (problem && !READ_ONLY) console.log(`note: ${problem}`);
 
   const sellerBefore = SELLER ? await balanceOf(SELLER) : undefined;
+  const buyerBefore = buyer ? await balanceOf(buyer) : undefined;
   const before = {
     escrow: await balanceOf(ESCROW_ID),
-    buyer: await balanceOf(buyer),
   };
 
   console.log("");
   console.log("balances before:");
   line("escrow", before.escrow.toString());
-  line("buyer", before.buyer.toString());
+  if (buyerBefore !== undefined) line("buyer", buyerBefore.toString());
   if (sellerBefore !== undefined) line("seller", sellerBefore.toString());
 
-  if (READ_ONLY) {
+  if (READ_ONLY || !signer) {
     console.log("");
-    console.log("--read-only: nothing was sent");
+    console.log(
+      READ_ONLY
+        ? "--read-only: nothing was sent"
+        : "no signing key: showing balances only (nothing was sent)",
+    );
     return;
   }
 
@@ -102,14 +127,16 @@ async function main(): Promise<void> {
 
   const after = {
     escrow: await balanceOf(ESCROW_ID),
-    buyer: await balanceOf(buyer),
   };
+  const buyerAfter = buyer ? await balanceOf(buyer) : undefined;
   const sellerAfter = SELLER ? await balanceOf(SELLER) : undefined;
 
   console.log("");
   console.log("balances after:");
   line("escrow", `${before.escrow} -> ${after.escrow}`);
-  line("buyer", `${before.buyer} -> ${after.buyer}`);
+  if (buyerBefore !== undefined && buyerAfter !== undefined) {
+    line("buyer", `${buyerBefore} -> ${buyerAfter}`);
+  }
   if (sellerBefore !== undefined && sellerAfter !== undefined) {
     line("seller", `${sellerBefore} -> ${sellerAfter}`);
   }

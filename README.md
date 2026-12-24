@@ -7,9 +7,17 @@ Write Soroban smart contracts in **TypeScript**, deploy **auditable Rust**.
 Stellar toolchain. The deployed contract is a regular Soroban contract: same spec, same auth model,
 same storage semantics, same bindings.
 
-> **Status:** Day 4. `tsoroban check`, `tsoroban build` and `tsoroban deploy` work end to end, the
-> three examples are deployed to Stellar testnet, and `npm run demo` moves tokens through the
-> deployed contracts using generated TypeScript bindings.
+> **Status:** working v0.1 for Stellar Hacks: Full Orbit. `tsoroban check`, `build` and `deploy`
+> work end to end, the three examples are deployed to Stellar testnet, and a typed-client demo
+> moves tokens through them. What is not finished yet is listed in
+> [What is not done yet](#what-is-not-done-yet).
+
+## Who it is for
+
+- **Soroban developers** who write TypeScript and want to ship contracts without learning the full
+  Rust dialect first, while keeping a Rust artifact their team can audit.
+- **AI coding agents**: TypeScript is the language models write most reliably, and the compiler
+  rejects everything outside a small, explicit subset with stable diagnostics.
 
 ## Why
 
@@ -20,28 +28,72 @@ same storage semantics, same bindings.
 - **Auditable output.** The generated Rust is committed next to the TypeScript source and can be
   reviewed line by line. A source map links every generated line back to its TypeScript origin.
 
-## Quickstart (development)
+## How to run
 
 Requirements: Node.js >= 20, Rust (stable) with the `wasm32v1-none` target, and the
 [Stellar CLI](https://github.com/stellar/stellar-cli).
 
 ```bash
+# one-time setup
+rustup default stable
+rustup target add wasm32v1-none
+# install the Stellar CLI (30.x): https://github.com/stellar/stellar-cli/releases
+
+# clone and test (no network needed)
 git clone https://github.com/usainbluntmx/tsoroban.git
 cd tsoroban
 npm ci
-npm test          # builds with tsc and runs the test suite (node:test)
-node dist/src/cli.js --help
+npm test
+```
 
-# validate, compile and deploy one contract
+### The one command that starts the demo
+
+```bash
+bash scripts/demo-fresh.sh
+```
+
+It creates its own testnet identities, deploys a fresh token and escrow from the TypeScript
+examples, funds the escrow, and releases it through the generated TypeScript bindings. It needs no
+pre-existing key, address or contract and takes about 40 seconds with a warm Rust target directory
+(the first `stellar contract build` compiles `soroban-sdk` once).
+
+Other ways to run it:
+
+```bash
+npm run demo                  # releases the open escrow below with the local `dev` identity
+npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
+bash scripts/verify-examples.sh   # compiles the three examples and checks the wasm artifacts
+bash scripts/deploy-examples.sh   # deploys the three examples to testnet and smoke tests them
+```
+
+### Environment variables
+
+All optional; no secrets are stored in the repository.
+
+| Variable | Used by | Default |
+|---|---|---|
+| `TOKEN_ID` | demo | the verified token deployment below |
+| `ESCROW_ID` | demo | the open escrow below |
+| `DEMO_SELLER` | demo | the seller address of the recorded run |
+| `DEMO_SOURCE` | demo | `dev` (identity in the local Stellar CLI keystore) |
+| `DEMO_SECRET` | demo | unset; a Stellar secret key used instead of the keystore (never printed) |
+| `RPC_URL` | demo | `https://soroban-testnet.stellar.org` |
+| `CARGO_TARGET_DIR` | scripts | `~/.cache/tsoroban-target` |
+
+Without `DEMO_SECRET` and without a matching identity in the Stellar CLI keystore, the demo falls
+back to read-only mode and says so.
+
+### Compile and deploy one contract
+
+```bash
 node dist/src/cli.js check examples/token/token.ts
-node dist/src/cli.js build examples/token/token.ts --out out
+node dist/src/cli.js build examples/token/token.ts --out out --print-rust
 node dist/src/cli.js deploy examples/token/token.ts --out out --network testnet --source dev \
   --alias my-token -- --admin G... --decimals 7 --name "Demo" --symbol DMO
-
-# or run everything: all examples
-bash scripts/verify-examples.sh    # build all three examples, check the wasm artifacts
-bash scripts/deploy-examples.sh    # deploy to testnet and smoke test each contract
 ```
+
+See [docs/language.md](docs/language.md) for the accepted TypeScript subset, the Rust mapping and
+the `TSB###` diagnostics. `AGENTS.md` has the short version for AI agents.
 
 ## Verified testnet deployments
 
@@ -54,22 +106,28 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 | Token | `examples/token/token.ts` | 3,254 B | `3c279114d7189ff4786b2db5f093114e526450ccb664165ea64f1a1ea2952cca` | `CDZYJBQ7GAFG4IQBCOE2GM2ETCL4KUA6FBWY4Z5GHUSZTQIKRXHSYLN2` |
 | Escrow | `examples/escrow/escrow.ts` | 3,899 B | `5e5ecb7164a5a9970fa5d5cc7909fbe13d1b2b014476d91af1336812b2d14d1d` | `CDAVEWWMH3ZRTP2T2Z4IOMS5NPNQ4EGHWICMLTNEV2K43ED43J726JRL` |
 
-An open escrow funded with 250,000 TSO (token above) is left for inspection:
-`CB4MLJFCD2AWODP2VTYKP34XV2A2M4U54WD5GSQNZPP7UGBAXZWYRYBG` (alias `tso-escrow-open`).
+The on-chain wasm hash matches the local sha256 for every row
+(`stellar contract info hash --contract-id <id> --network testnet`).
 
-The flow that was exercised on testnet: `mint` → `balance` → `transfer` (and
-`Error(Contract, #2)` on insufficient balance, `Error(Auth, InvalidAction)` without the owner's
-signature), plus `fund` → `release` on the escrow (`#4 TooEarly` and `#3 AlreadyReleased` on the
-error paths).
+An open escrow funded with 250,000 TSO (token above) is left for inspection:
+`CB4MLJFCD2AWODP2VTYKP34XV2A2M4U54WD5GSQNZPP7UGBAXZWYRYBG` (alias `tso-escrow-open`, buyer `dev`,
+seller `alice`, deadline one week after deployment).
+
+Transactions from the verified runs:
+
+- escrow release (demo run): `d4da5af90b7b1372801560c4b5f428402d9fd45a249da307520822bd813dc886`
+- escrow fund and release (deploy script run): events on `CDAVEWWMH3ZRTP2T2Z4IOMS5NPNQ4EGHWICMLTNEV2K43ED43J726JRL`
+- self-contained judge demo run: token `CAYPZOHUEPFIFAVFRPL3UEDBSWC6OD4GXRYI6JIY6GOWP4T5YLU2NH5X`, release tx
+  `c2793bfc7bcea8890b6538c5d571b0cd5ee5c77691c6a9360c585bfb4506895f`
+
+The flows exercised on testnet: `mint` → `balance` → `transfer` (with `Error(Contract, #2)` on
+insufficient balance and `Error(Auth, InvalidAction)` without the owner's signature), plus `fund` →
+`release` on the escrow (`#4 TooEarly` before the deadline and `#3 AlreadyReleased` on a second
+release).
 
 ## Demo
 
 ![tsoroban demo](docs/demo.gif)
-
-```bash
-npm run demo                  # releases the open escrow with the buyer's signature
-npm run demo -- --read-only   # prints balances only
-```
 
 The demo uses typed clients generated from the deployed contract specs
 (`npx @stellar/stellar-sdk generate`), reads the token balances of the escrow, the buyer and the
@@ -93,8 +151,26 @@ balances after:
 The GIF and [`docs/demo-transcript.txt`](docs/demo-transcript.txt) come from a real run against
 testnet escrow `CBFO6CNN2UYNRFG4DESJ6GNX3FMSI6CM6MV2CKJH75K675K7WBMTCNZ5` (released by that run);
 the escrow left open for inspection above is a fresh one. See
-[`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) for the 3-minute video script and
-[`demo/README.md`](demo/README.md) for the demo environment variables.
+[`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) for the 3-minute video script (the demo video is
+optional for the hackathon) and [`demo/README.md`](demo/README.md) for the demo details.
+
+## What is not done yet
+
+Honest list of what a judge will not find in this repository:
+
+- **Subset limits.** No floating point, no `for` loops, no `try/catch`, no string literals, no
+  generics beyond `Map<K, V>`, no async. Structs (`interface`) are supported by the compiler and the
+  emitter but no example deploys one yet.
+- **No cross-contract client bindings.** Contracts can call a SEP-41 token through
+  `tokenTransfer(...)` (the escrow does), but there is no generic generated client for arbitrary
+  contracts.
+- **No generated Rust unit tests.** Behaviour is verified by the compiler test suite (188 tests,
+  golden Rust files) and by the on-chain runs listed above.
+- **No mainnet deployment.** Everything is on testnet.
+- **No editor/LSP plugin.** `src/runtime/tsoroban.d.ts` gives editor types for the subset only.
+- **Agent tooling is not built.** The skill and MCP server are on the roadmap, not in the repo.
+- **The 3-minute video is not recorded** (optional for submission). The GIF and transcript are real
+  runs.
 
 ## Layout
 
@@ -125,6 +201,7 @@ docs/
   demo.gif          rendered demo run (scripts/render-demo-gif.py)
   demo-transcript.txt
 scripts/
+  demo-fresh.sh        self-contained judge demo (own keys, deploy, fund, release)
   verify-examples.sh   builds all examples and checks the wasm artifacts
   deploy-examples.sh   deploys the examples to testnet and smoke tests them
   render-demo-gif.py   renders docs/demo.gif from the transcript
@@ -135,12 +212,10 @@ tests/
 
 ## Roadmap
 
-1. **v0.1.0** — `check`, `build`, `deploy` and the typed-client demo (done); recording the
-   3-minute video and submitting to Stellar Hacks: Full Orbit.
-2. Structs and enums end to end, cross-contract clients, generated Rust tests.
-3. Agent tooling: a skill and an MCP server so coding agents can write, check and deploy contracts.
-
-See [docs/language.md](docs/language.md) for the language reference.
+1. **v0.1** — `check`, `build`, `deploy`, typed-client demo (done).
+2. Structs and enums end to end with examples, cross-contract client bindings, generated Rust tests.
+3. Agent tooling: a skill and an MCP server so coding agents can write, check and deploy contracts
+   in TypeScript.
 
 ## License
 
