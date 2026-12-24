@@ -1,0 +1,128 @@
+export const COMMANDS = ["check", "build", "deploy"] as const;
+
+export type Command = (typeof COMMANDS)[number];
+
+export type Action = Command | "help" | "version";
+
+export interface ParsedArgs {
+  action: Action;
+  file?: string;
+  flags: Record<string, string | boolean>;
+  passthrough: string[];
+}
+
+export class UsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UsageError";
+  }
+}
+
+const BOOLEAN_FLAGS = new Set(["print-rust", "help", "version"]);
+const VALUE_FLAGS = new Set([
+  "out",
+  "network",
+  "source",
+  "alias",
+  "config-dir",
+]);
+const NETWORKS = new Set(["testnet", "mainnet", "futurenet", "localnet"]);
+
+function isCommand(value: string): value is Command {
+  return (COMMANDS as readonly string[]).includes(value);
+}
+
+export function parseArgs(argv: string[]): ParsedArgs {
+  const flags: Record<string, string | boolean> = {};
+  const passthrough: string[] = [];
+
+  if (argv.length === 0) {
+    return { action: "help", flags, passthrough };
+  }
+
+  const first = argv[0] as string;
+  if (first === "-h" || first === "--help" || first === "help") {
+    return { action: "help", flags, passthrough };
+  }
+  if (first === "-v" || first === "--version" || first === "version") {
+    return { action: "version", flags, passthrough };
+  }
+  if (!isCommand(first)) {
+    throw new UsageError(`unknown command '${first}'`);
+  }
+
+  const command: Command = first;
+  let file: string | undefined;
+
+  for (let i = 1; i < argv.length; i += 1) {
+    const token = argv[i] as string;
+
+    if (token === "--") {
+      passthrough.push(...argv.slice(i + 1));
+      break;
+    }
+
+    if (token.startsWith("--")) {
+      const body = token.slice(2);
+      const eq = body.indexOf("=");
+      const name = eq === -1 ? body : body.slice(0, eq);
+
+      if (BOOLEAN_FLAGS.has(name)) {
+        if (eq !== -1) {
+          throw new UsageError(`flag '--${name}' does not take a value`);
+        }
+        flags[name] = true;
+        continue;
+      }
+
+      if (!VALUE_FLAGS.has(name)) {
+        throw new UsageError(`unknown flag '--${name}'`);
+      }
+
+      if (eq !== -1) {
+        const value = body.slice(eq + 1);
+        if (value === "") {
+          throw new UsageError(`flag '--${name}' needs a value`);
+        }
+        flags[name] = value;
+        continue;
+      }
+
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith("--")) {
+        throw new UsageError(`flag '--${name}' needs a value`);
+      }
+      flags[name] = value;
+      i += 1;
+      continue;
+    }
+
+    if (token.startsWith("-")) {
+      throw new UsageError(`unknown option '${token}'`);
+    }
+
+    if (file === undefined) {
+      file = token;
+      continue;
+    }
+
+    throw new UsageError(`unexpected argument '${token}'`);
+  }
+
+  if (file === undefined) {
+    throw new UsageError(`'${command}' needs a <file.ts> argument`);
+  }
+
+  if (passthrough.length > 0 && command !== "deploy") {
+    throw new UsageError("arguments after '--' are only accepted by 'deploy'");
+  }
+
+  const network = flags["network"];
+  if (typeof network === "string" && !NETWORKS.has(network)) {
+    throw new UsageError(
+      `unknown network '${network}' (expected testnet, mainnet, futurenet or localnet)`,
+    );
+  }
+
+  return { action: command, file, flags, passthrough };
+}

@@ -1,0 +1,35 @@
+{
+  "name": "tsoroban",
+  "version": "0.0.1",
+  "description": "Write Soroban smart contracts in TypeScript. Compiles a typed TypeScript subset to auditable Rust for Stellar.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "tsoroban": "dist/src/cli.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "rm -rf dist out",
+    "test": "npm run build && node --test \"dist/tests/*.test.js\"",
+    "prepack": "npm run build"
+  },
+  "keywords": [
+    "stellar",
+    "soroban",
+    "typescript",
+    "smart-contracts",
+    "compiler"
+  ],
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
