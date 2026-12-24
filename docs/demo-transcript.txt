@@ -1,0 +1,21 @@
+$ npm run demo
+tsoroban demo — TypeScript source, Rust contract, Stellar testnet
+  network  testnet
+  token    CDZYJBQ7GAFG4IQBCOE2GM2ETCL4KUA6FBWY4Z5GHUSZTQIKRXHSYLN2
+  escrow   CBFO6CNN2UYNRFG4DESJ6GNX3FMSI6CM6MV2CKJH75K675K7WBMTCNZ5
+  buyer    GC2TGBVR2BA4EWSVYRUR64YF4NP4ZYVARU5J5F4Z7TVU34TVQN27F2WC
+
+balances before:
+  escrow   250000
+  buyer    8500000
+  seller   1250000
+
+calling escrow.release() through the generated TypeScript client…
+  tx       d4da5af90b7b1372801560c4b5f428402d9fd45a249da307520822bd813dc886
+
+balances after:
+  escrow   250000 -> 0
+  buyer    8500000 -> 8500000
+  seller   1250000 -> 1500000
+
+done: the escrow released its balance to the seller

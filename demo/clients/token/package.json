@@ -1,0 +1,18 @@
+{
+  "name": "tsoroban-token",
+  "version": "0.0.1",
+  "description": "Generated TypeScript bindings for tsoroban-token Stellar contract",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.5.0",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  }
+}

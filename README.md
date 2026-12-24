@@ -7,8 +7,9 @@ Write Soroban smart contracts in **TypeScript**, deploy **auditable Rust**.
 Stellar toolchain. The deployed contract is a regular Soroban contract: same spec, same auth model,
 same storage semantics, same bindings.
 
-> **Status:** Day 3. `tsoroban check`, `tsoroban build` and `tsoroban deploy` work end to end; the
-> three examples are built and deployed to Stellar testnet by the scripts in this repository.
+> **Status:** Day 4. `tsoroban check`, `tsoroban build` and `tsoroban deploy` work end to end, the
+> three examples are deployed to Stellar testnet, and `npm run demo` moves tokens through the
+> deployed contracts using generated TypeScript bindings.
 
 ## Why
 
@@ -54,12 +55,46 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 | Escrow | `examples/escrow/escrow.ts` | 3,899 B | `5e5ecb7164a5a9970fa5d5cc7909fbe13d1b2b014476d91af1336812b2d14d1d` | `CDAVEWWMH3ZRTP2T2Z4IOMS5NPNQ4EGHWICMLTNEV2K43ED43J726JRL` |
 
 An open escrow funded with 250,000 TSO (token above) is left for inspection:
-`CBCS7TKWTDCALUFVQQO7JQZYQAUDWPQQ3JXQKBYIRFKUAIO2MGK6UCXC`.
+`CB4MLJFCD2AWODP2VTYKP34XV2A2M4U54WD5GSQNZPP7UGBAXZWYRYBG` (alias `tso-escrow-open`).
 
 The flow that was exercised on testnet: `mint` → `balance` → `transfer` (and
 `Error(Contract, #2)` on insufficient balance, `Error(Auth, InvalidAction)` without the owner's
 signature), plus `fund` → `release` on the escrow (`#4 TooEarly` and `#3 AlreadyReleased` on the
 error paths).
+
+## Demo
+
+![tsoroban demo](docs/demo.gif)
+
+```bash
+npm run demo                  # releases the open escrow with the buyer's signature
+npm run demo -- --read-only   # prints balances only
+```
+
+The demo uses typed clients generated from the deployed contract specs
+(`npx @stellar/stellar-sdk generate`), reads the token balances of the escrow, the buyer and the
+seller, calls `escrow.release()`, and prints the before/after:
+
+```
+balances before:
+  escrow   250000
+  buyer    8500000
+  seller   1250000
+
+calling escrow.release() through the generated TypeScript client…
+  tx       d4da5af90b7b1372801560c4b5f428402d9fd45a249da307520822bd813dc886
+
+balances after:
+  escrow   250000 -> 0
+  buyer    8500000 -> 8500000
+  seller   1250000 -> 1500000
+```
+
+The GIF and [`docs/demo-transcript.txt`](docs/demo-transcript.txt) come from a real run against
+testnet escrow `CBFO6CNN2UYNRFG4DESJ6GNX3FMSI6CM6MV2CKJH75K675K7WBMTCNZ5` (released by that run);
+the escrow left open for inspection above is a fresh one. See
+[`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) for the 3-minute video script and
+[`demo/README.md`](demo/README.md) for the demo environment variables.
 
 ## Layout
 
@@ -81,11 +116,18 @@ src/
     tsoroban.d.ts   ambient types for your editor (Address, Map, i128, builtins)
 examples/
   counter/counter.ts   token/token.ts   escrow/escrow.ts
+demo/
+  index.ts          typed-client demo: reads balances, releases the escrow
+  clients/          bindings generated from the deployed contract specs
 docs/
   language.md       the accepted TypeScript subset, the Rust mapping, diagnostics
+  DEMO_SCRIPT.md    the 3-minute video script
+  demo.gif          rendered demo run (scripts/render-demo-gif.py)
+  demo-transcript.txt
 scripts/
-  verify-examples.sh  builds all examples and checks the wasm artifacts
-  deploy-examples.sh  deploys the examples to testnet and smoke tests them
+  verify-examples.sh   builds all examples and checks the wasm artifacts
+  deploy-examples.sh   deploys the examples to testnet and smoke tests them
+  render-demo-gif.py   renders docs/demo.gif from the transcript
 tests/
   *.test.ts         node:test suites, compiled alongside src
   expected/*.rs     golden Rust output for the three examples
@@ -93,8 +135,8 @@ tests/
 
 ## Roadmap
 
-1. **v0.1.0** — `check`, `build` and `deploy` (done); working on the demo and the submission
-   package for Stellar Hacks: Full Orbit.
+1. **v0.1.0** — `check`, `build`, `deploy` and the typed-client demo (done); recording the
+   3-minute video and submitting to Stellar Hacks: Full Orbit.
 2. Structs and enums end to end, cross-contract clients, generated Rust tests.
 3. Agent tooling: a skill and an MCP server so coding agents can write, check and deploy contracts.
 

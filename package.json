@@ -19,7 +19,8 @@
     "build": "tsc -p tsconfig.json",
     "clean": "rm -rf dist out",
     "test": "npm run build && node --test \"dist/tests/*.test.js\"",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "demo": "npm --prefix demo install --silent --no-fund --no-audit && npm --prefix demo run build && node demo/dist/index.js"
   },
   "keywords": [
     "stellar",

@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { Keypair } from "@stellar/stellar-sdk";
+import { Client as EscrowClient } from "./clients/escrow/src/index.js";
+import { Client as TokenClient } from "./clients/token/src/index.js";
+
+// The contracts in this demo were compiled from TypeScript by tsoroban:
+//   examples/token/token.ts  -> token  (deployed by scripts/deploy-examples.sh)
+//   examples/escrow/escrow.ts -> escrow (funded, left open for the demo)
+// The clients under ./clients were generated with:
+//   npx @stellar/stellar-sdk generate --contract-id <id> --network testnet
+
+const RPC_URL = process.env["RPC_URL"] ?? "https://soroban-testnet.stellar.org";
+const NETWORK_PASSPHRASE = "Test SDF Network ; September 2015";
+
+const TOKEN_ID =
+  process.env["TOKEN_ID"] ?? "CDZYJBQ7GAFG4IQBCOE2GM2ETCL4KUA6FBWY4Z5GHUSZTQIKRXHSYLN2";
+const ESCROW_ID =
+  process.env["ESCROW_ID"] ?? "CB4MLJFCD2AWODP2VTYKP34XV2A2M4U54WD5GSQNZPP7UGBAXZWYRYBG";
+
+const SOURCE = process.env["DEMO_SOURCE"] ?? "dev";
+const SELLER =
+  process.env["DEMO_SELLER"] ?? "GBMA4MFKNKBY2BRCX2VIEXTSNOXOH52DYJNAEDGI7LP5BVMZDVXOP52Y";
+const READ_ONLY = process.argv.includes("--read-only");
+
+function line(label: string, value: string): void {
+  console.log(`  ${label.padEnd(8)} ${value}`);
+}
+
+/**
+ * Local demo only: sign with a key from the Stellar CLI keystore (or DEMO_SECRET).
+ * The secret never leaves this process and is never printed.
+ */
+function loadSigner(): Keypair {
+  const fromEnv = process.env["DEMO_SECRET"];
+  if (fromEnv) return Keypair.fromSecret(fromEnv.trim());
+  const secret = execFileSync("stellar", ["keys", "secret", SOURCE], {
+    encoding: "utf8",
+  }).trim();
+  return Keypair.fromSecret(secret);
+}
+
+async function main(): Promise<void> {
+  const signer = loadSigner();
+  const buyer = signer.publicKey();
+
+  const token = new TokenClient({
+    contractId: TOKEN_ID,
+    networkPassphrase: NETWORK_PASSPHRASE,
+    rpcUrl: RPC_URL,
+    publicKey: buyer,
+    signTransaction: signer,
+  });
+  const escrow = new EscrowClient({
+    contractId: ESCROW_ID,
+    networkPassphrase: NETWORK_PASSPHRASE,
+    rpcUrl: RPC_URL,
+    publicKey: buyer,
+    signTransaction: signer,
+  });
+
+  const balanceOf = async (owner: string): Promise<bigint> =>
+    (await token.balance({ owner })).result;
+
+  console.log("tsoroban demo — TypeScript source, Rust contract, Stellar testnet");
+  line("network", "testnet");
+  line("token", TOKEN_ID);
+  line("escrow", ESCROW_ID);
+  line("buyer", buyer);
+
+  const sellerBefore = SELLER ? await balanceOf(SELLER) : undefined;
+  const before = {
+    escrow: await balanceOf(ESCROW_ID),
+    buyer: await balanceOf(buyer),
+  };
+
+  console.log("");
+  console.log("balances before:");
+  line("escrow", before.escrow.toString());
+  line("buyer", before.buyer.toString());
+  if (sellerBefore !== undefined) line("seller", sellerBefore.toString());
+
+  if (READ_ONLY) {
+    console.log("");
+    console.log("--read-only: nothing was sent");
+    return;
+  }
+
+  console.log("");
+  console.log("calling escrow.release() through the generated TypeScript client…");
+  const tx = await escrow.release();
+  const sent = await tx.signAndSend();
+  const hash = sent.sendTransactionResponse?.hash;
+  if (hash) line("tx", hash);
+
+  const result = sent.result;
+  if (result.isErr()) {
+    console.error(`release failed: ${JSON.stringify(result.unwrapErr())}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  const after = {
+    escrow: await balanceOf(ESCROW_ID),
+    buyer: await balanceOf(buyer),
+  };
+  const sellerAfter = SELLER ? await balanceOf(SELLER) : undefined;
+
+  console.log("");
+  console.log("balances after:");
+  line("escrow", `${before.escrow} -> ${after.escrow}`);
+  line("buyer", `${before.buyer} -> ${after.buyer}`);
+  if (sellerBefore !== undefined && sellerAfter !== undefined) {
+    line("seller", `${sellerBefore} -> ${sellerAfter}`);
+  }
+  console.log("");
+  console.log("done: the escrow released its balance to the seller");
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});
