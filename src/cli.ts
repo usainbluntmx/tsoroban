@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
+import { relative } from "node:path";
 import { parseArgs, UsageError } from "./args.js";
+import { buildContract } from "./compiler/build.js";
 import { checkSource } from "./compiler/check.js";
 import { formatDiagnostic, hasErrors } from "./diagnostics.js";
 import { VERSION } from "./version.js";
@@ -48,6 +50,27 @@ export function runCheck(file: string): number {
   return 0;
 }
 
+export function runBuild(file: string, flags: Record<string, string | boolean>): number {
+  const source = readSource(file);
+  if (source === undefined) return 1;
+  const outRoot = typeof flags["out"] === "string" ? flags["out"] : "out";
+  const outcome = buildContract(source, file, { outRoot });
+  for (const diagnostic of outcome.diagnostics) {
+    console.error(formatDiagnostic(diagnostic));
+  }
+  if (flags["print-rust"] === true && outcome.rust) {
+    console.log(outcome.rust);
+  }
+  if (!outcome.ok) {
+    if (outcome.toolOutput) console.error(outcome.toolOutput);
+    return 1;
+  }
+  const wasmPath = outcome.wasmPath ? relative(process.cwd(), outcome.wasmPath) : "";
+  console.log(`wasm: ${wasmPath} (${outcome.wasmSize} bytes)`);
+  console.log(`hash: ${outcome.wasmHash}`);
+  return 0;
+}
+
 export function main(argv: string[]): number {
   let parsed;
   try {
@@ -69,6 +92,8 @@ export function main(argv: string[]): number {
       return 0;
     case "check":
       return runCheck(parsed.file as string);
+    case "build":
+      return runBuild(parsed.file as string, parsed.flags);
     default:
       console.error(
         `tsoroban: the '${parsed.action}' command is not implemented yet (day 2-4 of the build schedule)`,

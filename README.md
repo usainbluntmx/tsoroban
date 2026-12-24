@@ -7,9 +7,9 @@ Write Soroban smart contracts in **TypeScript**, deploy **auditable Rust**.
 Stellar toolchain. The deployed contract is a regular Soroban contract: same spec, same auth model,
 same storage semantics, same bindings.
 
-> **Status:** Day 1. `tsoroban check` parses, validates and lowers the example contracts
-> (`counter`, `token`, `escrow`) to the contract IR; the Rust emitter and the `build` command land
-> on Day 2. The test suite covers the parser, the validator and the IR.
+> **Status:** Day 2. `tsoroban build` compiles the TypeScript subset to Rust and builds the wasm
+> with the official Stellar toolchain. The three examples build (`counter` 974 B, `token` 3,254 B,
+> `escrow` 3,899 B) and run on Stellar testnet; `deploy` and the demo land next.
 
 ## Why
 
@@ -31,6 +31,10 @@ cd tsoroban
 npm ci
 npm test          # builds with tsc and runs the test suite (node:test)
 node dist/src/cli.js --help
+
+node dist/src/cli.js check examples/token/token.ts          # validate a contract
+node dist/src/cli.js build examples/token/token.ts --out out  # emit Rust and build the wasm
+bash scripts/verify-examples.sh                             # build all three examples
 ```
 
 ## Layout
@@ -46,20 +50,25 @@ src/
     validate.ts     type checks, auth rules, storage rules, throw/emit rules
     ir.ts           contract IR (state, functions, events, errors, features)
     check.ts        parse -> validate -> IR pipeline behind `tsoroban check`
+    emit-rust.ts    IR -> soroban-sdk Rust, clone pass, line map, project scaffolding
+    build.ts        writes the cargo project and runs `stellar contract build`
   runtime/
     tsoroban.d.ts   ambient types for your editor (Address, Map, i128, builtins)
 examples/
   counter/counter.ts   token/token.ts   escrow/escrow.ts
 docs/
   language.md       the accepted TypeScript subset, the Rust mapping, diagnostics
+scripts/
+  verify-examples.sh  builds all examples and checks the wasm artifacts
 tests/
   *.test.ts         node:test suites, compiled alongside src
+  expected/*.rs     golden Rust output for the three examples
 ```
 
 ## Roadmap
 
-1. **v0.1.0** — `check` (done), the Rust emitter and `build` (Day 2), `deploy` and the testnet
-   verification of `counter`, `token` and `escrow` (Day 3).
+1. **v0.1.0** — `check` and `build` (done), `deploy` and the testnet verification of
+   `counter`, `token` and `escrow` (Day 3).
 2. Structs and enums end to end, cross-contract clients, generated Rust tests.
 3. Agent tooling: a skill and an MCP server so coding agents can write, check and deploy contracts.
 

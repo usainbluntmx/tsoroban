@@ -59,9 +59,12 @@ State lives in class fields with one storage decorator:
 - `@temporary` — entries that are meant to expire.
 
 The compiler emits `DataKey` variants in PascalCase, reads scalar fields with `unwrap_or(0)` /
-`unwrap_or(false)`, and extends TTLs: instance 7 days (threshold 6), persistent 30 days
-(threshold 29), using `DAY_IN_LEDGERS = 17_280`. The instance TTL is extended at the top of every
-public function that touches instance storage, so early `Err` returns still extend it.
+`unwrap_or(false)` (or `unwrap()` for `Address`/`String`/`Symbol`), and extends TTLs: instance 7 days
+(threshold 6), persistent 30 days (threshold 29), using `DAY_IN_LEDGERS = 17_280`. The instance TTL
+is extended at the top of every public function that touches instance storage, so early `Err`
+returns still extend it. Persistent and temporary entries are extended only when they exist
+(`if __o.is_some()`): calling `extend_ttl` on a missing key traps with
+`Error(Storage, MissingValue)`.
 
 ## Functions
 
@@ -69,7 +72,7 @@ public function that touches instance storage, so early `Err` returns still exte
 - Return types are explicit; use `void` when nothing is returned.
 - `@constructor` maps to `__constructor` and may only assign state from its parameters.
 - A method containing `throw` compiles to `Result<T, ContractError>` and `throw Error.X;` compiles
-  to `return Err(ContractError::X);`.
+  to `return Err(ContractError::X);`. A `void` method that can throw ends with `Ok(())`.
 - `requireAuth()` is never inferred: if a method must authenticate a caller, it calls
   `who.requireAuth()` itself. The compiler warns (`TSB100`) when a state-writing method that takes
   an `Address` never calls it.
