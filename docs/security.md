@@ -113,14 +113,15 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (534 tests, no network) |
+| Subset + typing diagnostics | `npm test` (539 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
-| Generated Rust host tests (`cargo test`, 79 tests incl. missing-auth rejections) | `bash scripts/rust-tests.sh` |
+| Generated Rust host tests (`cargo test`, 108 tests incl. missing-auth rejections and deterministic error/value assertions) | `bash scripts/rust-tests.sh` |
 | Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
 | Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 13 contracts) |
 | Literal state writes and Vec get ?? roundtrip on the host | `node scripts/literal-state-check.mjs` (CI) |
+| Static behavior expectations are conservative | `npm test` (`tests/review-round7.test.ts`: unknown paths emit no test) |
 | Generated auth tests catch removed auth | `node scripts/auth-mutation-check.mjs` (CI: strips `require_auth()` on a throwing and a no-throw contract, test must fail) |
 | On-chain hash == local sha256 | `stellar contract info hash --contract-id <id> --network testnet` |
 | Secrets scan | `gitleaks detect --no-banner --redact` |

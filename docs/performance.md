@@ -50,18 +50,18 @@ and docs an agent needs.
 
 | `npm pack --dry-run` | Before | After |
 |---|---|---|
-| packed size | 176.9 kB | 175.6 kB |
-| unpacked size | 936.3 kB | 832.0 kB |
-| files | 107 | 71 |
+| packed size | 176.9 kB | 183.3 kB |
+| unpacked size | 936.3 kB | 885.8 kB |
+| files | 107 | 73 |
 
 All three bins (`tsoroban`, `tsoroban-mcp`, `tsoroban-lsp`) live under `dist/src` and the packed
 tarball was installed and exercised in a clean directory.
 
 ## CI
 
-- The `test` job runs 534 tests in ~15 s.
-- The `examples` job builds all eight crates, compiles them with `-D warnings`, and runs the 79
-  generated Rust tests (including the missing-auth rejection tests) in ~2 minutes from a cold
+- The `test` job runs 539 tests in ~15 s.
+- The `examples` job builds all eight crates, compiles them with `-D warnings`, and runs the 108
+  generated Rust tests (missing-auth rejections plus deterministic error/value assertions) in ~2 minutes from a cold
   cargo cache (soroban-sdk compile dominates), and runs the compile property: 13 extra crates
   compile via `cargo check` against the shared target dir, the literal-state roundtrip check
   (numeric literals written to storage and read back on the host) and the auth mutation check on

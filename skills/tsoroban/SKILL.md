@@ -23,7 +23,7 @@ If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx tsoroban mcp`)
 | `tsoroban_explain` | Explain a `TSB###` diagnostic code (meaning + fix hints); use after a failed `tsoroban_check` |
 | `tsoroban_check` | Validate `code` or `file`; returns `{ ok, diagnostics }` |
 | `tsoroban_build` | Emit Rust + `stellar contract build`; returns wasm path, size, sha256 |
-| `tsoroban_test` | Generate the Rust host tests and run `cargo test` (constructor state + one smoke call per function + missing-auth rejection when every exit path authorizes first) |
+| `tsoroban_test` | Generate the Rust host tests and run `cargo test` (constructor state, smoke call per function, missing-auth rejection when every exit path authorizes first, plus deterministic default-argument error/return assertions) |
 | `tsoroban_deploy` | Build + `stellar contract deploy`; returns the contract id |
 | `tsoroban_invoke` | Call a deployed function; simulated read by default, `send: true` to submit |
 

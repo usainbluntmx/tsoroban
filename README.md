@@ -320,12 +320,19 @@ Honest list of what a judge will not find in this repository:
   every path that returns, throws or falls through calls `requireAuth()` before exiting — a
   `<fn>_without_auth_is_rejected` test that runs with a real `Env::default()` (no `mock_all_auths`)
   and asserts the host error shape (`matches!(result, Err(Err(_)))` when the method can throw,
-  `result.is_err()` otherwise); the eight examples run 79 tests on the host.
-  Methods that can throw before `requireAuth()` with default arguments (for example `escrow.fund`
-  and `escrow.refund`) are intentionally skipped, and the CI mutation check cannot catch a method
-  that fails for another reason before `requireAuth()` with default arguments. They do not assert
-  business logic, specific contract error codes or return values yet (behaviour is covered by the
-  compiler suite, 534 tests with golden Rust files, and the on-chain runs above).
+  `result.is_err()` otherwise); `<fn>_rejects_default_arguments` for methods where a static pass
+  over the AST with default arguments and the default constructor state proves a specific
+  contract error (for example `escrow.fund` → `InvalidAmount`, `escrow.refund` → `NotFunded`,
+  `registry.register` → `Full`, `notes.pin` → `NotFound`); and `<fn>_returns_default_value` for
+  non-throwing methods whose default call is provably a scalar/string constant (for example
+  `counter.increment` → `1u32`, `counter.value` → `0u32`, `notes.labelOf` → `"s"`). The eight
+  examples run 108 tests on the host. The static pass (`src/compiler/static-eval.ts`) is
+  conservative: loops, switches, unknown branches, external calls, `Result` success values and
+  non-scalar returns are skipped, and CI's mutation check cannot catch a method that fails for
+  another reason before `requireAuth()` with default arguments. Methods that can throw before
+  `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no auth-rejection test (they
+  have error tests instead). Business logic beyond these deterministic default-argument paths is
+  covered by the compiler suite (539 tests with golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`

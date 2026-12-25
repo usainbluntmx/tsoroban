@@ -435,8 +435,17 @@ module, all behind `#[cfg(test)]` so the wasm is unchanged:
   struct values, which have no `PartialEq`).
 - `<fn>_accepts_default_arguments` for every exported function — registers the contract and calls
   the generated client's `try_<fn>` with default arguments. `try_*` returns contract errors and
-  host traps as values instead of panicking, so the smoke tests are stable. The result is not
-  asserted: these still do not cover business logic or specific contract error codes.
+  host traps as values instead of panicking, so the smoke tests are stable. Its result is not
+  asserted (the behavior tests below cover the deterministic cases).
+- `<fn>_rejects_default_arguments` — when a static pass over the AST (`static-eval.ts`) with the
+  default arguments and the state built by the default constructor proves that the method throws
+  a specific contract error (for example a zero-amount guard). It asserts
+  `matches!(result, Err(Ok(crate::ContractError::Variant)))`; the pass aborts on unknown
+  branches, loops, switches, external calls or unknown origins, so it never guesses.
+- `<fn>_returns_default_value` — for non-throwing methods whose default call is provably a scalar
+  or string constant (state defaults, constructor literals, default parameters). It calls the
+  client method and asserts equality (`assert_eq!`). Result-returning methods and struct/enum/
+  Address returns are not asserted yet.
 - `<fn>_without_auth_is_rejected` — only when every path that returns, throws or falls through
   calls `requireAuth()` before exiting (computed by the flow analysis, not just the first
   statement). It registers the contract, does **not** call `mock_all_auths()`, invokes `try_<fn>`

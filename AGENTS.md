@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 534 tests, no network needed
+npm test                         # tsc + node:test, 539 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -172,6 +172,14 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `result.is_err()` (SDK reports host auth errors as Err(Ok(Error(Context, InvalidAction))) for
   no-throw methods). `auth-mutation-check.mjs` covers both fixtures; methods failing before auth
   with defaults cannot be caught by mutation (documented).
+- Generated behavior tests come from `src/compiler/static-eval.ts` (`planBehaviorAssertions`):
+  it simulates the constructor with default args (scalar/bool/map/vec/struct constants) and each
+  method; a deterministic `throw` yields `<fn>_rejects_default_arguments` asserting
+  `Err(Ok(crate::ContractError::Variant))` (error shape verified against the SDK), and a
+  deterministic non-Result scalar/string return yields `<fn>_returns_default_value`. Anything
+  unknown (loops, switch, external calls, unknown branches/origins, Result successes, struct/enum
+  returns) aborts the plan; keep the simulator conservative and re-run `scripts/rust-tests.sh`
+  (108 tests) after changing it.
 - Locals are block-scoped (`withScope` in validate.ts copies `state.locals` and restores it).
   Every declaration gets a unique Rust name from `allocateRustName` stored on `Local.rustName`
   and annotated on AST nodes (`VarDecl.rustName`, `ForOfStmt.rustName`, `SwitchCase.bindingNames`,

@@ -1,6 +1,7 @@
 import type { Stmt } from "./ast.js";
 import type { ContractIR, IREnum, IRFunction, IRStateField, IRStruct } from "./ir.js";
 import { isScalar, isVec, rustType, type TypeRef } from "./types.js";
+import { planBehaviorAssertions, type BehaviorPlan } from "./static-eval.js";
 
 /**
  * Generates the `#[cfg(test)]` Rust test module for a contract.
@@ -33,6 +34,7 @@ class TestsEmitter {
     Extract<Stmt, { kind: "assign" }>
   >();
   private readonly registration: string;
+  private readonly behaviorPlans = new Map<string, BehaviorPlan>();
   private readonly lines: string[] = [];
 
   constructor(private readonly ir: ContractIR) {
@@ -48,6 +50,9 @@ class TestsEmitter {
     this.registration = this.constructorFn
       ? this.tupleOf(this.constructorFn.params.map((param) => this.defaultValue(param.type)))
       : "()";
+    for (const plan of planBehaviorAssertions(ir)) {
+      this.behaviorPlans.set(plan.fn.rustName, plan);
+    }
   }
 
   private get hasStateAssertions(): boolean {
@@ -81,6 +86,14 @@ class TestsEmitter {
       if (fn.authRequired === true) {
         this.push("");
         this.emitAuthRejectionTest(fn);
+      }
+      const plan = this.behaviorPlans.get(fn.rustName);
+      if (plan?.kind === "error" && plan.variant) {
+        this.push("");
+        this.emitDefaultErrorTest(fn, plan.variant);
+      } else if (plan?.kind === "value" && plan.rustValue !== undefined) {
+        this.push("");
+        this.emitDefaultValueTest(fn, plan.rustValue);
       }
     }
     return `${this.lines.join("\n")}\n`;
@@ -178,6 +191,38 @@ class TestsEmitter {
     );
     const args = fn.params.map((param) => `&${this.defaultValue(param.type)}`);
     this.push(`    let _ = client.try_${fn.rustName}(${args.join(", ")});`);
+    this.push("}");
+  }
+
+  private emitDefaultErrorTest(fn: IRFunction, variant: string): void {
+    const name = snakeCase(fn.rustName);
+    const args = fn.params.map((param) => `&${this.defaultValue(param.type)}`);
+    this.push("#[test]");
+    this.push(`fn ${name}_rejects_default_arguments() {`);
+    this.push(`    let ${ENV} = soroban_sdk::Env::default();`);
+    this.push(`    ${ENV}.mock_all_auths();`);
+    this.push(`    let contract_id = ${ENV}.register(${this.ir.name}, ${this.registration});`);
+    this.push(`    let client = ${this.ir.name}Client::new(&${ENV}, &contract_id);`);
+    this.push(`    let result = client.try_${fn.rustName}(${args.join(", ")});`);
+    this.push(
+      `    assert!(matches!(result, Err(Ok(crate::ContractError::${variant}))), "expected ${variant} with default arguments, got {:?}", result);`,
+    );
+    this.push("}");
+  }
+
+  private emitDefaultValueTest(fn: IRFunction, rustValue: string): void {
+    const name = snakeCase(fn.rustName);
+    const args = fn.params.map((param) => `&${this.defaultValue(param.type)}`);
+    this.push("#[test]");
+    this.push(`fn ${name}_returns_default_value() {`);
+    this.push(`    let ${ENV} = soroban_sdk::Env::default();`);
+    this.push(`    ${ENV}.mock_all_auths();`);
+    this.push(`    let contract_id = ${ENV}.register(${this.ir.name}, ${this.registration});`);
+    this.push(`    let client = ${this.ir.name}Client::new(&${ENV}, &contract_id);`);
+    this.push(`    let value = client.${fn.rustName}(${args.join(", ")});`);
+    this.push(
+      `    assert_eq!(value, ${rustValue}, "${fn.rustName} return value with default arguments");`,
+    );
     this.push("}");
   }
 

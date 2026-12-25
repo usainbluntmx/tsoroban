@@ -47,6 +47,16 @@ fn register_without_auth_is_rejected() {
 }
 
 #[test]
+fn register_rejects_default_arguments() {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    let result = client.try_register(&soroban_sdk::Address::generate(&env), &0u32);
+    assert!(matches!(result, Err(Ok(crate::ContractError::Full))), "expected Full with default arguments, got {:?}", result);
+}
+
+#[test]
 fn bump_accepts_default_arguments() {
     let env = soroban_sdk::Env::default();
     env.mock_all_auths();
@@ -64,6 +74,16 @@ fn bump_without_auth_is_rejected() {
     // No mock_all_auths(): requireAuth() on the real host must reject the call.
     let result = client.try_bump(&soroban_sdk::Address::generate(&env), &0u32);
     assert!(matches!(result, Err(Err(_))), "bump must require authorization");
+}
+
+#[test]
+fn bump_rejects_default_arguments() {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    let result = client.try_bump(&soroban_sdk::Address::generate(&env), &0u32);
+    assert!(matches!(result, Err(Ok(crate::ContractError::NotRegistered))), "expected NotRegistered with default arguments, got {:?}", result);
 }
 
 #[test]
@@ -87,6 +107,16 @@ fn deactivate_without_auth_is_rejected() {
 }
 
 #[test]
+fn deactivate_rejects_default_arguments() {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    let result = client.try_deactivate(&soroban_sdk::Address::generate(&env));
+    assert!(matches!(result, Err(Ok(crate::ContractError::NotRegistered))), "expected NotRegistered with default arguments, got {:?}", result);
+}
+
+#[test]
 fn score_of_accepts_default_arguments() {
     let env = soroban_sdk::Env::default();
     env.mock_all_auths();
@@ -94,6 +124,16 @@ fn score_of_accepts_default_arguments() {
     let client = RegistryClient::new(&env, &contract_id);
     // try_scoreOf returns contract errors and traps as values instead of panicking.
     let _ = client.try_scoreOf(&soroban_sdk::Address::generate(&env));
+}
+
+#[test]
+fn score_of_returns_default_value() {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    let value = client.scoreOf(&soroban_sdk::Address::generate(&env));
+    assert_eq!(value, 0u32, "scoreOf return value with default arguments");
 }
 
 #[test]
@@ -107,6 +147,16 @@ fn has_accepts_default_arguments() {
 }
 
 #[test]
+fn has_returns_default_value() {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    let value = client.has(&soroban_sdk::Address::generate(&env));
+    assert_eq!(value, false, "has return value with default arguments");
+}
+
+#[test]
 fn count_accepts_default_arguments() {
     let env = soroban_sdk::Env::default();
     env.mock_all_auths();
@@ -117,6 +167,16 @@ fn count_accepts_default_arguments() {
 }
 
 #[test]
+fn count_returns_default_value() {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    let value = client.count();
+    assert_eq!(value, 0u32, "count return value with default arguments");
+}
+
+#[test]
 fn last_accepts_default_arguments() {
     let env = soroban_sdk::Env::default();
     env.mock_all_auths();
@@ -124,4 +184,14 @@ fn last_accepts_default_arguments() {
     let client = RegistryClient::new(&env, &contract_id);
     // try_last returns contract errors and traps as values instead of panicking.
     let _ = client.try_last();
+}
+
+#[test]
+fn last_returns_default_value() {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    let value = client.last();
+    assert_eq!(value, 0u32, "last return value with default arguments");
 }

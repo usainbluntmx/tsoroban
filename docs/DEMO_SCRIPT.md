@@ -25,7 +25,7 @@ own commands, wasm hashes, contract ids and test counts with `scripts/render-dem
    line. Cross-contract clients, payload enums, vectors and typed results all map to plain soroban
    SDK code."
 5. **generated Rust tests** — `tsoroban test examples/notes/notes.ts` → 14 passed; totals per
-   example (4·7·6·12·13·9·19·9 = 79).
+   example (6·8·9·19·14·12·27·13 = 108).
    "tsoroban test writes host unit tests next to the generated contract, behind cfg test so the
    wasm is untouched, and runs cargo test on them. Sixty-one tests pass across the eight examples."
 6. **Stellar testnet deployments** — contract ids and sizes; the notes `switch` over `Result` /
