@@ -363,8 +363,9 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
     same address, on the same path and before the payout (`this.bal.get(who) ?? 0n` compared
     with the amount, then `this.bal.set(who, ...)`; a debit inside one branch of an `if`, on
     another key, or after the transfer does not count, and writing the balance back unchanged or
-    increased is not a debit; comparing with a remainder (`r = b - x; if (r < 0n) throw ...`) is
-    the same check. Vacuous comparisons do not count: `b >= 0n`, `b >= -x`, or `Map.has` on a
+    increased is not a debit; the value written is not compared with the balance read (a constant
+    `this.bal.set(who, 1000000n)` still counts as a debit). Comparing with a remainder
+    (`r = b - x; if (r < 0n) throw ...`) is the same check. Vacuous comparisons do not count: `b >= 0n`, `b >= -x`, or `Map.has` on a
     numeric `Map`); or the signer is in a state `Map` whitelist the path checks (`Map.has` or
     `Map.get(...) ?? false` on a `Map<Address, bool>`, a comparison stored in a boolean local, or
     a whitelist search loop). A `@public` method that lets any caller overwrite a field other

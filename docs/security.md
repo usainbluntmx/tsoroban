@@ -84,7 +84,11 @@ and what a reviewer still has to check. Read this before deploying, especially o
   debit inside a loop that pays once per iteration still passes), and it cannot tell an
   intentional open registry (`Map<Address, bool>` that any caller may add itself to) from a bug:
   a `@public register()` that writes the caller into a whitelist used by a payout behaves like
-  `setOwner`. Review those flows by hand.
+  `setOwner`. The written value is not related to the balance read either: a `set` with a constant
+  (`this.bal.set(who, 1000000n)`) still counts as a debit, so the amount is only as honest as the
+  check next to it. A debit that runs after the payout warns even though the transaction is atomic
+  (move the debit before the transfer, or opt out with `// @allow TSB103: reason`). Review those
+  flows by hand.
 - **TSB100 covers paths, not timing.** An effect that runs before `requireAuth()` on a path that
   later authenticates still warns, but `require_auth()` failing reverts the whole invocation; the
   warning is about mistakes (an early `return` that skips auth, or auth after the effect) and is
