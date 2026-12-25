@@ -53,6 +53,12 @@ export function zeroDefault(type: TypeRef): string | undefined {
 /** Rust type name for a TypeRef (structs and Map keep their name). */
 export function rustType(type: TypeRef): string {
   if (type.name === "string") return "String";
+  if (type.name === "Result") {
+    const inner = type.args[0];
+    const value = !inner || inner.name === "void" ? "()" : rustType(inner);
+    return `Result<${value}, soroban_sdk::InvokeError>`;
+  }
+  if (type.name === "InvokeError") return "soroban_sdk::InvokeError";
   if (type.name === "Vec" && type.args.length === 1) {
     return `Vec<${rustType(type.args[0] as TypeRef)}>`;
   }

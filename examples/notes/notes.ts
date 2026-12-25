@@ -14,6 +14,8 @@ export enum Error {
   TooMany = 1,
   NotFound = 2,
   TransferFailed = 3,
+  BadAmount = 4,
+  CallAborted = 5,
 }
 
 enum Kind {
@@ -123,20 +125,44 @@ export class Notes {
     return this.pinned.len();
   }
 
-  // tryCall returns false when the token call fails instead of trapping; the contract
-  // then throws its own error and the whole invocation reverts cleanly.
+  // tryCall returns a typed Result: Ok when the token call succeeds, or Err(InvokeError)
+  // where Contract(code) is the token's own error code (#2 = InsufficientBalance,
+  // #1 = InvalidAmount) and Abort means the call trapped or the host failed. The contract
+  // maps each case to its own error instead of trapping.
   pay(from: Address, to: Address, amount: i128): bool {
     from.requireAuth();
     const token: Token = clientAt(Token, this.token);
-    const ok: bool = tryCall(token.transfer(from, to, amount));
-    if (!ok) {
-      throw Error.TransferFailed;
+    const res: Result<void> = tryCall(token.transfer(from, to, amount));
+    switch (res) {
+      case Result.Ok:
+        return true;
+      case Result.Err(err):
+        switch (err) {
+          case InvokeError.Contract(code):
+            if (code == 2) {
+              throw Error.TransferFailed;
+            }
+            throw Error.BadAmount;
+          case InvokeError.Abort:
+            throw Error.CallAborted;
+        }
     }
-    return true;
   }
 
   balanceOf(owner: Address): i128 {
     const token: Token = clientAt(Token, this.token);
     return token.balance(owner);
+  }
+
+  // A Result<T> with a value: Ok(amount) carries the token balance.
+  reportedBalance(owner: Address): i128 {
+    const token: Token = clientAt(Token, this.token);
+    const res: Result<i128> = tryCall(token.balance(owner));
+    switch (res) {
+      case Result.Ok(amount):
+        return amount;
+      case Result.Err(_):
+        return 0n;
+    }
   }
 }

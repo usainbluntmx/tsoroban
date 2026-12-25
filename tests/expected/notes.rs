@@ -15,6 +15,8 @@ pub enum ContractError {
     TooMany = 1,
     NotFound = 2,
     TransferFailed = 3,
+    BadAmount = 4,
+    CallAborted = 5,
 }
 
 #[contracttype]
@@ -48,9 +50,14 @@ impl<'a> TokenClient<'a> {
         self.env.invoke_contract(&self.address, &Symbol::new(self.env, "transfer"), args)
     }
 
-    pub fn try_transfer(&self, from: &Address, to: &Address, amount: &i128) -> bool {
+    pub fn try_transfer(&self, from: &Address, to: &Address, amount: &i128) -> Result<(), soroban_sdk::InvokeError> {
         let args = soroban_sdk::vec![self.env, from.into_val(self.env), to.into_val(self.env), amount.into_val(self.env)];
-        matches!(self.env.try_invoke_contract::<(), soroban_sdk::Error>(&self.address, &Symbol::new(self.env, "transfer"), args), Ok(Ok(_)))
+        match self.env.try_invoke_contract::<(), soroban_sdk::InvokeError>(&self.address, &Symbol::new(self.env, "transfer"), args) {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(_)) => Err(soroban_sdk::InvokeError::Abort),
+            Err(Ok(error)) => Err(error),
+            Err(Err(_)) => Err(soroban_sdk::InvokeError::Abort),
+        }
     }
 
     pub fn balance(&self, owner: &Address) -> i128 {
@@ -58,9 +65,14 @@ impl<'a> TokenClient<'a> {
         self.env.invoke_contract(&self.address, &Symbol::new(self.env, "balance"), args)
     }
 
-    pub fn try_balance(&self, owner: &Address) -> bool {
+    pub fn try_balance(&self, owner: &Address) -> Result<i128, soroban_sdk::InvokeError> {
         let args = soroban_sdk::vec![self.env, owner.into_val(self.env)];
-        matches!(self.env.try_invoke_contract::<i128, soroban_sdk::Error>(&self.address, &Symbol::new(self.env, "balance"), args), Ok(Ok(_)))
+        match self.env.try_invoke_contract::<i128, soroban_sdk::InvokeError>(&self.address, &Symbol::new(self.env, "balance"), args) {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(_)) => Err(soroban_sdk::InvokeError::Abort),
+            Err(Ok(error)) => Err(error),
+            Err(Err(_)) => Err(soroban_sdk::InvokeError::Abort),
+        }
     }
 }
 
@@ -91,168 +103,205 @@ pub struct Notes;
 #[contractimpl]
 impl Notes {
     pub fn __constructor(env: Env, author: Address, label: String, token: Address) {
-        // L47
-        env.storage().instance().set(&DataKey::Author, &author);
-        // L48
-        env.storage().instance().set(&DataKey::Label, &label);
         // L49
+        env.storage().instance().set(&DataKey::Author, &author);
+        // L50
+        env.storage().instance().set(&DataKey::Label, &label);
+        // L51
         env.storage().instance().set(&DataKey::Token, &token);
     }
 
     pub fn add(env: Env, author: Address, body: String, kind: Kind) -> Result<u32, ContractError> {
-        // L53
+        // L55
         author.clone().require_auth();
-        // L54
+        // L56
         if ((({ let __k = DataKey::Notes; let __o: Option<Vec<Note>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) })).len() >= 10) {
-            // L55
+            // L57
             return Err(ContractError::TooMany);
         }
-        // L57
-        let note: Note = Note { author: author.clone(), kind: kind, body: body.clone() };
-        // L58
-        ({ let mut __v = ({ let __k = DataKey::Notes; let __o: Option<Vec<Note>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) }); __v.push_back(note); env.storage().persistent().set(&DataKey::Notes, &__v); env.storage().persistent().extend_ttl(&DataKey::Notes, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); });
         // L59
-        ({ let mut __v = ({ let __k = DataKey::Tags; let __o: Option<Vec<String>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) }); __v.push_back(body); env.storage().persistent().set(&DataKey::Tags, &__v); env.storage().persistent().extend_ttl(&DataKey::Tags, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); });
+        let note: Note = Note { author: author.clone(), kind: kind, body: body.clone() };
         // L60
-        Added { author: author, index: ((({ let __k = DataKey::Notes; let __o: Option<Vec<Note>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) })).len() - 1) }.publish(&env);
+        ({ let mut __v = ({ let __k = DataKey::Notes; let __o: Option<Vec<Note>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) }); __v.push_back(note); env.storage().persistent().set(&DataKey::Notes, &__v); env.storage().persistent().extend_ttl(&DataKey::Notes, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); });
         // L61
+        ({ let mut __v = ({ let __k = DataKey::Tags; let __o: Option<Vec<String>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) }); __v.push_back(body); env.storage().persistent().set(&DataKey::Tags, &__v); env.storage().persistent().extend_ttl(&DataKey::Tags, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); });
+        // L62
+        Added { author: author, index: ((({ let __k = DataKey::Notes; let __o: Option<Vec<Note>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) })).len() - 1) }.publish(&env);
+        // L63
         return Ok((({ let __k = DataKey::Notes; let __o: Option<Vec<Note>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) })).len());
     }
 
     pub fn labelOf(env: Env) -> String {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L65
+        // L67
         if (env.storage().instance().get::<DataKey, String>(&DataKey::Label).unwrap() == soroban_sdk::String::from_str(&env, "notes")) {
-            // L66
+            // L68
             return soroban_sdk::String::from_str(&env, "notes");
         }
-        // L68
+        // L70
         return env.storage().instance().get::<DataKey, String>(&DataKey::Label).unwrap();
     }
 
     pub fn hasNote(env: Env, index: u32) -> bool {
-        // L74
-        let notes: Vec<Note> = ({ let __k = DataKey::Notes; let __o: Option<Vec<Note>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) });
-        // L75
-        let mut found: bool = false;
         // L76
+        let notes: Vec<Note> = ({ let __k = DataKey::Notes; let __o: Option<Vec<Note>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) });
+        // L77
+        let mut found: bool = false;
+        // L78
         let mut i: u32 = 0;
         'tsoroban_for_1: loop {
             if !((i < (notes).len())) {
                 break 'tsoroban_for_1;
             }
             'tsoroban_step_1: {
-                // L77
+                // L79
                 if (i == index) {
-                    // L78
+                    // L80
                     found = true;
-                    // L79
+                    // L81
                     break 'tsoroban_for_1;
                 }
             }
-            // L76
+            // L78
             i = (i + 1);
         }
-        // L82
+        // L84
         if (!found) {
-            // L83
+            // L85
             return false;
         }
-        // L85
-        ({ let mut __v = ({ let __k = DataKey::Pinned; let __o: Option<Vec<u32>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) }); __v.push_back(index); env.storage().persistent().set(&DataKey::Pinned, &__v); env.storage().persistent().extend_ttl(&DataKey::Pinned, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); });
-        // L86
-        let marks: Vec<u32> = soroban_sdk::vec![&env, 1, 2, 3];
         // L87
-        let mut hits: u32 = 0;
+        ({ let mut __v = ({ let __k = DataKey::Pinned; let __o: Option<Vec<u32>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) }); __v.push_back(index); env.storage().persistent().set(&DataKey::Pinned, &__v); env.storage().persistent().extend_ttl(&DataKey::Pinned, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); });
         // L88
+        let marks: Vec<u32> = soroban_sdk::vec![&env, 1, 2, 3];
+        // L89
+        let mut hits: u32 = 0;
+        // L90
         let mut k: u32 = 0;
         'tsoroban_for_2: loop {
             if !((k < (marks).len())) {
                 break 'tsoroban_for_2;
             }
             'tsoroban_step_2: {
-                // L89
+                // L91
                 if ((marks).get(k).unwrap_or(0) == 2) {
-                    // L90
+                    // L92
                     hits = (hits + 1);
-                    // L91
+                    // L93
                     break 'tsoroban_step_2;
                 }
-                // L93
+                // L95
                 hits = (hits + 1);
             }
-            // L88
+            // L90
             k = (k + 1);
         }
-        // L95
+        // L97
         return (hits == 3);
     }
 
     pub fn noteAt(env: Env, index: u32) -> String {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L99
-        let fallback: Note = Note { author: env.storage().instance().get::<DataKey, Address>(&DataKey::Author).unwrap(), kind: Kind::Text, body: soroban_sdk::String::from_str(&env, "") };
-        // L100
-        let notes: Vec<Note> = ({ let __k = DataKey::Notes; let __o: Option<Vec<Note>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) });
         // L101
-        let note: Note = (notes).get(index).unwrap_or(fallback);
+        let fallback: Note = Note { author: env.storage().instance().get::<DataKey, Address>(&DataKey::Author).unwrap(), kind: Kind::Text, body: soroban_sdk::String::from_str(&env, "") };
         // L102
+        let notes: Vec<Note> = ({ let __k = DataKey::Notes; let __o: Option<Vec<Note>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) });
+        // L103
+        let note: Note = (notes).get(index).unwrap_or(fallback);
+        // L104
         return (note).body.clone();
     }
 
     pub fn setTag(env: Env, index: u32, tag: String) -> Result<(), ContractError> {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L106
+        // L108
         env.storage().instance().get::<DataKey, Address>(&DataKey::Author).unwrap().require_auth();
-        // L107
+        // L109
         if (index >= (({ let __k = DataKey::Tags; let __o: Option<Vec<String>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) })).len()) {
-            // L108
+            // L110
             return Err(ContractError::NotFound);
         }
-        // L110
+        // L112
         ({ let mut __v = ({ let __k = DataKey::Tags; let __o: Option<Vec<String>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) }); __v.set(index, tag); env.storage().persistent().set(&DataKey::Tags, &__v); env.storage().persistent().extend_ttl(&DataKey::Tags, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); });
         Ok(())
     }
 
     pub fn tagAt(env: Env, index: u32) -> String {
-        // L114
+        // L116
         let tags: Vec<String> = ({ let __k = DataKey::Tags; let __o: Option<Vec<String>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) });
-        // L115
+        // L117
         return (tags).get(index).unwrap_or(soroban_sdk::String::from_str(&env, ""));
     }
 
     pub fn noteCount(env: Env) -> u32 {
-        // L119
+        // L121
         return (({ let __k = DataKey::Notes; let __o: Option<Vec<Note>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) })).len();
     }
 
     pub fn pinnedCount(env: Env) -> u32 {
-        // L123
+        // L125
         return (({ let __k = DataKey::Pinned; let __o: Option<Vec<u32>> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(soroban_sdk::Vec::new(&env)) })).len();
     }
 
     pub fn pay(env: Env, from: Address, to: Address, amount: i128) -> Result<bool, ContractError> {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L129
+        // L133
         from.clone().require_auth();
-        // L130
+        // L134
         let token = TokenClient::new(&env, &(env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap()));
-        // L131
-        let ok: bool = token.try_transfer(&from, &to, &amount);
-        // L132
-        if (!ok) {
-            // L133
-            return Err(ContractError::TransferFailed);
-        }
         // L135
-        return Ok(true);
+        let res: Result<(), soroban_sdk::InvokeError> = token.try_transfer(&from, &to, &amount);
+        // L136
+        match res {
+            Ok(_) => {
+                // L138
+                return Ok(true);
+            }
+            Err(err) => {
+                // L140
+                match err {
+                    soroban_sdk::InvokeError::Contract(code) => {
+                        // L142
+                        if (code == 2) {
+                            // L143
+                            return Err(ContractError::TransferFailed);
+                        }
+                        // L145
+                        return Err(ContractError::BadAmount);
+                    }
+                    soroban_sdk::InvokeError::Abort => {
+                        // L147
+                        return Err(ContractError::CallAborted);
+                    }
+                }
+            }
+        }
     }
 
     pub fn balanceOf(env: Env, owner: Address) -> i128 {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L139
+        // L153
         let token = TokenClient::new(&env, &(env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap()));
-        // L140
+        // L154
         return token.balance(&owner);
+    }
+
+    pub fn reportedBalance(env: Env, owner: Address) -> i128 {
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        // L159
+        let token = TokenClient::new(&env, &(env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap()));
+        // L160
+        let res: Result<i128, soroban_sdk::InvokeError> = token.try_balance(&owner);
+        // L161
+        match res {
+            Ok(amount) => {
+                // L163
+                return amount;
+            }
+            Err(_) => {
+                // L165
+                return 0;
+            }
+        }
     }
 }

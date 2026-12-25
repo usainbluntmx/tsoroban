@@ -17,7 +17,7 @@ Requirements: Node >= 20, Rust stable with the `wasm32v1-none` target, Stellar C
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 339 tests, no network needed
+npm test                         # tsc + node:test, 347 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -69,8 +69,12 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - `Vec<T>`: array literals emit `soroban_sdk::vec![&env, ...]`; state `push`/`set` emit a
   read-modify-write block; a local Vec used as receiver is emitted by name, never as a clone
   (mutating a clone would lose the change); `UseTracker` marks `push`/`set` receivers as `mut`.
-- `tryCall(handle.method(...))` emits the generated `try_<method>` on the client struct
-  (`try_invoke_contract::<T, soroban_sdk::Error>` → `bool`).
+- `tryCall(handle.method(...))` has type `Result<T>` (`T` = the client method's return type,
+  `void` allowed); only `Result`/`InvokeError` locals are allowed, initialized by `tryCall`
+  (`TSB023`). The client emits `try_<method>(...) -> Result<T, soroban_sdk::InvokeError>` via
+  `try_invoke_contract::<T, soroban_sdk::InvokeError>`; `switch` over `Result` emits `match res { Ok(..)
+  => .., Err(err) => match err { soroban_sdk::InvokeError::Contract(code) => .., ..::Abort => .. } }`;
+  `Result<void>` uses `Ok(_)`. `switch` bindings may be `_` to ignore a payload.
 - `@union interface` parses into a user enum with payloads. Soroban `#[contracttype]` rejects
   named-field variants, so the emitter writes **tuple** variants (`Rename(String)`) and `switch`
   patterns bind positionally (`Command::Rename(name)`); keep the field order from the TS

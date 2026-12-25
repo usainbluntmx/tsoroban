@@ -246,11 +246,16 @@ class Emitter {
         this.push("    }");
         this.push("");
         const inner = method.returnType.name === "void" ? "()" : rustType(method.returnType);
-        this.push(`    pub fn try_${method.name}(${signature}) -> bool {`);
+        this.push(`    pub fn try_${method.name}(${signature}) -> Result<${inner}, soroban_sdk::InvokeError> {`);
         this.push(`        let args = soroban_sdk::vec![${args}];`);
         this.push(
-          `        matches!(self.env.try_invoke_contract::<${inner}, soroban_sdk::Error>(&self.address, &Symbol::new(self.env, "${method.name}"), args), Ok(Ok(_)))`,
+          `        match self.env.try_invoke_contract::<${inner}, soroban_sdk::InvokeError>(&self.address, &Symbol::new(self.env, "${method.name}"), args) {`,
         );
+        this.push("            Ok(Ok(value)) => Ok(value),");
+        this.push("            Ok(Err(_)) => Err(soroban_sdk::InvokeError::Abort),");
+        this.push("            Err(Ok(error)) => Err(error),");
+        this.push("            Err(Err(_)) => Err(soroban_sdk::InvokeError::Abort),");
+        this.push("        }");
         this.push("    }");
       }
       this.push("}");
@@ -348,15 +353,22 @@ class Emitter {
           walk(stmt.body);
         } else if (stmt.kind === "switch") {
           for (const item of stmt.cases) {
-            const decl = this.ir.enums.find((candidate) => candidate.name === item.caseEnum);
-            const variant = decl?.variants.find((candidate) => candidate.name === item.variant);
-            if (variant) {
-              variant.fields.forEach((field, index) => {
-                const binding = item.bindings[index];
-                if (binding !== undefined && !isCopy(field.type)) {
-                  tracked.set(binding, field.type);
-                }
+            if (item.bindingTypes) {
+              item.bindings.forEach((binding, index) => {
+                const bindingType = item.bindingTypes?.[index];
+                if (bindingType && !isCopy(bindingType)) tracked.set(binding, bindingType);
               });
+            } else {
+              const decl = this.ir.enums.find((candidate) => candidate.name === item.caseEnum);
+              const variant = decl?.variants.find((candidate) => candidate.name === item.variant);
+              if (variant) {
+                variant.fields.forEach((field, index) => {
+                  const binding = item.bindings[index];
+                  if (binding !== undefined && !isCopy(field.type)) {
+                    tracked.set(binding, field.type);
+                  }
+                });
+              }
             }
             walk(item.body);
           }
@@ -507,11 +519,28 @@ class Emitter {
       }
       case "switch": {
         this.push(`${pad}match ${this.emitExpr(stmt.selector)} {`);
+        const isResult = stmt.enumName === "Result";
+        const isInvokeError = stmt.enumName === "InvokeError";
         for (const item of stmt.cases) {
-          const pattern =
-            item.bindings.length > 0
-              ? `${item.caseEnum}::${item.variant}(${item.bindings.join(", ")})`
-              : `${item.caseEnum}::${item.variant}`;
+          let pattern: string;
+          if (isResult) {
+            pattern =
+              item.variant === "Ok"
+                ? item.bindings.length > 0
+                  ? `Ok(${item.bindings[0]})`
+                  : "Ok(_)"
+                : `Err(${item.bindings[0] ?? "_"})`;
+          } else if (isInvokeError) {
+            pattern =
+              item.variant === "Contract"
+                ? `soroban_sdk::InvokeError::Contract(${item.bindings[0] ?? "_"})`
+                : "soroban_sdk::InvokeError::Abort";
+          } else {
+            pattern =
+              item.bindings.length > 0
+                ? `${item.caseEnum}::${item.variant}(${item.bindings.join(", ")})`
+                : `${item.caseEnum}::${item.variant}`;
+          }
           this.push(`${pad}    ${pattern} => {`);
           for (const inner of item.body) this.emitStmt(inner, indent + 8);
           this.push(`${pad}    }`);

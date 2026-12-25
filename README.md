@@ -111,7 +111,7 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 | Registry | `examples/registry/registry.ts` | 3,791 B | `fbf316a50b0953175d351c5801b1cb44fce39cc36b49c9659d586ab8fe371fe8` | `CCOIYFPXMIV2GOGTPO4TLUVZN4SGLWUEGCMCVCSDZNS3MZG34SS2FT3P` |
 | Order | `examples/order/order.ts` | 4,418 B | `de76728e39a99fedea838b0be30713859547d2c99f4eb95e62647adc17194c6a` | `CD57WQ7E2S7OIQRQK6X34AQ23NXTJH4FYNQCDGRNOAQAZR5IY4DZQXKU` |
 | Vault | `examples/vault/vault.ts` | 3,240 B | `1f60f9bfcf8e6d4277e191ca13b5d48a23aa7e1a5270d62546bd0bf402d5dd70` | `CDWRK6AQTYYUGHE66ODJZL4WXJCSH6NXKE3NGSCUEVHFUWHRSMZS7EBK` |
-| Notes | `examples/notes/notes.ts` | 5,650 B | `f6576e2c744bca75a84a5150e6d52d34f4d3cdf0813381d320b3fbe87ab587f4` | `CBUP6LN55ULCUGQPOHKM7TMRT7MM4WIOTDRFIFMHDTENSGDHYFW5PMV6` |
+| Notes | `examples/notes/notes.ts` | 6,053 B | `5e4f419119ba7ba3de5a79a0d824ba96f822830cca2b45a30f18ec5ba4feb7a3` | `CBM4RJJQIC76WYKXIAXSPBMJNRIQ6564HP6T3ZZQHU4SOO3LO4DZA5QA` |
 | Board | `examples/board/board.ts` | 4,515 B | `13180ccf7ece79392014cabef6eaea471fc06caccc9a7b8ecbcfb358bb698448` | `CAZYXGLCYQ76FY5HZIK6IZPNA6M64IT2ENBZP5H56FBCWVDT2BLZU2LM` |
 
 The on-chain wasm hash matches the local sha256 for every row
@@ -228,17 +228,20 @@ Honest list of what a judge will not find in this repository:
 - **Structs are read-only values.** Fields can be read (`profile.score`) and literal values built,
   but there is no `profile.score = x` and no per-field storage: a change rewrites the whole struct
   through `Map.set` or a state assignment.
-- **Cross-contract errors are a boolean.** A plain client call traps when the callee fails;
-  `tryCall(token.transfer(...))` returns `bool` (success/failure) so the contract can `throw` its
-  own error, but the subset has no `Result` type and therefore no access to the callee's error
-  value. Client methods take and return value types (scalars, `Address`, `string`, `Symbol`,
+- **Cross-contract errors are a local `Result`.** `tryCall(handle.method(...))` returns a typed
+  `Result<T>` (`Result<void>` for a void method) that is switched over with
+  `Result.Ok`/`Result.Err(err)`; `InvokeError.Contract(code)` carries the callee's contract error
+  code and `InvokeError.Abort` means the callee trapped or the host call failed. `Result` and
+  `InvokeError` only live in locals: they cannot be stored in state, returned, passed as
+  parameters, or placed in structs, events, `Map` or `Vec` (`TSB023`), and there is no `?`
+  operator. Client methods take and return value types (scalars, `Address`, `string`, `Symbol`,
   structs, enums, payload enums, `Vec`, `void`) — no `Map`.
 - **Generated Rust tests are structural smoke tests.** `tsoroban test` emits
   `constructor_registers_the_contract`, `constructor_stores_state` (asserting the storage entries
   the constructor wrote) and one `try_<fn>` smoke call per exported function, then runs them with
-  `cargo test` on the host (59 tests across the eight examples). They prove deployability,
+  `cargo test` on the host (60 tests across the eight examples). They prove deployability,
   constructor storage and typed-client wiring; behaviour is still covered by the compiler suite
-  (339 tests, golden Rust files) and the on-chain runs above.
+  (347 tests, golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
 - **No editor/LSP plugin.** `src/runtime/tsoroban.d.ts` gives editor types for the subset only.
 - **Not published to npm yet.** The package is installable from the repository (`npm install -g .`,
@@ -301,8 +304,9 @@ tests/
 
 1. **v0.1** — `check`, `build`, `test`, `deploy`, typed-client demo, structs, user enums,
    cross-contract client bindings, string literals, `Vec<T>`, `for`/`break`/`continue`, `tryCall`,
-   payload enums (`@union`) with `switch`, generated Rust tests, eight deployed examples (done).
-2. Publish the package to npm; a `Result`-style cross-contract error value and mainnet.
+   payload enums (`@union`) with `switch`, typed cross-contract `Result<T>`/`InvokeError`,
+   generated Rust tests, eight deployed examples (done).
+2. Publish the package to npm and deploy to mainnet.
 3. Agent tooling: MCP server (`tsoroban mcp`) and skill (`skills/tsoroban`) (done); expand the
    tools.
 

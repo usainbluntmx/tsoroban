@@ -145,8 +145,11 @@ PAID=$(invoke tso-notes --send=yes -- pay --from "$DEPLOYER_ADDR" --to "$DEPLOYE
 echo "pay ok: $PAID"
 test "$PAID" = "true"
 FAILED=$(invoke tso-notes --send=yes -- pay --from "$DEPLOYER_ADDR" --to "$DEPLOYER_ADDR" --amount 999999999999999999 2>&1 | grep -c "Error(Contract, #3)" || true)
-echo "pay failure surfaced as TransferFailed: $FAILED"
+echo "pay failure surfaced as TransferFailed (#3): $FAILED"
 test "$FAILED" -ge 1
+BADAMT=$(invoke tso-notes --send=yes -- pay --from "$DEPLOYER_ADDR" --to "$DEPLOYER_ADDR" --amount=-5 2>&1 | grep -c "Error(Contract, #4)" || true)
+echo "pay negative surfaced as BadAmount (#4): $BADAMT"
+test "$BADAMT" -ge 1
 
 echo "== board (payload enum + switch)"
 BOARD_ID=$(deploy examples/board/board.ts tso-board --owner "$DEPLOYER_ADDR" --name "board")

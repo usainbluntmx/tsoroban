@@ -30,7 +30,7 @@ const MAX_NAME = 30;
 const U32_MAX = 4294967295n;
 const U64_MAX = 18446744073709551615n;
 const I64_MAX = 9223372036854775807n;
-const RESERVED_TYPES = new Set(["Map", "Option", "Error"]);
+const RESERVED_TYPES = new Set(["Map", "Option", "Error", "Result", "InvokeError"]);
 
 function optionOf(inner: TypeRef): TypeRef {
   return { name: OPTION, args: [inner] };
@@ -186,6 +186,22 @@ class Validator {
       );
       return false;
     }
+    if (type.name === "Result") {
+      this.error(
+        "TSB023",
+        at,
+        `Result<T> can only be a local variable produced by tryCall (got it in ${where})`,
+      );
+      return false;
+    }
+    if (type.name === "InvokeError") {
+      this.error(
+        "TSB023",
+        at,
+        `InvokeError only appears as the binding of 'case Result.Err(err)' (got it in ${where})`,
+      );
+      return false;
+    }
     if (isMap(type)) {
       if (type.args.length !== 2) {
         this.error("TSB007", at, `Map needs exactly two type arguments in ${where}`);
@@ -199,6 +215,10 @@ class Validator {
           at,
           `Map keys must be scalar types (got ${describe(key)}) in ${where}`,
         );
+        return false;
+      }
+      if (value.name === "Result" || value.name === "InvokeError") {
+        this.error("TSB023", at, `${describe(value)} cannot be stored in a Map in ${where}`);
         return false;
       }
       if (!this.isValueType(value)) {
@@ -222,6 +242,10 @@ class Validator {
       const element = type.args[0] as TypeRef;
       if (this.clients.has(element.name)) {
         this.error("TSB019", at, `client type '${element.name}' cannot be a Vec element in ${where}`);
+        return false;
+      }
+      if (element.name === "Result" || element.name === "InvokeError") {
+        this.error("TSB023", at, `${describe(element)} cannot be a Vec element in ${where}`);
         return false;
       }
       if (element.name === "void" || isMap(element) || isVec(element) || !this.isValueType(element)) {
@@ -545,6 +569,10 @@ class Validator {
           this.error("TSB007", field, `Map key in '${field.name}' must be a scalar type`);
           continue;
         }
+        if (value.name === "Result" || value.name === "InvokeError") {
+          this.error("TSB023", field, `${describe(value)} cannot be stored in '${field.name}'`);
+          continue;
+        }
         if (isMap(value) || !this.isValueType(value) || value.name === "void") {
           this.error("TSB007", field, `invalid Map value type in '${field.name}'`);
           continue;
@@ -794,16 +822,39 @@ class Validator {
   private validateSwitch(stmt: Extract<Stmt, { kind: "switch" }>, state: FnState): void {
     const selectorType = this.infer(stmt.selector, undefined, state);
     if (!selectorType) return;
-    const enumDecl = this.enums.get(selectorType.name);
-    if (!enumDecl) {
-      this.error(
-        "TSB022",
-        stmt,
-        `switch only works on an enum or @union type, got ${describe(selectorType)}`,
-      );
-      return;
+    type SwitchVariant = { name: string; payload: TypeRef[] };
+    let selectorName: string;
+    let variants: SwitchVariant[];
+    if (selectorType.name === "Result") {
+      const inner = selectorType.args[0] ?? { name: "void", args: [] };
+      selectorName = "Result";
+      variants = [
+        { name: "Ok", payload: inner.name === "void" ? [] : [inner] },
+        { name: "Err", payload: [{ name: "InvokeError", args: [] }] },
+      ];
+    } else if (selectorType.name === "InvokeError") {
+      selectorName = "InvokeError";
+      variants = [
+        { name: "Contract", payload: [{ name: "u32", args: [] }] },
+        { name: "Abort", payload: [] },
+      ];
+    } else {
+      const enumDecl = this.enums.get(selectorType.name);
+      if (!enumDecl) {
+        this.error(
+          "TSB022",
+          stmt,
+          `switch only works on an enum, @union, Result or InvokeError value, got ${describe(selectorType)}`,
+        );
+        return;
+      }
+      selectorName = enumDecl.name;
+      variants = enumDecl.variants.map((variant) => ({
+        name: variant.name,
+        payload: variant.payload.map((field) => field.type),
+      }));
     }
-    stmt.enumName = enumDecl.name;
+    stmt.enumName = selectorName;
 
     const savedLoopDepth = state.loopDepth;
     const validateBody = (
@@ -813,6 +864,7 @@ class Validator {
     ): void => {
       const names = new Set<string>();
       for (const binding of bindings) {
+        if (binding.name === "_") continue;
         if (names.has(binding.name)) {
           this.error("TSB015", at, `duplicate binding '${binding.name}'`);
         }
@@ -822,6 +874,7 @@ class Validator {
         }
       }
       const added = bindings
+        .filter((binding) => binding.name !== "_")
         .filter((binding) => !state.locals.has(binding.name))
         .filter((binding, index) => bindings.findIndex((b) => b.name === binding.name) === index);
       for (const binding of added) {
@@ -837,17 +890,17 @@ class Validator {
 
     const seenVariants = new Set<string>();
     for (const item of stmt.cases) {
-      if (item.caseEnum !== enumDecl.name) {
+      if (item.caseEnum !== selectorName) {
         this.error(
           "TSB003",
           item,
-          `case '${item.caseEnum}.${item.variant}' does not match the selector type '${enumDecl.name}'`,
+          `case '${item.caseEnum}.${item.variant}' does not match the selector type '${selectorName}'`,
         );
         continue;
       }
-      const variant = enumDecl.variants.find((candidate) => candidate.name === item.variant);
+      const variant = variants.find((candidate) => candidate.name === item.variant);
       if (!variant) {
-        this.error("TSB002", item, `enum '${enumDecl.name}' has no variant '${item.variant}'`);
+        this.error("TSB002", item, `'${selectorName}' has no variant '${item.variant}'`);
         continue;
       }
       if (seenVariants.has(variant.name)) {
@@ -858,29 +911,30 @@ class Validator {
         this.error(
           "TSB022",
           item,
-          `variant '${variant.name}' has no payload; write 'case ${enumDecl.name}.${variant.name}:'`,
+          `variant '${variant.name}' has no payload; write 'case ${selectorName}.${variant.name}:'`,
         );
       } else if (variant.payload.length > 0 && item.bindings.length !== variant.payload.length) {
         this.error(
           "TSB022",
           item,
-          `variant '${variant.name}' carries ${variant.payload.length} value(s); bind them like 'case ${enumDecl.name}.${variant.name}(...)'`,
+          `variant '${variant.name}' carries ${variant.payload.length} value(s); bind them like 'case ${selectorName}.${variant.name}(...)'`,
         );
       }
       const bindings =
         variant.payload.length === item.bindings.length
-          ? variant.payload.map((field, index) => ({
+          ? variant.payload.map((fieldType, index) => ({
               name: item.bindings[index] as string,
-              type: field.type,
+              type: fieldType,
             }))
           : [];
+      item.bindingTypes = bindings.map((binding) => binding.type);
       validateBody(item.body, bindings, item);
     }
 
     if (stmt.defaultBody) {
       validateBody(stmt.defaultBody, [], stmt);
     } else {
-      const missing = enumDecl.variants
+      const missing = variants
         .filter((variant) => !seenVariants.has(variant.name))
         .map((variant) => variant.name);
       if (missing.length > 0) {
@@ -905,6 +959,30 @@ class Validator {
       this.validateClientHandle(stmt, state);
       return;
     }
+    if (stmt.type.name === "Result") {
+      this.validateResultType(stmt.type, stmt);
+      const init = stmt.init;
+      const isTryCall =
+        init.kind === "call" && init.callee.kind === "ident" && init.callee.name === "tryCall";
+      if (!isTryCall) {
+        this.infer(stmt.init, undefined, state);
+        this.error(
+          "TSB023",
+          stmt,
+          `Result<T> variables must be initialized with tryCall(handle.method(...))`,
+        );
+      } else {
+        const actual = this.infer(stmt.init, stmt.type, state);
+        this.expectType(actual, stmt.type, stmt, "TSB003", `initializer of '${stmt.name}'`);
+      }
+      state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst });
+      return;
+    }
+    if (stmt.type.name === "InvokeError") {
+      this.error("TSB023", stmt, "InvokeError values only come from 'case Result.Err(err)'");
+      state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst });
+      return;
+    }
     if (isMap(stmt.type)) {
       this.error("TSB007", stmt, "a local variable cannot be a Map");
       return;
@@ -917,6 +995,24 @@ class Validator {
     const actual = this.infer(stmt.init, stmt.type, state);
     this.expectType(actual, stmt.type, stmt, "TSB003", `initializer of '${stmt.name}'`);
     state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst });
+  }
+
+  private validateResultType(type: TypeRef, at: Position): void {
+    if (type.args.length !== 1) {
+      this.error("TSB023", at, "Result needs exactly one type argument: Result<T> or Result<void>");
+      return;
+    }
+    const inner = type.args[0] as TypeRef;
+    if (inner.name === "Result" || inner.name === "InvokeError") {
+      this.error("TSB023", at, `Result cannot hold ${describe(inner)}`);
+      return;
+    }
+    if (inner.name === "void") return;
+    if (isMap(inner)) {
+      this.error("TSB023", at, "Result cannot hold a Map");
+      return;
+    }
+    this.validateTypeRef(inner, at, "Result");
   }
 
   private validateClientHandle(stmt: VarDecl, state: FnState): void {
@@ -1367,7 +1463,7 @@ class Validator {
           }
           const result = this.inferClientCall(inner, inner.callee.name, local.type.name, state);
           if (!result) return undefined;
-          return { name: "bool", args: [] };
+          return { name: "Result", args: [result] };
         }
         case "emit":
           return this.inferEmit(expr, state);

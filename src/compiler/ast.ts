@@ -152,6 +152,8 @@ export interface SwitchCase extends Position {
   caseEnum: string;
   variant: string;
   bindings: string[];
+  /** Payload types of the bindings, set by the validator. */
+  bindingTypes?: TypeRef[];
   body: Stmt[];
 }
 

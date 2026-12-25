@@ -53,6 +53,8 @@ export class Token {
 | `Vec<T>` | Soroban `Vec`: state field (any durability), local, parameter, return type, struct field, `Map` value. `T` is a value type (no `void`, no nested `Vec`, no `Map`, no client type). Literals: `[1, 2, 3]` where a `Vec<T>` is expected. Methods: `len()`, `isEmpty()`, `get(i)` (optional, unwrap with `??`), `push(x)` and `set(i, x)` (mutable local or state field). |
 | `enum` | Unit-only `#[contracttype]` enum (`enum Status { Created, Paid }`). No explicit values (the `@error` enum is separate). Values are `Status.Paid`; `==` and `!=` work. Usable as state, parameter, return, struct field, `Map` value and event field; not as a `Map` key. |
 | `@union interface` | Payload enum (tagged union). `Name: void` is a unit variant; `Name(field: Type): void` is a variant that carries data. Read the payload with a `switch`. Emits `#[contracttype]` with tuple variants. |
+| `Result<T>` | Built-in result of `tryCall(handle.method(...))`. Only valid as the type of a **local variable** initialized by `tryCall`; `T` is the client method's return type, or `void` for a method that returns nothing (`Result<void>`). Consumed with `switch` (`Result.Ok` / `Result.Ok(v)` and `Result.Err(err)`). Compiles to `Result<T, soroban_sdk::InvokeError>`. Cannot be stored in state, returned, passed as a parameter, or put in structs/events/`Map`/`Vec` (`TSB023`). |
+| `InvokeError` | Built-in error of a cross-contract call, carried by `Result.Err`. Only valid as the binding of `case Result.Err(err)`; switch on it with `InvokeError.Contract(code)` (`code: u32`, the callee's contract error code) and `InvokeError.Abort` (the callee trapped or the host call failed). Compiles to `soroban_sdk::InvokeError`. |
 | `interface` | `#[contracttype]` struct: fields may be scalar, struct, or `Address`. No recursion, no `Map`. Read fields with `value.field`; build values with a struct literal. |
 
 ## Strings and Vec
@@ -126,19 +128,40 @@ send(from: Address, amount: i128): i128 {
   returns `bool` through `try_invoke_contract`. Each handle declaration
   emits `let token = TokenClient::new(&env, &(address));`.
 - **Handling failures.** A plain client call uses `invoke_contract`, which panics if the callee
-  returns an error or traps. Wrap the call in `tryCall(...)` to get a `bool` instead:
+  returns an error or traps. Wrap the call in `tryCall(...)` to get a typed `Result`:
 
   ```ts
-  const ok: bool = tryCall(token.transfer(from, to, amount));
-  if (!ok) throw Error.TransferFailed;
+  const res: Result<void> = tryCall(token.transfer(from, to, amount));
+  switch (res) {
+    case Result.Ok:
+      return true;
+    case Result.Err(err):
+      switch (err) {
+        case InvokeError.Contract(code):
+          if (code == 2) throw Error.TransferFailed; // the callee's error #2
+          throw Error.BadAmount;
+        case InvokeError.Abort:
+          throw Error.CallAborted;
+      }
+  }
   ```
 
-  `tryCall` accepts exactly one client method call (`TSB021`) and emits the generated
-  `try_<method>` on the client, built on `try_invoke_contract::<T, soroban_sdk::Error>` and
-  returning `matches!(..., Ok(Ok(_)))`. The subset has no `Result` type, so `tryCall` reports
-  success/failure without the callee's error value. The older
-  `tokenTransfer(token, from, to, amount)` builtin still exists and is equivalent to a `transfer`
-  client call.
+  `tryCall` accepts exactly one client method call (`TSB021`). The result type is `Result<T>`
+  where `T` is the client method's return type (`Result<void>` for a `void` method;
+  `Result<i128>` for `balance`). A `Result<T>` variable must be initialized by `tryCall`
+  (`TSB023` otherwise) and can only live in a local variable. `switch` over a `Result<T>` needs
+  `case Result.Ok` (no binding when `T` is `void`; `case Result.Ok(value)` binds `value: T`
+  otherwise) and `case Result.Err(err)` (binds `err: InvokeError`), or `default`. `switch` over
+  an `InvokeError` uses `case InvokeError.Contract(code)` (`code: u32`) and
+  `case InvokeError.Abort`. Bindings can be `_` to ignore a payload. The wildcard `_` also works
+  for enum and `@union` payload bindings (`case Command.Add(_, amount):`).
+  Emitted Rust: the client gains `try_<method>(...) -> Result<T, soroban_sdk::InvokeError>`
+  built on `try_invoke_contract::<T, soroban_sdk::InvokeError>` (callee contract error and host
+  failure both become `Err(InvokeError::Contract(code) | Abort)`; a value that does not convert
+  to `T` is `Abort`); a local is `let res: Result<T, soroban_sdk::InvokeError> = handle.try_method(...)`
+  and `switch` is a plain Rust `match` with `Ok`/`Err` and `soroban_sdk::InvokeError::{Contract, Abort}`
+  patterns. The older `tokenTransfer(token, from, to, amount)` builtin still exists and is
+  equivalent to a `transfer` client call.
 
 ## Enums
 
@@ -208,7 +231,8 @@ apply(command: Command): u32 {
   cases never fall through and every case has its own scope. A case label is `Enum.Variant` (unit)
   or `Enum.Variant(a, b)` (payload; the names become local bindings of the payload field types, in
   order). Each case needs the exact binding count (`TSB022`); binding names must be fresh in the
-  function (`TSB015`); they are visible only inside that case.
+  function (`TSB015`); they are visible only inside that case. Write `_` to ignore a payload
+  value (`case Command.Add(_, amount):`).
 - The selector must be an enum or `@union` type (`TSB022` otherwise, including numbers and
   strings); case labels must belong to the selector's enum (`TSB003`), the variant must exist
   (`TSB002`), and a variant cannot appear twice (`TSB015`).
@@ -362,6 +386,7 @@ Format: `file:line:col TSB### message`.
 | TSB020 | Loop control problem (`break`/`continue` outside a loop, or `break` directly inside a `switch` case) |
 | TSB021 | `tryCall` misuse (not a single client method call on a handle) |
 | TSB022 | `switch` problem (non-enum selector, non-exhaustive cases, `default` not last, wrong case labels or payload bindings) |
+| TSB023 | `Result` problem (`Result<T>` outside a local produced by `tryCall`, malformed `Result`/`InvokeError` use, non-`tryCall` initializer, `Result`/`InvokeError` stored in data) |
 | TSB100 | Warning: state-writing method with an `Address` parameter never calls `requireAuth()` |
 
 ## Examples
@@ -376,8 +401,10 @@ Format: `file:line:col TSB### message`.
 - `examples/vault/vault.ts` — a `@client interface Token` compiled into `TokenClient`;
   `clientAt(Token, this.token)` handle used for `transfer` and `balance` calls.
 - `examples/notes/notes.ts` — string literals, `Vec<T>` state and locals (literals, `push`, `set`,
-  `get ?? default`, `len`), `for` loops with `break`/`continue`, and `tryCall` around a token
-  transfer so a failed call becomes `Error.TransferFailed`.
+  `get ?? default`, `len`), `for` loops with `break`/`continue`, and typed `tryCall` results: `pay`
+  switches over `Result<void>` and `InvokeError`, mapping the token's error `code` (#2 →
+  `TransferFailed`, anything else → `BadAmount`) and `Abort` → `CallAborted`; `reportedBalance`
+  switches over `Result<i128>` with `Result.Ok(amount)`.
 - `examples/board/board.ts` — a `@union` payload enum `Command` (`Pause`, `Rename(name)`,
   `Add(owner, amount)`) read with an exhaustive `switch` that binds payload fields, plus a second
   `switch` whose cases all return; the command travels through an event.

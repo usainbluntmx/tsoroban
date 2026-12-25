@@ -109,7 +109,11 @@ export class Vault {
   `throw`. No `try`, `?.`, ternaries, arrow functions, imports, labelled loops. `break`/`continue`
   only inside loops (`TSB020`); a `for` header needs an assignment update like `i = i + 1`.
 - **Builtins:** `emit`, `tokenTransfer(token, from, to, amount)`, `contractAddress()`, `now()`,
-  `tryCall(handle.method(args...))` (returns `bool`; use it so a failed callee call does not trap).
+  `tryCall(handle.method(args...))` (returns `Result<T>`; `T` = method return type or `void`).
+  Declare `const res: Result<void> = tryCall(...)` / `Result<i128>` and `switch` it: `case
+  Result.Ok:` (or `Result.Ok(value)`), `case Result.Err(err):` then `switch (err) { case
+  InvokeError.Contract(code): ... case InvokeError.Abort: ... }`. `Result`/`InvokeError` only live
+  in locals.
 - **Cross-contract calls:** declare `@client export interface Token { transfer(from: Address, to: Address, amount: i128): void }`, then
   `const token: Token = clientAt(Token, address); token.transfer(from, to, amount);`. Client
   handles are locals only (not state/params/returns), created with `clientAt` and never reassigned
@@ -134,7 +138,8 @@ export class Vault {
 - `TSB018` user enum problem (empty enum, variant with a value)
 - `TSB019` cross-contract client problem (client type outside a handle, handle without `clientAt`, reassigned handle)
 - `TSB020` loop control problem · `TSB021` `tryCall` misuse · `TSB022` `switch` problem (non-enum
-  selector, non-exhaustive, misordered default, wrong labels/payload bindings)
+  selector, non-exhaustive, misordered default, wrong labels/payload bindings) · `TSB023` `Result`
+  misuse (outside a `tryCall` local, malformed, stored in data)
 - `TSB100` warning: state-writing method with an Address never calls `requireAuth()`
 
 ## Safety rules
