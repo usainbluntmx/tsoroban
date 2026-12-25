@@ -1,0 +1,30 @@
+name: testnet-smoke
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+jobs:
+  demo-fresh:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_DIR: /home/runner/.cache/tsoroban-target
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+      - name: Install Stellar CLI 30.1.0
+        run: |
+          curl -sSL -o stellar-cli.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz
+          tar xzf stellar-cli.tar.gz
+          sudo mv stellar /usr/local/bin/
+          stellar --version
+      - run: npm ci
+      - name: Self-contained testnet demo (fresh keys, deploy, release)
+        run: bash scripts/demo-fresh.sh
