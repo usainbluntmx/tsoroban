@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 583 tests, no network needed
+npm test                         # tsc + node:test, 591 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -181,9 +181,10 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   with defaults cannot be caught by mutation (documented).
 - Generated behavior tests come from `src/compiler/static-eval.ts` (`planBehaviorAssertions`):
   it simulates the constructor with default args (scalar/bool/map/vec/struct/enum constants) and
-  each method once with the default arguments and then once per parameter that has a renderable
+  each method once with the default arguments, once per parameter that has a renderable
   non-default value (`alternateStatic`: 1 for integers, `true`, `"t"`, the next unit enum variant,
-  every struct field bumped). Every case is independent: a deterministic `throw` yields
+  every struct field bumped) and once with all the alternates combined (when at least two
+  parameters have one). Every case is independent: a deterministic `throw` yields
   `<fn>_rejects_default_arguments` (or `<fn>_rejects_arguments_<n>`) asserting
   `Err(Ok(crate::ContractError::Variant))` (error shape verified against the SDK); a deterministic
   return yields `<fn>_returns_default_value` (or `<fn>_returns_value_<n>`) as `assert_eq!` for
@@ -191,7 +192,7 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   methods that return `Result`; scalars, strings, unit enum variants and structs are rendered,
   `Vec` and `Address` are not. Anything unknown (loops that may run, switch, external calls,
   unknown branches/origins, payload enums) or any host abort drops only that case; keep the
-  simulator conservative and re-run `scripts/rust-tests.sh` (133 tests) after changing it.
+  simulator conservative and re-run `scripts/rust-tests.sh` (136 tests) after changing it.
 - Static-eval must clone values on reads/assignments (`cloneValue`) so local Vec copies do not
   alias state, keep a step budget (`MAX_SIM_STEPS`), and set `mayTrap` for host aborts (negative or
   >u32 integer intermediates, /0 or %0, `Vec.set` on state, reading an unset non-default state
@@ -221,7 +222,7 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `#![allow(arithmetic_overflow)]` / `#![allow(unconditional_panic)]` attributes in emitted
   `lib.rs`: constant-folded traps must compile and trap at runtime. After changing emitter or
   semantics, regenerate `tests/expected/*.rs` (the lib header changed) and run
-  `node scripts/differential-fuzz.mjs` plus `scripts/rust-tests.sh` (133 tests).
+  `node scripts/differential-fuzz.mjs` plus `scripts/rust-tests.sh` (136 tests).
 - Own-funds flow: `switch` payload bindings enter maybeLocals when their type may carry an Address
   (`typeMayCarryAddress`), as do all non-scalar params; client args use `argMayCarryOwn` (object/
   array literals walk for contractAddress/maybe locals, other args require `isAddressTyped`).
@@ -239,7 +240,10 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `authParamFinding` returns `{ param, funds }`: `funds` (TSB103) fires when an authorized
   `Address` parameter reaches a payout of the contract's own funds (`tokenTransfer` source or the
   first argument of a non-view `@client` call is `contractAddress()`, a local holding it, or a
-  struct/Vec literal carrying it; `ownLocals`/`ownAggregates` follow simple locals). TSB103 is not
+  struct/Vec literal carrying it; `ownLocals`/`ownAggregates` follow simple locals and drop the
+  mark when a local is reassigned to something else). Locals that alias an `Address` parameter
+  (`paramAliases`, add-only, chains included) count as that parameter for `requireAuth()`,
+  `Map.set` keys and guards, so `const who = to; who.requireAuth()` authorizes `to`. TSB103 is not
   silenced by `@public`, is not cleared by a `Map` keyed by the parameter, and blocks mainnet/MCP
   together with TSB100 (`denyAuthWarnings` checks both codes). TSB101 stays advisory for scalar
   state writes. `--deny-warnings` denies all warnings.

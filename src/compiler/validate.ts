@@ -777,11 +777,18 @@ function authParamFinding(
   const stateAliases = new Set<string>();
   const ownLocals = new Set<string>();
   const ownAggregates = new Set<string>();
+  // Locals that alias an Address parameter (`const who = to`): `who.requireAuth()` authorizes `to`.
+  const paramAliases = new Map<string, string>();
   let writesScalarState = false;
   let sendsFunds = false;
   let mapKeyedByParam = false;
   let stateAuth = false;
 
+  /** The Address parameter a name stands for: the parameter itself or a local alias of it. */
+  const paramOf = (name: string): string | undefined => {
+    if (paramNames.has(name)) return name;
+    return paramAliases.get(name);
+  };
   const isStateExpr = (expr: Expr): boolean => {
     if (expr.kind === "prop" && !expr.enumOf && expr.object.kind === "this") return true;
     if (expr.kind === "ident") return stateAliases.has(expr.rustName ?? expr.name);
@@ -791,7 +798,9 @@ function authParamFinding(
     let name: string | undefined;
     walkExpr(expr, {
       onExpr: (node) => {
-        if (name === undefined && node.kind === "ident" && paramNames.has(node.name)) name = node.name;
+        if (name !== undefined || node.kind !== "ident") return;
+        const param = paramOf(node.name);
+        if (param !== undefined) name = param;
       },
     });
     return name;
@@ -808,12 +817,26 @@ function authParamFinding(
         if (targetName !== undefined && init !== undefined) {
           if (init.kind === "prop" && !init.enumOf && init.object.kind === "this") stateAliases.add(targetName);
           if (init.kind === "ident" && stateAliases.has(init.rustName ?? init.name)) stateAliases.add(targetName);
-          if (isOwnAddressExpr(init, ownLocals)) ownLocals.add(targetName);
-          else if (init.kind === "object" || init.kind === "array") {
-            if (carriesOwnAddress(init, ownLocals, ownAggregates)) ownAggregates.add(targetName);
-          } else if (init.kind === "ident" && ownAggregates.has(init.rustName ?? init.name)) {
+          // contractAddress() holders lose the mark when reassigned to anything else (W2).
+          if (isOwnAddressExpr(init, ownLocals)) {
+            ownLocals.add(targetName);
+            ownAggregates.delete(targetName);
+          } else if (
+            init.kind === "object" || init.kind === "array"
+              ? carriesOwnAddress(init, ownLocals, ownAggregates)
+              : init.kind === "ident" && ownAggregates.has(init.rustName ?? init.name)
+          ) {
             ownAggregates.add(targetName);
+            ownLocals.delete(targetName);
+          } else {
+            ownLocals.delete(targetName);
+            ownAggregates.delete(targetName);
           }
+          // Alias of an Address parameter (add-only, so a sibling block redeclaring the same name
+          // cannot drop a real alias).
+          const aliasOf = init.kind === "ident" ? paramOf(init.name) : undefined;
+          const declared = stmt.kind === "var" ? stmt.name : stmt.target.kind === "local" ? stmt.target.name : undefined;
+          if (aliasOf !== undefined && declared !== undefined) paramAliases.set(declared, aliasOf);
         }
       }
       if (stmt.kind === "assign" && stmt.target.kind === "state") {
@@ -826,8 +849,9 @@ function authParamFinding(
       if (expr.kind !== "call" || expr.callee.kind !== "prop") return;
       const callee = expr.callee;
       if (callee.name === "requireAuth" && isStateExpr(callee.object)) stateAuth = true;
-      if (callee.name === "requireAuth" && callee.object.kind === "ident" && paramNames.has(callee.object.name)) {
-        authorized.add(callee.object.name);
+      if (callee.name === "requireAuth" && callee.object.kind === "ident") {
+        const param = paramOf(callee.object.name);
+        if (param !== undefined) authorized.add(param);
       }
       if (
         callee.object.kind === "prop" &&
@@ -876,13 +900,15 @@ function authParamFinding(
     if (expr.kind !== "binary") return undefined;
     if (expr.op !== "==" && expr.op !== "!=" && expr.op !== "===" && expr.op !== "!==") return undefined;
     const equal = expr.op === "==" || expr.op === "===";
-    if (expr.left.kind === "ident" && paramNames.has(expr.left.name) && isStateExpr(expr.right)) {
-      if (!authorized.has(expr.left.name)) return undefined;
-      return { param: expr.left.name, equal };
+    const leftParam = expr.left.kind === "ident" ? paramOf(expr.left.name) : undefined;
+    if (leftParam !== undefined && isStateExpr(expr.right)) {
+      if (!authorized.has(leftParam)) return undefined;
+      return { param: leftParam, equal };
     }
-    if (expr.right.kind === "ident" && paramNames.has(expr.right.name) && isStateExpr(expr.left)) {
-      if (!authorized.has(expr.right.name)) return undefined;
-      return { param: expr.right.name, equal };
+    const rightParam = expr.right.kind === "ident" ? paramOf(expr.right.name) : undefined;
+    if (rightParam !== undefined && isStateExpr(expr.left)) {
+      if (!authorized.has(rightParam)) return undefined;
+      return { param: rightParam, equal };
     }
     return undefined;
   };

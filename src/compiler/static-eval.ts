@@ -118,15 +118,20 @@ interface ArgumentVector {
   isDefault: boolean;
 }
 
-/** Default arguments, plus one vector per parameter that has a renderable non-default value. */
+/**
+ * Default arguments, one vector per parameter that has a renderable non-default value, and — when
+ * at least two parameters have one — a single vector combining all the alternates.
+ */
 function argumentVectors(ir: ContractIR, simulator: Simulator, fn: IRFunction): ArgumentVector[] {
   const defaults = fn.params.map((param) => simulator.defaultStatic(param.type));
   const vectors: ArgumentVector[] = [{ values: defaults, overrides: [], isDefault: true }];
   const seen = new Set<string>([vectorKey(defaults)]);
+  const alternates: BehaviorOverride[] = [];
   fn.params.forEach((param, index) => {
     const alternate = simulator.alternateStatic(param.type);
     if (alternate === undefined) return;
     if (formatStaticArg(ir, alternate, param.type) === undefined) return;
+    alternates.push({ index, value: alternate });
     const values = defaults.slice();
     values[index] = alternate;
     const key = vectorKey(values);
@@ -134,6 +139,15 @@ function argumentVectors(ir: ContractIR, simulator: Simulator, fn: IRFunction): 
     seen.add(key);
     vectors.push({ values, overrides: [{ index, value: alternate }], isDefault: false });
   });
+  if (alternates.length >= 2) {
+    const values = defaults.slice();
+    for (const alternate of alternates) values[alternate.index] = alternate.value;
+    const key = vectorKey(values);
+    if (!seen.has(key)) {
+      seen.add(key);
+      vectors.push({ values, overrides: alternates, isDefault: false });
+    }
+  }
   return vectors;
 }
 

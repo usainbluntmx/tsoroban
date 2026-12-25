@@ -354,7 +354,8 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
     write) and a scalar state field is written (without also keying a `Map` write by it); it never
     blocks mainnet or the MCP gate.
   - `TSB103` is the security version of that finding: the method authorizes an `Address` parameter
-    without comparing it with state and then moves the contract's own funds to the caller's side —
+    (directly or through a local alias: `const who = to; who.requireAuth()`) without comparing it
+    with state and then moves the contract's own funds to the caller's side —
     `tokenTransfer` with `contractAddress()` (or a local holding it) as the source, or a non-view
     `@client` call whose first argument is `contractAddress()`, a local holding it, or a struct/Vec
     literal carrying it. A `Map` write keyed by the parameter is not a guard. `@public` does **not**
@@ -477,9 +478,10 @@ module, all behind `#[cfg(test)]` so the wasm is unchanged:
 - `<fn>_rejects_arguments_<n>` and `<fn>_returns_value_<n>` — for each parameter that accepts a
   non-default value (1 for integers, `true` for booleans, `"t"` for strings, the next unit enum
   variant, every struct field bumped), the method is simulated again with only that parameter
-  changed and the rest at their defaults. Each case is independent: a default call that traps
-  drops only the default case (`return x - 1` still gets `x = 1` → `0u32`). Test names are
-  numbered per method and the assertion message lists the arguments.
+  changed and the rest at their defaults, plus one vector with every alternate combined when at
+  least two parameters have one. Each case is independent: a default call that traps drops only
+  the default case (`return x - 1` still gets `x = 1` → `0u32`). Test names are numbered per
+  method and the assertion message lists the arguments.
 - `<fn>_without_auth_is_rejected` — only when every path that returns, throws or falls through
   calls `requireAuth()` before exiting (computed by the flow analysis, not just the first
   statement). It registers the contract, does **not** call `mock_all_auths()`, invokes `try_<fn>`

@@ -335,8 +335,9 @@ Honest list of what a judge will not find in this repository:
   `<fn>_rejects_arguments_<n>` / `<fn>_returns_value_<n>` per parameter that can take a different
   value (1 for integers, `true` for booleans, `"t"` for strings, the next unit enum variant for
   enums, every field bumped for structs), with the other parameters at their defaults. The eight
-  examples generate 133 tests on the host: 37 default-argument behavior assertions, 17 generated
-  argument cases and 79 registration, state, smoke and auth tests. The static pass
+  examples generate 136 tests on the host: 37 default-argument behavior assertions, 20 generated
+  argument cases (one per overridable parameter plus an all-alternates combination) and 79
+  registration, state, smoke and auth tests. The static pass
   (`src/compiler/static-eval.ts`) is conservative: switches, loops that may run, unknown branches,
   `Address` parameters, `Vec` returns and payload enums are skipped, and a `@client` call or
   `unwrapCall` counts as a possible abort; it also aborts a single case when its simulated path
@@ -347,7 +348,7 @@ Honest list of what a judge will not find in this repository:
   method that fails for another reason before `requireAuth()` with default arguments. Methods
   that can throw before `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no
   auth-rejection test (they have error tests instead). Business logic beyond these deterministic
-  paths is covered by the compiler suite (583 tests with golden Rust files) and the on-chain runs
+  paths is covered by the compiler suite (591 tests with golden Rust files) and the on-chain runs
   above.
 - **Differential fuzzing against a reference model.** `scripts/differential-fuzz.mjs` (CI) generates
   deterministic random contracts (`src/compiler/fuzz-gen.ts` and `src/compiler/fuzz-addr.ts`,

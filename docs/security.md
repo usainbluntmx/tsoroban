@@ -52,8 +52,10 @@ and what a reviewer still has to check. Read this before deploying, especially o
   security gate as `TSB100` (`denyAuthWarnings`: mainnet deploys and the MCP tools refuse it), and a
   `Map` write keyed by the parameter does not clear it. Authorizing a stored owner/admin address
   (`this.owner.requireAuth()`) or guarding with a comparison against state clears it. The guard is
-  heuristic: it follows locals that hold `contractAddress()` and literals, not a state field that
-  happens to store the contract's own address. Any new warning must be classified explicitly in
+  heuristic: it follows locals that hold `contractAddress()` (and drops the mark when the local is
+  reassigned to something else), literals, and local aliases of the parameter (`const who = to;
+  who.requireAuth()` authorizes `to` for both TSB101 and TSB103, chains included). It does not
+  follow a state field that happens to store the contract's own address. Any new warning must be classified explicitly in
   `build.ts` (`denyAuthWarnings` vs `denyWarnings`).
 - **TSB100 covers paths, not timing.** An effect that runs before `requireAuth()` on a path that
   later authenticates still warns, but `require_auth()` failing reverts the whole invocation; the
@@ -131,11 +133,11 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (583 tests, no network) |
+| Subset + typing diagnostics | `npm test` (591 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
-| Generated Rust host tests (`cargo test`, 133 tests incl. missing-auth rejections and deterministic error/value assertions for default and generated argument cases) | `bash scripts/rust-tests.sh` |
+| Generated Rust host tests (`cargo test`, 136 tests incl. missing-auth rejections and deterministic error/value assertions for default and generated argument cases) | `bash scripts/rust-tests.sh` |
 | Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
 | Semantics match a JS reference model on random contracts | `node scripts/differential-fuzz.mjs` (CI, 240 functions / 720 host calls across u32, i64, i128 and Address contracts: 259 traps + 461 values, 0 differences; seed configurable) |
 | Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 17 contracts incl. `vec-empty-isempty`, `fallback-laziness` and a `language-surface` contract using every documented method) |
