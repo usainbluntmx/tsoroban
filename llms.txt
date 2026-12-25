@@ -24,9 +24,9 @@
 ## Agent interface
 
 - MCP server over stdio: `tsoroban-mcp` or `npx tsoroban mcp`
-- Tools: `tsoroban_language`, `tsoroban_examples`, `tsoroban_check`, `tsoroban_build`,
-  `tsoroban_test`, `tsoroban_deploy`, `tsoroban_invoke`
-- CLI: `tsoroban check|build|test|deploy|mcp`
+- Tools: `tsoroban_language`, `tsoroban_examples`, `tsoroban_explain`, `tsoroban_check`,
+  `tsoroban_build`, `tsoroban_test`, `tsoroban_deploy`, `tsoroban_invoke`
+- CLI: `tsoroban check|build|test|fmt|deploy|init|doctor|explain|mcp`
 
 ## Links
 

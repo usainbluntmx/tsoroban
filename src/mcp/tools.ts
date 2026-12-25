@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { buildContract, type BuildOutcome, type BuildOptions } from "../compiler/build.js";
 import { checkSource } from "../compiler/check.js";
 import { CONTRACT_ID_PATTERN, deployContract, type StellarRunner } from "../compiler/deploy.js";
+import { explainDiagnostic, listDiagnosticCodes } from "../compiler/explain.js";
 import { testContract } from "../compiler/test.js";
 import { formatDiagnostic, hasErrors } from "../diagnostics.js";
 
@@ -288,4 +289,22 @@ export function exampleSource(name: string): { name: string; source: string } {
     );
   }
   return { name, source: readFileSync(file, "utf8") };
+}
+
+// ---------- explain ----------
+
+export type ExplainToolResult =
+  | { ok: true; code: string; title: string; meaning: string; hints: string[] }
+  | { ok: false; error: string; knownCodes: string[] };
+
+export function runExplainTool(code: string): ExplainToolResult {
+  const entry = explainDiagnostic(code);
+  if (!entry) {
+    return {
+      ok: false,
+      error: `unknown diagnostic code '${code}'`,
+      knownCodes: listDiagnosticCodes(),
+    };
+  }
+  return { ok: true, ...entry };
 }

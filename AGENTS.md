@@ -13,14 +13,19 @@ builds the wasm with the official Stellar toolchain. The deployed contract is a 
 
 ## How to run
 
-Requirements: Node >= 20, Rust stable with the `wasm32v1-none` target, Stellar CLI 30.x on `PATH`.
+Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stellar CLI 30.x on `PATH`
+(`rustfmt` only for `tsoroban fmt`). `node dist/src/cli.js doctor` checks the toolchain.
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 347 tests, no network needed
+npm test                         # tsc + node:test, 364 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
+node dist/src/cli.js init my-notes --out /tmp     # scaffold (basic | token)
+node dist/src/cli.js doctor                      # toolchain report (--json for machines)
+node dist/src/cli.js explain TSB003              # diagnostic help
+node dist/src/cli.js fmt examples/counter/counter.ts   # emitted Rust via rustfmt
 bash scripts/verify-examples.sh  # builds the eight examples with stellar contract build
 bash scripts/rust-tests.sh       # generates and runs the Rust host tests (cargo test)
 bash scripts/demo-fresh.sh       # self-contained: own keys, deploys, funds, releases (~40 s)
@@ -36,8 +41,8 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 ## Agent interface
 
 - MCP server over stdio: `tsoroban mcp` or the `tsoroban-mcp` bin. Tools: `tsoroban_language`,
-  `tsoroban_examples`, `tsoroban_check`, `tsoroban_build`, `tsoroban_test`, `tsoroban_deploy`,
-  `tsoroban_invoke`.
+  `tsoroban_examples`, `tsoroban_explain`, `tsoroban_check`, `tsoroban_build`, `tsoroban_test`,
+  `tsoroban_deploy`, `tsoroban_invoke`.
   Handlers live in `src/mcp/tools.ts` (pure, unit tested) and `src/mcp/server.ts` (registration).
 - Skill: `skills/tsoroban/SKILL.md` (workflow + language cheat sheet). Repository index: `llms.txt`.
 - stdout is the MCP protocol: never `console.log` in `src/mcp/*`; write diagnostics to stderr.
@@ -81,11 +86,16 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   signature. `switch` is a match: no fallthrough, bindings scoped to the case, `default` last and
   unique, `break` directly in a case is `TSB020`. `SwitchStmt.exhaustive` is the validator's flag
   for `alwaysReturns`.
+- Diagnostics catalog: `src/compiler/explain.ts` must keep one entry per `TSB###` code (a test
+  asserts all 24); when a code gains a new meaning, update its entry and `docs/language.md`.
+- Ergonomics modules are pure where possible: `initProject` (fs), `diagnose(nodeVersion, runner)`
+  and `formatContract(source, file, { runner })` take injectable runners so tests do not depend on
+  the machine; templates live in `src/compiler/init.ts` and must pass `check` (tested).
 - `npm test`, `bash scripts/verify-examples.sh` and `bash scripts/rust-tests.sh` must stay green
   before any commit.
 
 ## Status
 
-See "What is not done yet" in the README. In short: no floating point, no generics, struct fields
-are read-only, no cross-contract client bindings, no generated Rust tests, no mainnet deployment,
-no agent tooling yet. Testnet only.
+See "What is not done yet" in the README. In short: no floating point, no generics beyond
+`Map`/`Vec`/`Result`, struct fields are read-only, no `for...of`, no `?` on `Result`, no LSP,
+not on npm, no mainnet deployment. Testnet only.

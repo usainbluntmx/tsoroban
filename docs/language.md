@@ -414,12 +414,28 @@ Format: `file:line:col TSB### message`.
 ```bash
 tsoroban check <file.ts>                       # validate, print diagnostics, "ok"
 tsoroban build <file.ts> [--out dir]           # emit Rust, build the wasm, print wasm path/size/sha256
-tsoroban deploy <file.ts> --network <net> --source <identity> [--alias name] [-- <ctor args>]
 tsoroban build <file.ts> --print-rust          # also print the generated Rust
 tsoroban test <file.ts> [--out dir]            # generate the host tests and run cargo test
+tsoroban fmt <file.ts> [--check]               # print the emitted Rust formatted with rustfmt (--check exits 1 if it differs)
+tsoroban deploy <file.ts> --network <net> --source <identity> [--alias name] [-- <ctor args>]
+tsoroban init <name> [--out dir] [--template basic|token]
+                                               # scaffold <name>/ with <name>.ts, README.md and .gitignore
+tsoroban doctor [--json]                       # check node, cargo, wasm32v1-none, stellar and rustfmt
+tsoroban explain <code>                        # explain a TSB### diagnostic and how to fix it
 tsoroban mcp                                   # run the MCP server over stdio for AI agents
 ```
 
 Exit codes: `0` success, `1` diagnostics or tool failure (message on stderr), `2` usage error.
 `deploy` requires `--network` (`testnet`, `mainnet`, `futurenet`, `localnet`) and `--source`; the
 constructor arguments go after `--`, exactly like `stellar contract deploy`.
+
+- `fmt` runs `rustfmt --edition 2021` on the generated Rust (it formats the output, not the
+  TypeScript source) and needs `rustfmt` on PATH (`rustup component add rustfmt`).
+- `init` validates the project name (kebab-case, at most 40 characters; the class name is its
+  PascalCase form) and refuses to write into a non-empty directory. The `basic` template is a small
+  counter contract; `token` is the token example.
+- `doctor` exits 1 only when a required check fails (node >= 22.12.0, cargo, the `wasm32v1-none`
+  target, the Stellar CLI); a missing `rustfmt` is reported as optional. `--json` prints
+  `{ ok, checks: [{ name, ok, required, detail, hint? }] }`.
+- `explain` accepts codes case-insensitively (`tsb003`), prints title, meaning and concrete hints,
+  and exits 2 with the known codes for an unknown one.

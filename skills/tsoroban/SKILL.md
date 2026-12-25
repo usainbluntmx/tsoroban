@@ -20,6 +20,7 @@ If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx tsoroban mcp`)
 |---|---|
 | `tsoroban_language` | Read the accepted subset, emitted Rust and every `TSB###` diagnostic. **Call first.** |
 | `tsoroban_examples` | List examples (`counter`, `token`, `escrow`, `registry`, `order`, `vault`, `notes`, `board`) or get one source |
+| `tsoroban_explain` | Explain a `TSB###` diagnostic code (meaning + fix hints); use after a failed `tsoroban_check` |
 | `tsoroban_check` | Validate `code` or `file`; returns `{ ok, diagnostics }` |
 | `tsoroban_build` | Emit Rust + `stellar contract build`; returns wasm path, size, sha256 |
 | `tsoroban_test` | Generate the Rust host tests and run `cargo test` (constructor state + one smoke call per function) |
@@ -28,12 +29,14 @@ If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx tsoroban mcp`)
 
 Without MCP, run the CLI: `tsoroban check <file.ts>`, `tsoroban build <file.ts> --out out`,
 `tsoroban deploy <file.ts> --network testnet --source <identity> --alias <name> -- <ctor args>`,
-`tsoroban build <file.ts> --print-rust`.
+`tsoroban build <file.ts> --print-rust`, `tsoroban init <name> [--template basic|token]`,
+`tsoroban explain <TSB###>`, `tsoroban doctor`, `tsoroban fmt <file.ts>`.
 
 ## Workflow
 
 1. `tsoroban_language` (or read `docs/language.md`) — do not guess the subset.
-2. Pick the closest example with `tsoroban_examples` (`counter`, `token`, `escrow`, `registry`).
+2. Pick the closest example with `tsoroban_examples` (`counter`, `token`, `escrow`, `registry`,
+   `order`, `vault`, `notes`, `board`); for a new project start from `tsoroban init <name>`.
 3. Write the contract to a `.ts` file, then `tsoroban_check` until `ok` is true. Fix every
    diagnostic by its code; do not work around the validator.
 4. `tsoroban_build` — read the generated Rust if the user wants an auditable review

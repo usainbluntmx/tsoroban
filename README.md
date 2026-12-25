@@ -7,10 +7,12 @@ Write Soroban smart contracts in **TypeScript**, deploy **auditable Rust**.
 Stellar toolchain. The deployed contract is a regular Soroban contract: same spec, same auth model,
 same storage semantics, same bindings.
 
-> **Status:** working v0.1 for Stellar Hacks: Full Orbit. `tsoroban check`, `build` and `deploy`
-> work end to end, the three examples are deployed to Stellar testnet, and a typed-client demo
-> moves tokens through them. What is not finished yet is listed in
-> [What is not done yet](#what-is-not-done-yet).
+> **Status:** working v0.1 for Stellar Hacks: Full Orbit. `check`, `build`, `test`, `fmt`,
+> `deploy`, `init`, `doctor`, `explain` and the MCP server work end to end; eight examples are
+> deployed to Stellar testnet, a typed-client demo moves tokens through a fresh escrow, and the
+> compiler covers structs, enums, payload enums (`@union`) with `switch`, `Vec<T>`, `for`/`break`/
+> `continue`, string literals and typed cross-contract `Result<T>`/`InvokeError`. What is not
+> finished yet is listed in [What is not done yet](#what-is-not-done-yet).
 
 ## Who it is for
 
@@ -30,8 +32,9 @@ same storage semantics, same bindings.
 
 ## How to run
 
-Requirements: Node.js >= 20, Rust (stable) with the `wasm32v1-none` target, and the
-[Stellar CLI](https://github.com/stellar/stellar-cli).
+Requirements: Node.js >= 22.12, Rust (stable) with the `wasm32v1-none` target, and the
+[Stellar CLI](https://github.com/stellar/stellar-cli). `rustfmt` is optional (only `tsoroban fmt`).
+`tsoroban doctor` checks all of it.
 
 ```bash
 # one-time setup
@@ -84,6 +87,19 @@ All optional; no secrets are stored in the repository.
 
 Without `DEMO_SECRET` and without a matching identity in the Stellar CLI keystore, the demo falls
 back to read-only mode and says so.
+
+### Start a new contract
+
+```bash
+node dist/src/cli.js doctor                   # node, cargo, wasm32v1-none, stellar, rustfmt
+node dist/src/cli.js init my-notes            # creates my-notes/ with my-notes.ts, README.md, .gitignore
+node dist/src/cli.js init my-token --template token
+node dist/src/cli.js check my-notes/my-notes.ts
+node dist/src/cli.js build my-notes/my-notes.ts
+node dist/src/cli.js test my-notes/my-notes.ts
+node dist/src/cli.js explain TSB003           # what a diagnostic means and how to fix it
+node dist/src/cli.js fmt examples/counter/counter.ts   # emitted Rust, rustfmt-formatted
+```
 
 ### Compile and deploy one contract
 
@@ -196,6 +212,7 @@ Install it with `npm install -g .` from a clone (or `npm link`); without a globa
 | `tsoroban_language` | Returns `docs/language.md`: the accepted subset, emitted Rust and diagnostics |
 | `tsoroban_examples` | Lists the examples or returns one example's TypeScript source |
 | `tsoroban_check` | Validates `code` or `file` → `{ ok, diagnostics }` |
+| `tsoroban_explain` | Explains a `TSB###` code (meaning and hints) — same content as `tsoroban explain` |
 | `tsoroban_build` | Emits Rust, runs `stellar contract build` → wasm path, size, sha256 (and the Rust with `includeRust`) |
 | `tsoroban_test` | Writes the generated `#[cfg(test)]` Rust tests and runs `cargo test` → `{ ok, passed, failed }` |
 | `tsoroban_deploy` | Builds and runs `stellar contract deploy` → contract id |
@@ -206,7 +223,8 @@ The server never receives secrets: deploy and send-invoke take a Stellar CLI **i
 back as MCP `isError` results with the compiler diagnostics or the CLI output. The stdio server is
 covered by `tests/mcp.test.ts` (tools list, `check`, `language`, `examples` over a real stdio
 client; the other tools are unit tested with injected runners); during development it also
-deployed the counter and ran `increment` / `value` on testnet.
+deployed the counter and ran `increment` / `value` on testnet. The CLI adds `init` (basic and token
+templates), `doctor`, `explain` and `fmt` (the emitted Rust formatted with `rustfmt`).
 
 [`skills/tsoroban/SKILL.md`](skills/tsoroban/SKILL.md) is an agent skill (Claude Code, Codex,
 Cursor, Hermes) with the workflow and the language cheat sheet, and [`llms.txt`](llms.txt) indexes
@@ -241,9 +259,12 @@ Honest list of what a judge will not find in this repository:
   the constructor wrote) and one `try_<fn>` smoke call per exported function, then runs them with
   `cargo test` on the host (60 tests across the eight examples). They prove deployability,
   constructor storage and typed-client wiring; behaviour is still covered by the compiler suite
-  (347 tests, golden Rust files) and the on-chain runs above.
+  (364 tests, golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
-- **No editor/LSP plugin.** `src/runtime/tsoroban.d.ts` gives editor types for the subset only.
+- **No editor/LSP plugin and no TypeScript formatter.** `src/runtime/tsoroban.d.ts` gives editor
+  types for the subset; `tsoroban fmt` formats the generated Rust with rustfmt, not the TS source.
+  Ergonomic CLI helpers exist: `tsoroban init` (basic and token templates), `tsoroban doctor`,
+  `tsoroban explain`.
 - **Not published to npm yet.** The package is installable from the repository (`npm install -g .`,
   `npm pack`), not from the npm registry; the MCP config therefore points at the local install.
 - **The 3-minute video is not recorded** (optional for submission). The GIF and transcript are real

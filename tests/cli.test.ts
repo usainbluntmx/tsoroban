@@ -44,7 +44,7 @@ describe("cli", () => {
     const result = runCli(["--help"]);
     assert.equal(result.status, 0);
     assert.match(result.stdout, /^tsoroban \d+\.\d+\.\d+ — write Soroban contracts in TypeScript/);
-    assert.match(result.stdout, /Usage:\n\s+tsoroban <command> <file\.ts>/);
+    assert.match(result.stdout, /Usage:\n\s+tsoroban <command> \[options\]/);
     assert.equal(result.stderr, "");
   });
 

@@ -9,6 +9,7 @@ import {
   runBuildTool,
   runCheckTool,
   runDeployTool,
+  runExplainTool,
   runInvokeTool,
   runTestTool,
 } from "./tools.js";
@@ -72,6 +73,22 @@ export function createServer(): McpServer {
       } catch (error) {
         return text({ ok: false, error: message(error) }, true);
       }
+    },
+  );
+
+  server.registerTool(
+    "tsoroban_explain",
+    {
+      title: "tsoroban explain",
+      description:
+        "Explain a TSB### diagnostic code: what it means and how to fix it. Call it whenever tsoroban_check reports a code you are unsure about. Accepts codes such as TSB003 (case-insensitive).",
+      inputSchema: {
+        code: z.string().describe("Diagnostic code such as TSB003 or TSB100."),
+      },
+    },
+    async ({ code }) => {
+      const result = runExplainTool(code);
+      return text(result, !result.ok);
     },
   );
 

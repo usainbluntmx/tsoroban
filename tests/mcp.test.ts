@@ -262,10 +262,20 @@ describe("mcp server over stdio", () => {
         "tsoroban_check",
         "tsoroban_deploy",
         "tsoroban_examples",
+        "tsoroban_explain",
         "tsoroban_invoke",
         "tsoroban_language",
         "tsoroban_test",
       ]);
+
+      const explained = await client.callTool({
+        name: "tsoroban_explain",
+        arguments: { code: "TSB011" },
+      });
+      const explainedPayload = JSON.parse((explained.content as { text: string }[])[0]?.text ?? "{}");
+      assert.equal(explainedPayload.ok, true);
+      assert.equal(explainedPayload.code, "TSB011");
+      assert.ok((explainedPayload.hints as string[]).length > 0);
 
       const valid = await client.callTool({
         name: "tsoroban_check",

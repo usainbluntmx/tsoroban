@@ -1,4 +1,14 @@
-export const COMMANDS = ["check", "build", "deploy", "test", "mcp"] as const;
+export const COMMANDS = [
+  "check",
+  "build",
+  "deploy",
+  "test",
+  "mcp",
+  "init",
+  "doctor",
+  "explain",
+  "fmt",
+] as const;
 
 export type Command = (typeof COMMANDS)[number];
 
@@ -18,13 +28,14 @@ export class UsageError extends Error {
   }
 }
 
-const BOOLEAN_FLAGS = new Set(["print-rust", "help", "version"]);
+const BOOLEAN_FLAGS = new Set(["print-rust", "help", "version", "check", "json"]);
 const VALUE_FLAGS = new Set([
   "out",
   "network",
   "source",
   "alias",
   "config-dir",
+  "template",
 ]);
 const NETWORKS = new Set(["testnet", "mainnet", "futurenet", "localnet"]);
 
@@ -55,6 +66,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
       throw new UsageError("'mcp' takes no arguments; configure it as a stdio MCP server");
     }
     return { action: "mcp", flags, passthrough };
+  }
+  if (first === "doctor") {
+    if (argv.length > 2 || (argv.length === 2 && argv[1] !== "--json")) {
+      throw new UsageError("'doctor' takes no arguments other than --json");
+    }
+    if (argv.length === 2) flags["json"] = true;
+    return { action: "doctor", flags, passthrough };
   }
 
   const command: Command = first;
@@ -116,11 +134,29 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   if (file === undefined) {
+    if (command === "init") throw new UsageError("'init' needs a <name> argument");
+    if (command === "explain") throw new UsageError("'explain' needs a diagnostic code (for example TSB003)");
     throw new UsageError(`'${command}' needs a <file.ts> argument`);
   }
 
   if (passthrough.length > 0 && command !== "deploy") {
     throw new UsageError("arguments after '--' are only accepted by 'deploy'");
+  }
+
+  const template = flags["template"];
+  if (template !== undefined) {
+    if (command !== "init") {
+      throw new UsageError("'--template' is only accepted by 'init'");
+    }
+    if (typeof template === "string" && template !== "basic" && template !== "token") {
+      throw new UsageError(`unknown template '${template}' (expected basic or token)`);
+    }
+  }
+  if (flags["check"] === true && command !== "fmt") {
+    throw new UsageError("'--check' is only accepted by 'fmt'");
+  }
+  if (flags["json"] === true) {
+    throw new UsageError("'--json' is only accepted by 'doctor'");
   }
 
   const network = flags["network"];
