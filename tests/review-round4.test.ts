@@ -201,7 +201,7 @@ export interface Token {
     assert.match(warnings[0]?.message ?? "", /contract's own funds/);
   });
 
-  it("does not warn TSB100 in @public when a client call only uses parameters", () => {
+  it("warns TSB100 own funds when @public passes an Address parameter to a @client call", () => {
     const source = contract(
       `
   @instance token: Address;
@@ -213,6 +213,30 @@ export interface Token {
 `,
       TOKEN_CLIENT,
     );
+    const warnings = warningsOf(source);
+    assert.equal(warnings.length, 1, warnings.map((w) => w.message).join("\n"));
+    assert.equal(warnings[0]?.code, "TSB100");
+    assert.match(warnings[0]?.message ?? "", /contract's own funds/);
+  });
+
+  it("does not warn TSB100 for numeric arguments passed to a client call", () => {
+    const prelude = `@client
+export interface Poke {
+  poke(n: u32): void;
+}
+`;
+    const source = contract(
+      `
+  @instance n: u32;
+  @public
+  touch(): void {
+    const p: Poke = clientAt(Poke, this.owner);
+    p.poke(this.n);
+  }
+`,
+      prelude,
+    ).replace("this.owner", "this.owner");
+    // Poke.poke is not a view, but its only argument is a u32 state field: no own funds.
     assert.deepEqual(warningsOf(source), []);
   });
 

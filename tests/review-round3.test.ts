@@ -434,14 +434,27 @@ export class C {
     assert.ok(warningsOf(source).some((w) => w.code === "TSB100" && /contract's own funds/.test(w.message)));
   });
 
-  it("does not warn when every path reassigns the local away from the contract", () => {
+  it("warns when the origin is a parameter (the caller can pass contractAddress())", () => {
     const source = `@contract
 export class C {
   @public
-  drain(other: Address, to: Address, token: Address): void {
-    let me: Address = contractAddress();
-    me = other;
-    tokenTransfer(token, me, to, 1n);
+  drain(from: Address, to: Address, token: Address): void {
+    tokenTransfer(token, from, to, 1n);
+  }
+}
+`;
+    assert.ok(warningsOf(source).some((w) => w.code === "TSB100" && /contract's own funds/.test(w.message)));
+  });
+
+  it("does not warn when a guard rejects contractAddress() as the origin", () => {
+    const source = `@error
+export enum Error { Bad = 1 }
+@contract
+export class C {
+  @public
+  drain(from: Address, to: Address, token: Address): void {
+    if (from == contractAddress()) throw Error.Bad;
+    tokenTransfer(token, from, to, 1n);
   }
 }
 `;

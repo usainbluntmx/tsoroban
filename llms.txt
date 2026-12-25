@@ -33,10 +33,11 @@
 - CLI: `tsoroban check|build|test|fmt|deploy|init|doctor|explain|mcp|lsp` (`build`/`deploy` accept
   `--deny-warnings`; mainnet and the MCP tools deny warnings by default)
 - Read-only methods: `@view` (error TSB028 if it writes state, calls `tokenTransfer`, or calls a
-  `@client` method not marked with a comment that starts with `@view` on its own line; comments
-  merely mentioning `@view` get TSB102); intentionally open methods `@public`
+  `@client` method not marked `// @view` / `// @view: ...` (or single-line `/** @view */`) on the
+  line immediately above it; other mentions get TSB102); intentionally open methods `@public`
   silence `TSB100` (still warns when moving the contract's own funds, including tokenTransfer or a
-  non-view `@client` call receiving contractAddress()/unknown-origin addresses)
+  non-view `@client` call receiving contractAddress(), an unknown-origin address, an Address
+  parameter or a for...of over Vec<Address>; guard with `if (x == contractAddress()) throw`)
 - LSP server over stdio: `tsoroban-lsp` (editor diagnostics)
 
 ## Links

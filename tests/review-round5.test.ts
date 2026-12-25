@@ -35,7 +35,7 @@ describe("M1: the @view marker must start the comment and be on its own line", (
     const warning = diagnostics.find((d) => d.code === "TSB102");
     assert.ok(warning, "expected TSB102 for the ambiguous comment");
     assert.equal(warning?.severity, "warning");
-    assert.match(warning?.message ?? "", /mentions @view in a comment that does not start with the marker/);
+    assert.match(warning?.message ?? "", /mentions @view in a comment that is not a valid marker/);
   });
 
   it("accepts only comments that begin with the marker on their own line", () => {

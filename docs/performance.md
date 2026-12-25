@@ -50,8 +50,8 @@ and docs an agent needs.
 
 | `npm pack --dry-run` | Before | After |
 |---|---|---|
-| packed size | 176.9 kB | 172.4 kB |
-| unpacked size | 936.3 kB | 815.3 kB |
+| packed size | 176.9 kB | 175.6 kB |
+| unpacked size | 936.3 kB | 832.0 kB |
 | files | 107 | 71 |
 
 All three bins (`tsoroban`, `tsoroban-mcp`, `tsoroban-lsp`) live under `dist/src` and the packed
@@ -59,12 +59,14 @@ tarball was installed and exercised in a clean directory.
 
 ## CI
 
-- The `test` job runs 521 tests in ~15 s.
-- The `examples` job builds all eight crates, compiles them with `-D warnings`, and runs the 62
-  79 generated Rust tests (including the missing-auth rejection tests) in ~2 minutes from a cold
-  cargo cache (soroban-sdk compile dominates), and runs the compile property: 12 extra crates
-  compile via `cargo check` against the shared target dir, plus the auth mutation check (baseline
-  cargo test passes, stripped `require_auth()` makes the missing-auth test fail).
+- The `test` job runs 534 tests in ~15 s.
+- The `examples` job builds all eight crates, compiles them with `-D warnings`, and runs the 79
+  generated Rust tests (including the missing-auth rejection tests) in ~2 minutes from a cold
+  cargo cache (soroban-sdk compile dominates), and runs the compile property: 13 extra crates
+  compile via `cargo check` against the shared target dir, the literal-state roundtrip check
+  (numeric literals written to storage and read back on the host) and the auth mutation check on
+  a throwing and a no-throw contract (baseline cargo test passes, stripped `require_auth()` makes
+  the missing-auth test fail).
 - Workflow concurrency cancels superseded runs on the same ref.
 
 ## Considered and declined: repeated state-read elimination (CSE)

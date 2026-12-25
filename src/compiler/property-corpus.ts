@@ -478,4 +478,22 @@ export class VecScope {
 }
 `,
   },
+  {
+    name: "vec-state-nullish",
+    source: `@contract
+export class VecNull {
+  @persistent list: Vec<u32>;
+
+  @public
+  push(v: u32): void {
+    this.list.push(v);
+  }
+
+  @view
+  first(): u32 {
+    return this.list.get(0) ?? 0;
+  }
+}
+`,
+  },
 ];

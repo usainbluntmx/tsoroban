@@ -258,7 +258,7 @@ const CATALOG: DiagnosticHelp[] = [
     code: "TSB028",
     title: "@view method is not read-only",
     meaning:
-      "@view promises that the method only reads local state. A @view method that writes state (assignment, Map.set, Vec push/set), calls tokenTransfer, or calls a @client method not marked read-only is rejected. TypeScript forbids decorators on interface members, so a read-only client method is marked with a leading comment on its own line that STARTS with @view (for example \"// @view\" or \"/** @view */\"); a comment merely mentioning @view gets TSB102 and does not mark the method. Marked client calls are allowed even with contractAddress() as an argument. The promise is local: a marked callee is trusted by that marker.",
+      "@view promises that the method only reads local state. A @view method that writes state (assignment, Map.set, Vec push/set), calls tokenTransfer, or calls a @client method not marked read-only is rejected. TypeScript forbids decorators on interface members, so a read-only client method is marked with \"// @view\" or \"// @view: ...\" (or a single-line \"/** @view */\") alone on the line immediately before the method; any other comment mentioning @view gets TSB102 and does not mark the method. Marked client calls are allowed even with contractAddress() as an argument. The promise is local: a marked callee is trusted by that marker.",
     hints: [
       "Remove @view if the method changes state or moves tokens.",
       "Read-only methods that call a @client method can keep @view; document that the callee may still change its own state.",
@@ -266,9 +266,9 @@ const CATALOG: DiagnosticHelp[] = [
   },
   {
     code: "TSB102",
-    title: "Warning: @view mentioned in a comment that does not start with the marker",
+    title: "Warning: @view mentioned in a comment that is not a valid marker",
     meaning:
-      "A @client interface method had a leading comment that mentions @view but does not start with @view on its own line, so it is treated as a normal (non-view) client call. If the method is a read, write the marker as // @view ... or /** @view */ on the line(s) immediately before it; otherwise remove the mention so the intent is explicit.",
+      "A @client interface method had a leading comment that mentions @view but is not a valid marker, so it is treated as a normal (non-view) client call. If the method is a read, put // @view or // @view: ... (or a single-line /** @view */) alone on the line immediately before it; otherwise remove the mention.",
     hints: [
       "Put // @view (optionally followed by a description) on its own line directly above the client method.",
       "A comment such as '// NOTE: transfer is NOT @view' does not mark the method; it is a normal call.",

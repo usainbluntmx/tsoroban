@@ -660,25 +660,38 @@ export function parse(source: string, file: string): ParseResult {
         return undefined;
       }
       // TypeScript does not allow decorators on interface members, so a read-only client method
-      // is marked with a comment ON ITS OWN LINE that STARTS with @view ("// @view ..." or
-      // "/** @view */"). A comment that merely mentions @view elsewhere is not a marker and gets
-      // the TSB102 warning so it cannot silently turn a method into a view.
+      // is marked with "// @view" or "// @view: ..." (or a single-line /** @view */) on the line
+      // IMMEDIATELY before the method, alone on that line. Any other comment mentioning @view is
+      // not a marker and gets the TSB102 warning.
       const comments = ts.getLeadingCommentRanges(source, member.getFullStart()) ?? [];
+      const memberStartLine0 = sourceFile.getLineAndCharacterOfPosition(
+        member.getStart(sourceFile),
+      ).line;
       let isView = false;
-      let mentionedOutsideMarker = false;
+      let markerComment: ts.CommentRange | undefined;
       for (const range of comments) {
-        const raw = source.slice(range.pos, range.end);
+        const raw = source.slice(range.pos, range.end).trim();
+        const endLine0 = sourceFile.getLineAndCharacterOfPosition(range.end).line;
         const lineStart = source.lastIndexOf("\n", range.pos - 1) + 1;
         const ownLine = source.slice(lineStart, range.pos).trim() === "";
-        if (!ownLine) continue;
-        if (/^(?:\/\/+|\/\*+)\s*@view\b/.test(raw.trim())) isView = true;
-        else if (/@view\b/.test(raw)) mentionedOutsideMarker = true;
+        const markerShape =
+          /^(?:\/\/\s*@view(?::.*)?|\/\*\*?\s*@view(?::.*?)?\s*\*\/)$/.test(raw);
+        if (ownLine && markerShape && endLine0 === memberStartLine0 - 1) {
+          isView = true;
+          markerComment = range;
+        }
+      }
+      let mentionedOutsideMarker = false;
+      for (const range of comments) {
+        if (range === markerComment) continue;
+        const raw = source.slice(range.pos, range.end);
+        if (/@view\b/.test(raw)) mentionedOutsideMarker = true;
       }
       if (mentionedOutsideMarker) {
         warn(
           "TSB102",
           memberAt,
-          `client method '${member.name.text}' mentions @view in a comment that does not start with the marker; it is treated as a normal (non-view) call`,
+          `client method '${member.name.text}' mentions @view in a comment that is not a valid marker; it is treated as a normal (non-view) call (use // @view or // @view: ... on the line immediately above)`,
         );
       }
       if (member.typeParameters && member.typeParameters.length > 0) {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Expr, Stmt } from "./ast.js";
 import { emitTests } from "./emit-tests.js";
 import { CARGO_LOCK_TEMPLATE } from "./lockfile.js";
-import { walkStatements } from "./walk.js";
+import { walkExpr, walkStatements } from "./walk.js";
 import type { ContractIR, IRFunction, IRStateField } from "./ir.js";
 import { isMap, rustType, type Durability, type TypeRef } from "./types.js";
 
@@ -495,7 +495,7 @@ class Emitter {
           const field = this.field(stmt.target.name);
           const storage = storagePath(field.durability);
           this.push(
-            `${pad}env.storage().${storage}().set(&DataKey::${field.rustVariant}, &${this.emitBorrowed(stmt.value)});`,
+            `${pad}env.storage().${storage}().set${this.setTypes(stmt.value, field.type)}(&DataKey::${field.rustVariant}, &${this.emitBorrowed(stmt.value)});`,
           );
           if (field.durability !== "instance") {
             this.push(
@@ -718,7 +718,20 @@ class Emitter {
         break;
       }
       case "nullish": {
-        if (isMapGet(expr.left)) {
+        const vecCall = expr.left.kind === "call" ? expr.left : undefined;
+        const vecRecv =
+          vecCall && vecCall.callee.kind === "prop" ? vecCall.callee.object : undefined;
+        const vecField =
+          vecCall &&
+          vecRecv?.kind === "prop" &&
+          vecRecv.object.kind === "this" &&
+          vecCall.callee.kind === "prop" &&
+          vecCall.callee.name === "get"
+            ? this.field(vecRecv.name)
+            : undefined;
+        if (vecField && !vecField.isMap) {
+          text = `${this.emitStateRead(vecField)}.get(${this.emitExpr(vecCall!.args[0] as Expr)}).unwrap_or(${this.emitExpr(expr.right)})`;
+        } else if (isMapGet(expr.left)) {
           const call = expr.left as Extract<Expr, { kind: "call" }>;
           text = this.emitMapGet(call, this.emitExpr(expr.right));
         } else {
@@ -794,6 +807,23 @@ class Emitter {
     let current: Expr = expr;
     while (current.kind === "prop" && !current.enumOf) current = current.object;
     if (current.kind === "ident") this.uses?.borrow(resolvedLocalName(current));
+  }
+
+  /**
+   * `env.storage().set` is generic over the value type; a purely numeric expression has no
+   * concrete Rust type (an integer literal would default to i32 and later fail to read back).
+   * When the value contains only numeric literals (no typed local/field/call), pin the type.
+   */
+  private setTypes(value: Expr, type: TypeRef): string {
+    let numeric = false;
+    let typed = false;
+    walkExpr(value, {
+      onExpr: (node) => {
+        if (node.kind === "number") numeric = true;
+        if (node.kind === "ident" || node.kind === "prop" || node.kind === "call") typed = true;
+      },
+    });
+    return numeric && !typed ? `::<DataKey, ${rustType(type)}>` : "";
   }
 
   /** Emits an expression in a borrowed position (method receiver, &arg, store by reference). */
@@ -948,7 +978,7 @@ class Emitter {
           case "set": {
             const key = this.emitMapKey(field, expr.args[0] as Expr);
             const value = this.emitBorrowed(expr.args[1] as Expr);
-            return `{ let __k = ${key}; env.storage().persistent().set(&__k, &${value}); env.storage().persistent().extend_ttl(&__k, ${PERSISTENT_THRESHOLD}, ${PERSISTENT_BUMP}); }`;
+            return `{ let __k = ${key}; env.storage().persistent().set${this.setTypes(expr.args[1] as Expr, field.valueType as TypeRef)}(&__k, &${value}); env.storage().persistent().extend_ttl(&__k, ${PERSISTENT_THRESHOLD}, ${PERSISTENT_BUMP}); }`;
           }
           case "has":
             return `env.storage().persistent().has(&${this.emitMapKey(field, expr.args[0] as Expr)})`;

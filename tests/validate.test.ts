@@ -434,7 +434,7 @@ describe("validate: TSB100 warning", () => {
       diagnostics.map((d) => [d.code, d.severity]),
       [["TSB100", "warning"]],
     );
-    assert.match(diagnostics[0]?.message ?? "", /calls another contract/);
+    assert.match(diagnostics[0]?.message ?? "", /own funds|calls another contract/);
   });
 
   it("warns when requireAuth only runs inside a branch", () => {

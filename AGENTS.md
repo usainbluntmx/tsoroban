@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 521 tests, no network needed
+npm test                         # tsc + node:test, 534 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -155,12 +155,23 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `matches!(result, Err(Err(_)))`; methods that can throw before auth with default arguments
   (escrow.fund/refund) are skipped. Regenerate `tests/expected/registry-tests.rs` and re-run
   `scripts/rust-tests.sh` when changing them.
-- `@client` read marker is strict: a comment on its own line that STARTS with `@view`
-  (`// @view ...` or `/** @view */`); comments merely mentioning `@view` get TSB102 warning and
-  do not mark the method. `parseClientInterface` reads leading comment ranges and checks the
-  line prefix.
-- Unknown-origin own-funds warnings (state/struct/Vec/call) are intentionally conservative and
-  documented as such; no opt-out annotation yet.
+- `@client` read marker is strict: `// @view` or `// @view: ...` (or single-line `/** @view */`)
+  alone on the line IMMEDIATELY before the method; any other mention of `@view` in leading
+  comments gets TSB102 and does not mark the method. `parseClientInterface` checks the comment
+  shape and end line.
+- Unknown-origin own-funds warnings (state/struct/Vec/call, Address parameters, for...of over
+  Vec<Address>) are intentionally conservative; `if (x == contractAddress()) throw` (then block
+  always exits) proves x is not the contract and clears the mark. Client call arguments are only
+  checked when the argument is Address-typed (`FlowContext.isAddressTyped`); the own-funds message
+  is generic (does not say "through tokenTransfer").
+- Emitter storage writes: `setTypes` pins `set::<DataKey, T>` when the value is purely numeric
+  (integer literals default to i32 otherwise); `scripts/literal-state-check.mjs` (CI) roundtrips
+  every scalar type plus Map.set literals and `Vec` get ?? on the host. `nullish` on a state-tested
+  `Vec.get(i) ?? x` emits `emitStateRead(...).get(i).unwrap_or(x)` (Map goes through emitMapGet).
+- Generated missing-auth tests: `matches!(result, Err(Err(_)))` when `returnsResult`, else
+  `result.is_err()` (SDK reports host auth errors as Err(Ok(Error(Context, InvalidAction))) for
+  no-throw methods). `auth-mutation-check.mjs` covers both fixtures; methods failing before auth
+  with defaults cannot be caught by mutation (documented).
 - Locals are block-scoped (`withScope` in validate.ts copies `state.locals` and restores it).
   Every declaration gets a unique Rust name from `allocateRustName` stored on `Local.rustName`
   and annotated on AST nodes (`VarDecl.rustName`, `ForOfStmt.rustName`, `SwitchCase.bindingNames`,

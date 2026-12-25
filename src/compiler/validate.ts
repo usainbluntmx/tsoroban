@@ -138,6 +138,8 @@ interface FlowContext {
   clientHandles: Map<string, string>;
   /** True when the @client interface marks the method @view (read-only). */
   clientMethodIsView: (clientName: string, method: string) => boolean;
+  /** True when the argument expression has statically known Address type (conservative otherwise). */
+  isAddressTyped: (expr: Expr) => boolean;
 }
 
 type ViolationReason = "before-auth" | "conditional";
@@ -296,7 +298,7 @@ function containsOwnFundsTransfer(expr: Expr, state: FlowState, ctx: FlowContext
       const clientName = ctx.clientHandles.get(handle);
       if (!clientName) return;
       if (ctx.clientMethodIsView(clientName, callee.name)) return;
-      if (node.args.some((arg) => sourceMayBeOwn(arg, state))) found = true;
+      if (node.args.some((arg) => ctx.isAddressTyped(arg) && sourceMayBeOwn(arg, state))) found = true;
     },
   });
   return found;
@@ -324,6 +326,30 @@ function bodyCallsTokenTransfer(stmts: Stmt[]): boolean {
     },
   });
   return found;
+}
+
+function isContractAddressCall(expr: Expr): boolean {
+  return expr.kind === "call" && expr.callee.kind === "ident" && expr.callee.name === "contractAddress";
+}
+
+/** `if (x == contractAddress()) { throw/return; }` proves x is not the contract afterwards. */
+function contractAddressGuard(expr: Expr): string | undefined {
+  if (expr.kind !== "binary" || (expr.op !== "==" && expr.op !== "===")) return undefined;
+  if (expr.left.kind === "ident" && isContractAddressCall(expr.right)) {
+    return expr.left.rustName ?? expr.left.name;
+  }
+  if (expr.right.kind === "ident" && isContractAddressCall(expr.left)) {
+    return expr.right.rustName ?? expr.right.name;
+  }
+  return undefined;
+}
+
+function blockAlwaysExits(stmts: Stmt[]): boolean {
+  const last = stmts[stmts.length - 1];
+  if (!last) return false;
+  if (last.kind === "throw" || last.kind === "return") return true;
+  if (last.kind === "if" && last.else) return blockAlwaysExits(last.then) && blockAlwaysExits(last.else);
+  return false;
 }
 
 /** Applies the effects and any requireAuth() of one expression to a set of path states. */
@@ -397,7 +423,17 @@ function loopResult(
     if (stmt.kind === "forOf") {
       const iterable = applyExprEffects(stmt.iterable, entry, ctx, inBranch);
       addFlags(iterationFlags, iterable.flags);
-      bodyResult = analyzeBlock(stmt.body, iterable.states, ctx, true);
+      const binding = stmt.rustName ?? stmt.name;
+      const bodyEntry =
+        stmt.elementType?.name === "Address"
+          ? iterable.states.map((state) => {
+              const next = cloneState(state);
+              next.contractLocals.delete(binding);
+              next.maybeLocals.add(binding);
+              return next;
+            })
+          : iterable.states;
+      bodyResult = analyzeBlock(stmt.body, bodyEntry, ctx, true);
     } else {
       const bodyStates = analyzeBlock(stmt.body, bodyIn, ctx, true);
       bodyResult = bodyStates;
@@ -508,6 +544,28 @@ function analyzeStatement(
     case "if": {
       const test = applyExprEffects(stmt.test, incoming, ctx, inBranch);
       addFlags(flags, test.flags);
+      const guardLocal = contractAddressGuard(stmt.test);
+      if (guardLocal !== undefined && blockAlwaysExits(stmt.then)) {
+        // Continuing paths took the else/no-else side: x != contractAddress() there.
+        const refined = test.states.map((state) => {
+          const next = cloneState(state);
+          next.contractLocals.delete(guardLocal);
+          next.maybeLocals.delete(guardLocal);
+          return next;
+        });
+        const thenResult = analyzeBlock(stmt.then, test.states, ctx, true);
+        addFlags(flags, thenResult);
+        const elseResult = stmt.else
+          ? analyzeBlock(stmt.else, refined, ctx, true)
+          : { ...emptyFlags(), fall: refined, breaks: [], continues: [] };
+        addFlags(flags, elseResult);
+        return {
+          ...flags,
+          fall: mergeStates(thenResult.fall, elseResult.fall),
+          breaks: [...thenResult.breaks, ...elseResult.breaks],
+          continues: [...thenResult.continues, ...elseResult.continues],
+        };
+      }
       const thenResult = analyzeBlock(stmt.then, test.states, ctx, true);
       addFlags(flags, thenResult);
       const elseResult = stmt.else
@@ -571,9 +629,18 @@ function analyzeStatement(
 }
 
 function analyzeMethodFlow(method: MethodDecl, ctx: FlowContext): FlowFlags {
+  const addressParams = method.params
+    .filter((param) => param.type.name === "Address")
+    .map((param) => param.name);
   const result = analyzeBlock(
     method.body,
-    [{ authorized: false, contractLocals: new Set<string>(), maybeLocals: new Set<string>() }],
+    [
+      {
+        authorized: false,
+        contractLocals: new Set<string>(),
+        maybeLocals: new Set<string>(addressParams),
+      },
+    ],
     ctx,
     false,
   );
@@ -1488,7 +1555,7 @@ class Validator {
       const flow = analyzeMethodFlow(method, this.flowContext(method));
       flowFlags = flow;
       if (flow.effectViolation) {
-        const ownMessage = `'${method.name}' moves the contract's own funds through tokenTransfer but never calls requireAuth() on every path`;
+        const ownMessage = `'${method.name}' moves the contract's own funds (tokenTransfer or a @client call) but never calls requireAuth() on every path`;
         if (method.isPublic === true) {
           if (flow.ownFundsViolation) this.warn("TSB100", method, ownMessage);
         } else if (flow.ownFundsViolation) {
@@ -1539,13 +1606,48 @@ class Validator {
 
   private flowContext(method: MethodDecl): FlowContext {
     const handles = new Map<string, string>();
+    const knownTypes = new Map<string, string>();
+    for (const param of method.params) knownTypes.set(param.name, param.type.name);
     walkStatements(method.body, {
       onStmt: (stmt) => {
-        if (stmt.kind === "var" && this.clients.has(stmt.type.name)) {
-          handles.set(stmt.rustName ?? stmt.name, stmt.type.name);
+        if (stmt.kind === "var") {
+          knownTypes.set(stmt.rustName ?? stmt.name, stmt.type.name);
+          if (this.clients.has(stmt.type.name)) {
+            handles.set(stmt.rustName ?? stmt.name, stmt.type.name);
+          }
+        } else if (stmt.kind === "forOf" && stmt.elementType) {
+          knownTypes.set(stmt.rustName ?? stmt.name, stmt.elementType.name);
+        } else if (stmt.kind === "switch") {
+          for (const item of stmt.cases) {
+            if (!item.bindingTypes) continue;
+            const names = item.bindingNames ?? item.bindings;
+            item.bindingTypes.forEach((bindingType, index) => {
+              const name = names[index];
+              if (name && name !== "_") knownTypes.set(name, bindingType.name);
+            });
+          }
         }
       },
     });
+    const isAddressTyped = (expr: Expr): boolean => {
+      if (expr.kind === "ident") {
+        const type = knownTypes.get(expr.rustName ?? expr.name);
+        return type === undefined ? true : type === "Address";
+      }
+      if (expr.kind === "prop") {
+        if (expr.enumOf) return false;
+        if (expr.object.kind === "this") {
+          const field = this.fields.get(expr.name);
+          return field ? field.type.name === "Address" : true;
+        }
+        return true;
+      }
+      if (expr.kind === "nullish") {
+        return isAddressTyped(expr.left) || isAddressTyped(expr.right);
+      }
+      if (expr.kind === "call") return true;
+      return false;
+    };
     return {
       clientHandles: handles,
       clientMethodIsView: (clientName, methodName) => {
@@ -1560,6 +1662,7 @@ class Validator {
         if (isVec(field.type)) return methodName === "set" || methodName === "push";
         return false;
       },
+      isAddressTyped,
     };
   }
 

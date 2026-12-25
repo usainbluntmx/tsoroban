@@ -191,7 +191,10 @@ class TestsEmitter {
     this.push(`    let client = ${this.ir.name}Client::new(&${ENV}, &contract_id);`);
     this.push(`    // No mock_all_auths(): requireAuth() on the real host must reject the call.`);
     this.push(`    let result = client.try_${fn.rustName}(${args.join(", ")});`);
-    this.push(`    assert!(matches!(result, Err(Err(_))), "${fn.rustName} must require authorization");`);
+    // With a contract error type the host error arrives as Err(Err(_)); without throw the SDK
+    // reports it as Err(Ok(Error(Context, InvalidAction))), so is_err() is the right check.
+    const rejected = fn.returnsResult ? "matches!(result, Err(Err(_)))" : "result.is_err()";
+    this.push(`    assert!(${rejected}, "${fn.rustName} must require authorization");`);
     this.push("}");
   }
 

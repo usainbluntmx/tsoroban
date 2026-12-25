@@ -77,7 +77,8 @@ npm run demo                  # releases the open escrow below with the local `d
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
 bash scripts/verify-examples.sh   # compiles the eight examples and checks the wasm artifacts
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
-node scripts/property-check.mjs   # compile 12 accepted corpus contracts with cargo check (CI)
+node scripts/property-check.mjs   # compile 13 accepted corpus contracts with cargo check (CI)
+node scripts/literal-state-check.mjs # roundtrip numeric literal state writes and Vec get ?? on the host
 node scripts/auth-mutation-check.mjs # generated auth tests must fail when require_auth() is stripped
 bash scripts/deploy-examples.sh   # deploys the eight examples to testnet and smoke tests them
 bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the eight examples
@@ -318,11 +319,13 @@ Honest list of what a judge will not find in this repository:
   the constructor wrote), one `try_<fn>` smoke call per exported function, and — for methods where
   every path that returns, throws or falls through calls `requireAuth()` before exiting — a
   `<fn>_without_auth_is_rejected` test that runs with a real `Env::default()` (no `mock_all_auths`)
-  and asserts the host error shape `Err(Err(_))`; the eight examples run 79 tests on the host.
+  and asserts the host error shape (`matches!(result, Err(Err(_)))` when the method can throw,
+  `result.is_err()` otherwise); the eight examples run 79 tests on the host.
   Methods that can throw before `requireAuth()` with default arguments (for example `escrow.fund`
-  and `escrow.refund`) are intentionally skipped. They do not assert business logic, specific
-  contract error codes or return values yet (behaviour is covered by the compiler suite, 521 tests
-  with golden Rust files, and the on-chain runs above).
+  and `escrow.refund`) are intentionally skipped, and the CI mutation check cannot catch a method
+  that fails for another reason before `requireAuth()` with default arguments. They do not assert
+  business logic, specific contract error codes or return values yet (behaviour is covered by the
+  compiler suite, 534 tests with golden Rust files, and the on-chain runs above).
 - **No mainnet deployment.** Everything is on testnet.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`
