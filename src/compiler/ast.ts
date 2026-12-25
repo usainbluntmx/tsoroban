@@ -297,6 +297,8 @@ export interface MethodDecl extends Position {
   isPublic?: boolean;
   /** @view promises the method does not write state and never calls tokenTransfer. */
   isView?: boolean;
+  /** `// @allow TSB101|TSB103: reason` on the line immediately above the method. */
+  allowedWarnings?: string[];
   /** Set by the validator: every path that returns, throws or falls through authorizes first. */
   authRequired?: boolean;
   params: Param[];

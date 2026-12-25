@@ -45,18 +45,26 @@ and what a reviewer still has to check. Read this before deploying, especially o
   (who != this.owner) throw ...`) or wrap the write in the positive branch; a comparison whose
   branch does nothing is ignored. It is heuristic: it can still miss patterns and it can be
   silenced with `@public`; it never blocks mainnet or the MCP gate.
-  When the same authorized parameter pays out the contract's own funds — `tokenTransfer` with
-  `contractAddress()` or a local holding it as the source, or a non-view `@client` call whose first
-  argument is our address (directly, through a local, or inside a struct/Vec literal) — the finding
-  is reported as **TSB103**, not `TSB101`. `TSB103` is not silenced by `@public`, ships in the same
-  security gate as `TSB100` (`denyAuthWarnings`: mainnet deploys and the MCP tools refuse it), and a
-  `Map` write keyed by the parameter does not clear it. Authorizing a stored owner/admin address
-  (`this.owner.requireAuth()`) or guarding with a comparison against state clears it. The guard is
-  heuristic: it follows locals that hold `contractAddress()` (and drops the mark when the local is
-  reassigned to something else), literals, and local aliases of the parameter (`const who = to;
-  who.requireAuth()` authorizes `to` for both TSB101 and TSB103, chains included). It does not
-  follow a state field that happens to store the contract's own address. Any new warning must be classified explicitly in
-  `build.ts` (`denyAuthWarnings` vs `denyWarnings`).
+  **TSB103 is the payout gate.** It lives in the path-sensitive flow analysis (`analyzeMethodFlow`)
+  and asks the inverse question: when the contract's own funds leave (`tokenTransfer` with
+  `contractAddress()` or an unknown-origin source; a non-view `@client` call whose payer argument
+  — 0 for `transfer`/`burn`/`approve`, 1 for `transfer_from`/`burn_from` — may be ours, or with
+  `contractAddress()` in its first argument), did any address stored in the contract vouch for
+  that payout on this path? A path is vouched when a stored address signed and the method did not
+  overwrite the field first (`this.owner.requireAuth()`), when the signer was compared with a
+  state address and rejected on mismatch on that path (`if (who != this.owner) throw ...`), when
+  the signer has a stored balance that is checked and debited (`get(...) ?? 0` compared with the
+  amount plus a `Map.set`), or when the signer is in a state `Map` whitelist checked on the path
+  (`has` or `get(...) ?? false`). Paths are merged by intersection of the facts they proved, so a
+  voucher that only holds on one branch does not count (`if (flag) { owner.requireAuth(); } else
+  { who.requireAuth(); }` warns). Signers reached through parameters, struct fields, `Vec`
+  elements, `switch` bindings or locals that alias them are tracked as the same name; locals that
+  hold `contractAddress()` lose the mark when reassigned to something else. The analysis does not
+  compare the amount sent with the amount checked and does not follow a state field that stores
+  the contract's own address. `TSB103` is not silenced by `@public`, ships in the same security
+  gate as `TSB100` (`denyAuthWarnings`: mainnet deploys and the MCP tools refuse it), and a single
+  method can opt out with `// @allow TSB103: reason` on the line immediately above it. Any new
+  warning must be classified explicitly in `build.ts` (`denyAuthWarnings` vs `denyWarnings`).
 - **TSB100 covers paths, not timing.** An effect that runs before `requireAuth()` on a path that
   later authenticates still warns, but `require_auth()` failing reverts the whole invocation; the
   warning is about mistakes (an early `return` that skips auth, or auth after the effect) and is
@@ -133,18 +141,19 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (591 tests, no network) |
+| Subset + typing diagnostics | `npm test` (629 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
 | Generated Rust host tests (`cargo test`, 136 tests incl. missing-auth rejections and deterministic error/value assertions for default and generated argument cases) | `bash scripts/rust-tests.sh` |
 | Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
 | Semantics match a JS reference model on random contracts | `node scripts/differential-fuzz.mjs` (CI, 240 functions / 720 host calls across u32, i64, i128 and Address contracts: 259 traps + 461 values, 0 differences; seed configurable) |
-| Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 17 contracts incl. `vec-empty-isempty`, `fallback-laziness` and a `language-surface` contract using every documented method) |
+| Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 19 contracts incl. `vec-empty-isempty`, `fallback-laziness`, `chained-nullish`, `vault-withdraw` and a `language-surface` contract using every documented method) |
 | Literal state writes and Vec get ?? roundtrip on the host | `node scripts/literal-state-check.mjs` (CI) |
 | Static behavior expectations are conservative | `npm test` (`tests/review-round7.test.ts`, `tests/review-round10.test.ts`) and `node scripts/behavior-fixtures-check.mjs` (CI, 12 host-abort/growing-loop/V5 fixtures) |
 | `??` fallback only runs when the value is missing | `npm test` (`tests/review-round10.test.ts`) and the differential fuzzer (non-leaf `??` fallbacks) |
-| Own funds paid to a caller-chosen address (TSB103) block the gate | `npm test` (`tests/review-round10.test.ts`) |
+| Own funds paid without a stored voucher (TSB103) block the gate | `npm test` (`tests/review-round10.test.ts`, `tests/review-round12.test.ts`: 19 drain variants must warn, 8 legitimate payouts must stay clean, the vault withdraw passes the mainnet gate) |
+| A per-method `// @allow TSB103: reason` opts one method out | `npm test` (`tests/review-round12.test.ts`) |
 | Generated auth tests catch removed auth | `node scripts/auth-mutation-check.mjs` (CI: strips `require_auth()` on a throwing and a no-throw contract, test must fail) |
 | On-chain hash == local sha256 | `stellar contract info hash --contract-id <id> --network testnet` |
 | Secrets scan | `gitleaks detect --no-banner --redact` |

@@ -142,6 +142,10 @@ interface FlowContext {
   isAddressTyped: (expr: Expr) => boolean;
   /** True when values of this type may carry an Address inside (Address, Vec, struct, enum). */
   typeMayCarryAddress: (type: TypeRef) => boolean;
+  /** Map state fields written with set() in this method (a balance check only counts when debited). */
+  writtenMaps: Set<string>;
+  /** True when `this.<field>` is a Map state field. */
+  isMapField: (field: string) => boolean;
 }
 
 type ViolationReason = "before-auth" | "conditional";
@@ -152,9 +156,21 @@ interface FlowState {
   contractLocals: Set<string>;
   /** Rust local names with unknown Address provenance (state/struct/Vec/call-derived). */
   maybeLocals: Set<string>;
+  /**
+   * Facts proven on every path that reaches this state (merged by intersection):
+   * `trusted` (a stored/entitled address signed), `auth:x` (x signed), `ok:x` (x equals a stored
+   * address or has a stored entitlement), `state:x` (local x was read from state), `alias:x=y`,
+   * `ent:x=y` (local x is this.map.get(y) ?? 0/false).
+   */
+  facts: Set<string>;
+  /** State fields overwritten in this method with a value that does not come from state. */
+  dirty: Set<string>;
 }
 
 interface FlowFlags {
+  /** Own funds leave on an authorized path where no stored address vouched for the call. */
+  payoutViolation: boolean;
+  payoutParam?: string;
   effectViolation: boolean;
   ownFundsViolation: boolean;
   ownTransfer: boolean;
@@ -176,6 +192,7 @@ const LOCAL_SAFE_METHODS = new Set(["requireAuth", "len", "isEmpty", "get", "pus
 
 function emptyFlags(): FlowFlags {
   return {
+    payoutViolation: false,
     effectViolation: false,
     ownFundsViolation: false,
     ownTransfer: false,
@@ -186,6 +203,8 @@ function emptyFlags(): FlowFlags {
 
 function addFlags(target: FlowFlags, ...sources: FlowFlags[]): void {
   for (const source of sources) {
+    target.payoutViolation = target.payoutViolation || source.payoutViolation;
+    if (target.payoutParam === undefined && source.payoutParam !== undefined) target.payoutParam = source.payoutParam;
     target.effectViolation = target.effectViolation || source.effectViolation;
     target.ownFundsViolation = target.ownFundsViolation || source.ownFundsViolation;
     target.ownTransfer = target.ownTransfer || source.ownTransfer;
@@ -199,11 +218,13 @@ function cloneState(state: FlowState): FlowState {
     authorized: state.authorized,
     contractLocals: new Set(state.contractLocals),
     maybeLocals: new Set(state.maybeLocals),
+    facts: new Set(state.facts),
+    dirty: new Set(state.dirty),
   };
 }
 
 function stateKey(state: FlowState): string {
-  return `${state.authorized ? "1" : "0"}|c:${[...state.contractLocals].sort().join(",")}|m:${[...state.maybeLocals].sort().join(",")}`;
+  return `${state.authorized ? "1" : "0"}|c:${[...state.contractLocals].sort().join(",")}|m:${[...state.maybeLocals].sort().join(",")}|f:${[...state.facts].sort().join(",")}|d:${[...state.dirty].sort().join(",")}`;
 }
 
 function mergeStates(...groups: FlowState[][]): FlowState[] {
@@ -219,6 +240,8 @@ function mergeStates(...groups: FlowState[][]): FlowState[] {
       } else {
         for (const name of state.contractLocals) existing.contractLocals.add(name);
         for (const name of state.maybeLocals) existing.maybeLocals.add(name);
+        for (const name of state.dirty) existing.dirty.add(name);
+        for (const fact of [...existing.facts]) if (!state.facts.has(fact)) existing.facts.delete(fact);
       }
     }
   }
@@ -376,6 +399,200 @@ function contractAddressGuard(expr: Expr): { local: string; equal: boolean } | u
   return undefined;
 }
 
+// ---------- trust facts: who vouched for a payout ----------
+
+/** Stable name of an address expression: a local/parameter, or a field path of one (`p.to`). */
+function factName(expr: Expr, state: FlowState): string | undefined {
+  let raw: string | undefined;
+  if (expr.kind === "ident") raw = expr.rustName ?? expr.name;
+  else if (expr.kind === "prop" && !expr.enumOf && expr.object.kind !== "this") {
+    const base = factName(expr.object, state);
+    if (base !== undefined) raw = `${base}.${expr.name}`;
+  }
+  if (raw === undefined) return undefined;
+  for (const fact of state.facts) if (fact.startsWith(`alias:${raw}=`)) return fact.slice(raw.length + 7);
+  return raw;
+}
+
+/** The value was read from this contract's storage (and that field was not overwritten here). */
+function comesFromState(expr: Expr, state: FlowState): boolean {
+  if (expr.kind === "ident") return state.facts.has(`state:${expr.rustName ?? expr.name}`);
+  if (expr.kind === "nullish") return comesFromState(expr.left, state) && comesFromState(expr.right, state);
+  if (expr.kind === "object") {
+    return expr.props.every(
+      ({ value }) => value.kind === "number" || value.kind === "bool" || value.kind === "string" || comesFromState(value, state),
+    );
+  }
+  if (expr.kind === "prop" && !expr.enumOf) {
+    if (expr.object.kind === "this") return !state.dirty.has(expr.name);
+    return comesFromState(expr.object, state);
+  }
+  if (expr.kind === "call" && expr.callee.kind === "prop" && expr.callee.name === "get") {
+    return comesFromState(expr.callee.object, state);
+  }
+  return false;
+}
+
+/** `this.map.get(who) ?? 0n` / `?? false`, or a local holding it: the address it belongs to. */
+function entitlementOf(expr: Expr, state: FlowState, ctx: FlowContext): string | undefined {
+  if (expr.kind === "ident") {
+    const prefix = `ent:${expr.rustName ?? expr.name}=`;
+    for (const fact of state.facts) if (fact.startsWith(prefix)) return fact.slice(prefix.length);
+    return undefined;
+  }
+  if (expr.kind !== "nullish" || expr.left.kind !== "call" || expr.left.callee.kind !== "prop") return undefined;
+  const callee = expr.left.callee;
+  if (callee.name !== "get" || callee.object.kind !== "prop" || callee.object.object.kind !== "this") return undefined;
+  if (!ctx.isMapField(callee.object.name) || state.dirty.has(callee.object.name)) return undefined;
+  const falsy = (expr.right.kind === "bool" && !expr.right.value) || (expr.right.kind === "number" && Number(expr.right.raw) === 0);
+  if (!falsy) return undefined;
+  if (expr.right.kind === "number" && !ctx.writtenMaps.has(callee.object.name)) return undefined;
+  const key = expr.left.args[0];
+  return key ? factName(key, state) : undefined;
+}
+
+/** Addresses proven stored/entitled when `test` evaluates to `outcome`. */
+function provenBy(test: Expr, outcome: boolean, state: FlowState, ctx: FlowContext): Set<string> {
+  const none = new Set<string>();
+  if (test.kind === "unary" && test.op === "!") return provenBy(test.operand, !outcome, state, ctx);
+  if (test.kind === "binary") {
+    if (test.op === "&&" || test.op === "||") {
+      const left = provenBy(test.left, outcome, state, ctx);
+      const right = provenBy(test.right, outcome, state, ctx);
+      if ((test.op === "&&") === outcome) return new Set([...left, ...right]);
+      return new Set([...left].filter((name) => right.has(name)));
+    }
+    const equality = test.op === "==" || test.op === "===";
+    if (equality || test.op === "!=" || test.op === "!==") {
+      if (equality !== outcome) return none;
+      const pick = (a: Expr, b: Expr): string | undefined => (comesFromState(b, state) ? factName(a, state) : undefined);
+      const name = pick(test.left, test.right) ?? pick(test.right, test.left);
+      return name === undefined ? none : new Set([name]);
+    }
+    // balance >= amount (or the rejected balance < amount) entitles the owner of the balance.
+    const op = outcome ? test.op : ({ "<": ">=", "<=": ">", ">": "<=", ">=": "<" } as Record<string, string>)[test.op];
+    const balance = op === ">=" || op === ">" ? test.left : op === "<=" || op === "<" ? test.right : undefined;
+    const name = balance ? entitlementOf(balance, state, ctx) : undefined;
+    return name === undefined ? none : new Set([name]);
+  }
+  if (outcome) {
+    const name = entitlementOf(test, state, ctx);
+    if (name !== undefined) return new Set([name]);
+    if (test.kind === "call" && test.callee.kind === "prop" && test.callee.name === "has" && test.callee.object.kind === "prop" && test.callee.object.object.kind === "this" && !state.dirty.has(test.callee.object.name)) {
+      const key = test.args[0] ? factName(test.args[0], state) : undefined;
+      if (key !== undefined) return new Set([key]);
+    }
+  }
+  return none;
+}
+
+function settleTrust(state: FlowState): void {
+  for (const fact of state.facts) {
+    if (fact.startsWith("auth:") && state.facts.has(`ok:${fact.slice(5)}`)) state.facts.add("trusted");
+  }
+}
+
+function refineStates(test: Expr, outcome: boolean, states: FlowState[], ctx: FlowContext): FlowState[] {
+  return states.map((state) => {
+    const next = cloneState(state);
+    for (const name of provenBy(test, outcome, state, ctx)) next.facts.add(`ok:${name}`);
+    settleTrust(next);
+    return next;
+  });
+}
+
+/** Records what a local holds now, dropping everything known about its previous value. */
+function bindLocal(next: FlowState, name: string, value: Expr | undefined, before: FlowState, ctx: FlowContext): void {
+  const mentions = (part: string): boolean => part === name || part.startsWith(`${name}.`);
+  for (const fact of [...next.facts]) {
+    if (fact === "trusted") continue;
+    if (fact.slice(fact.indexOf(":") + 1).split("=").some(mentions)) next.facts.delete(fact);
+  }
+  if (!value) return;
+  if (comesFromState(value, before)) next.facts.add(`state:${name}`);
+  const alias = factName(value, before);
+  if (alias !== undefined && !mentions(alias)) next.facts.add(`alias:${name}=${alias}`);
+  const owner = entitlementOf(value, before, ctx);
+  if (owner !== undefined && !mentions(owner)) next.facts.add(`ent:${name}=${owner}`);
+  if (value.kind === "object") {
+    for (const property of value.props) {
+      const inner = factName(property.value, before);
+      if (inner !== undefined && !mentions(inner)) next.facts.add(`alias:${name}.${property.name}=${inner}`);
+    }
+  }
+}
+
+/** State fields changed by `this.<field>.push/set(...)` inside the expression. */
+function stateFieldsWritten(expr: Expr, ctx: FlowContext): string[] {
+  const fields: string[] = [];
+  walkExpr(expr, {
+    onExpr: (node) => {
+      if (node.kind !== "call" || node.callee.kind !== "prop") return;
+      const target = node.callee.object;
+      if (target.kind === "prop" && target.object.kind === "this" && ctx.isStateWrite(target.name, node.callee.name)) fields.push(target.name);
+    },
+  });
+  return fields;
+}
+
+function applyAuthFacts(expr: Expr, state: FlowState): void {
+  walkExpr(expr, {
+    onExpr: (node) => {
+      if (node.kind !== "call" || node.callee.kind !== "prop" || node.callee.name !== "requireAuth") return;
+      const signer = node.callee.object;
+      if (comesFromState(signer, state)) state.facts.add("trusted");
+      const name = factName(signer, state);
+      if (name !== undefined) state.facts.add(`auth:${name}`);
+    },
+  });
+  settleTrust(state);
+}
+
+/** SEP-41 methods whose argument at this index is the account that pays. */
+const PAYER_INDEX: Record<string, number> = { transfer: 0, burn: 0, approve: 0, transfer_from: 1, burn_from: 1 };
+
+/** Own funds may leave on this path and nobody stored in this contract vouched for it. */
+function hasUntrustedPayout(expr: Expr, state: FlowState, ctx: FlowContext): boolean {
+  if (!state.authorized || state.facts.has("trusted")) return false;
+  // require_auth() on the contract's own address always fails, so a signer is never the contract.
+  const maybeOwn = (source: Expr): boolean => {
+    const name = factName(source, state);
+    if (name !== undefined && state.facts.has(`auth:${name}`)) return false;
+    return sourceMayBeOwn(source, state);
+  };
+  const paysOwnBalance = (amount: Expr | undefined): boolean => {
+    const owner = amount ? entitlementOf(amount, state, ctx) : undefined;
+    return owner !== undefined && state.facts.has(`auth:${owner}`);
+  };
+  let found = false;
+  walkExpr(expr, {
+    onExpr: (node) => {
+      if (found || node.kind !== "call") return;
+      const callee = node.callee;
+      if (callee.kind === "ident") {
+        if (callee.name === "tokenTransfer" && node.args[1] && maybeOwn(node.args[1]) && !paysOwnBalance(node.args[3])) found = true;
+        return;
+      }
+      if (callee.kind !== "prop" || callee.object.kind !== "ident") return;
+      const clientName = ctx.clientHandles.get(callee.object.rustName ?? callee.object.name);
+      if (!clientName || ctx.clientMethodIsView(clientName, callee.name)) return;
+      if (paysOwnBalance(node.args[node.args.length - 1])) return;
+      const index = PAYER_INDEX[callee.name];
+      const payer = index === undefined ? undefined : node.args[index];
+      if (payer && maybeOwn(payer)) found = true;
+      const first = node.args[0];
+      if (first) {
+        walkExpr(first, {
+          onExpr: (inner) => {
+            if (isContractAddressExpr(inner, state)) found = true;
+          },
+        });
+      }
+    },
+  });
+  return found;
+}
+
 /** Applies the effects and any requireAuth() of one expression to a set of path states. */
 function applyExprEffects(
   expr: Expr,
@@ -389,6 +606,12 @@ function applyExprEffects(
   if (effect) {
     flags.effectViolation = states.some((state) => !state.authorized) && !auth;
     flags.ownTransfer = states.some((state) => containsOwnFundsTransfer(expr, state, ctx));
+    const payout = states.find((state) => hasUntrustedPayout(expr, state, ctx));
+    if (payout) {
+      flags.payoutViolation = true;
+      const signer = [...payout.facts].find((fact) => fact.startsWith("auth:"));
+      if (signer) flags.payoutParam = signer.slice(5);
+    }
     flags.ownFundsViolation =
       !auth &&
       states.some((state) => !state.authorized && containsOwnFundsTransfer(expr, state, ctx));
@@ -396,9 +619,14 @@ function applyExprEffects(
       flags.reasons.add(inBranch ? "conditional" : "before-auth");
     }
   }
-  const next = states.map((state) => {
-    if (!auth) return cloneState(state);
-    const authorized = { authorized: true, contractLocals: new Set(state.contractLocals), maybeLocals: new Set(state.maybeLocals) };
+  const written = stateFieldsWritten(expr, ctx);
+  const next = states.map((before) => {
+    const state = cloneState(before);
+    for (const field of written) state.dirty.add(field);
+    if (!auth) return state;
+    const authorized = cloneState(state);
+    authorized.authorized = true;
+    applyAuthFacts(expr, authorized);
     return authorized;
   });
   return { states: next, flags };
@@ -448,15 +676,17 @@ function loopResult(
       const iterable = applyExprEffects(stmt.iterable, entry, ctx, inBranch);
       addFlags(iterationFlags, iterable.flags);
       const binding = stmt.rustName ?? stmt.name;
-      const bodyEntry =
-        stmt.elementType && ctx.typeMayCarryAddress(stmt.elementType)
-          ? iterable.states.map((state) => {
-              const next = cloneState(state);
-              next.contractLocals.delete(binding);
-              next.maybeLocals.add(binding);
-              return next;
-            })
-          : iterable.states;
+      const carries = stmt.elementType !== undefined && ctx.typeMayCarryAddress(stmt.elementType);
+      const bodyEntry = iterable.states.map((state) => {
+        const next = cloneState(state);
+        bindLocal(next, binding, undefined, state, ctx);
+        if (comesFromState(stmt.iterable, state)) next.facts.add(`state:${binding}`);
+        if (carries) {
+          next.contractLocals.delete(binding);
+          next.maybeLocals.add(binding);
+        }
+        return next;
+      });
       bodyResult = analyzeBlock(stmt.body, bodyEntry, ctx, true);
     } else {
       const bodyStates = analyzeBlock(stmt.body, bodyIn, ctx, true);
@@ -470,6 +700,7 @@ function loopResult(
           effectViolation: bodyStates.effectViolation || update.effectViolation,
           ownFundsViolation: bodyStates.ownFundsViolation || update.ownFundsViolation,
           ownTransfer: bodyStates.ownTransfer || update.ownTransfer,
+          payoutViolation: bodyStates.payoutViolation || update.payoutViolation,
           reasons: new Set([...bodyStates.reasons, ...update.reasons]),
           fall: update.fall,
           breaks: bodyStates.breaks,
@@ -515,6 +746,7 @@ function analyzeStatement(
         next.maybeLocals.delete(localName);
         if (definite) next.contractLocals.add(localName);
         else if (maybe) next.maybeLocals.add(localName);
+        bindLocal(next, localName, stmt.init, state, ctx);
         return next;
       });
       return { ...flags, fall, breaks: [], continues: [] };
@@ -531,7 +763,14 @@ function analyzeStatement(
         flags.effectViolation = flags.effectViolation || incoming.some((state) => !state.authorized);
         flags.ownTransfer = flags.ownTransfer || incoming.some((state) => containsOwnFundsTransfer(stmt.value, state, ctx));
         if (flags.effectViolation) flags.reasons.add(inBranch ? "conditional" : "before-auth");
-        return { ...flags, fall: value.states, breaks: [], continues: [] };
+        const field = stmt.target.name;
+        const written = value.states.map((state) => {
+          const next = cloneState(state);
+          if (comesFromState(stmt.value, state)) next.dirty.delete(field);
+          else next.dirty.add(field);
+          return next;
+        });
+        return { ...flags, fall: written, breaks: [], continues: [] };
       }
       const value = applyExprEffects(stmt.value, incoming, ctx, inBranch);
       addFlags(flags, value.flags);
@@ -544,6 +783,7 @@ function analyzeStatement(
         next.maybeLocals.delete(targetName);
         if (definite) next.contractLocals.add(targetName);
         else if (maybe) next.maybeLocals.add(targetName);
+        bindLocal(next, targetName, stmt.value, state, ctx);
         return next;
       });
       return { ...flags, fall, breaks: [], continues: [] };
@@ -569,6 +809,8 @@ function analyzeStatement(
       const test = applyExprEffects(stmt.test, incoming, ctx, inBranch);
       addFlags(flags, test.flags);
       const guard = contractAddressGuard(stmt.test);
+      const whenTrue = refineStates(stmt.test, true, test.states, ctx);
+      const whenFalse = refineStates(stmt.test, false, test.states, ctx);
       if (guard !== undefined) {
         // Then runs when (x == contractAddress()) for equal guards, or when x != contractAddress()
         // for not-equal guards. Refine x on the branch where it is proven not to be the contract.
@@ -593,11 +835,11 @@ function analyzeStatement(
           continues: [...thenResult.continues, ...elseResult.continues],
         };
       }
-      const thenResult = analyzeBlock(stmt.then, test.states, ctx, true);
+      const thenResult = analyzeBlock(stmt.then, whenTrue, ctx, true);
       addFlags(flags, thenResult);
       const elseResult = stmt.else
-        ? analyzeBlock(stmt.else, test.states, ctx, true)
-        : { ...emptyFlags(), fall: test.states, breaks: [], continues: [] };
+        ? analyzeBlock(stmt.else, whenFalse, ctx, true)
+        : { ...emptyFlags(), fall: whenFalse, breaks: [], continues: [] };
       addFlags(flags, elseResult);
       return {
         ...flags,
@@ -638,6 +880,8 @@ function analyzeStatement(
           const next = cloneState(state);
           names.forEach((binding, index) => {
             if (binding === "_") return;
+            bindLocal(next, binding, undefined, state, ctx);
+            if (comesFromState(stmt.selector, state)) next.facts.add(`state:${binding}`);
             const bindingType = item.bindingTypes?.[index];
             next.contractLocals.delete(binding);
             if (
@@ -685,6 +929,8 @@ function analyzeMethodFlow(method: MethodDecl, ctx: FlowContext): FlowFlags {
         authorized: false,
         contractLocals: new Set<string>(),
         maybeLocals: new Set<string>(addressParams),
+        facts: new Set<string>(),
+        dirty: new Set<string>(),
       },
     ],
     ctx,
@@ -1513,7 +1759,7 @@ class Validator {
       }
       // State fields are only emitted as DataKey variants (PascalCase), so Rust keywords are fine;
       // what matters is that the variant is a valid identifier (checked below for collisions).
-      if (!/^[A-Za-z][A-Za-z0-9]*$/.test(pascalCase(field.name))) {
+      if (!/^[A-Za-z][A-Za-z0-9]*$/.test(pascalCase(field.name)) || RUST_KEYWORDS.has(pascalCase(field.name))) {
         this.error(
           "TSB026",
           field,
@@ -1761,15 +2007,16 @@ class Validator {
         }
       }
       const finding = authParamFinding(method, this.fields, flowCtx);
-      if (finding?.funds) {
+      const allows = (code: string): boolean => method.allowedWarnings?.includes(code) === true;
+      if (flow.payoutViolation && !allows("TSB103")) {
         // Moving the contract's own funds after authorizing a caller-chosen address: like the TSB100
         // own-funds case, @public does not silence it and the mainnet/MCP gate blocks it.
         this.warn(
           "TSB103",
           method,
-          `'${method.name}' sends the contract's own funds to an address chosen by the caller: it authorizes parameter '${finding.param}' without comparing it with state (anyone can pass their own address; compare it with a stored owner/admin address, e.g. if (${finding.param} != this.owner) throw ..., or authorize that stored address directly)`,
+          `'${method.name}' sends the contract's own funds to an address chosen by the caller: it authorizes ${flow.payoutParam ? `parameter '${flow.payoutParam}'` : "an address"} without comparing it with state on every path (anyone can pass their own address; compare it with a stored owner/admin address, e.g. if (${flow.payoutParam ?? "who"} != this.owner) throw ..., check and debit a balance stored for it, or authorize the stored address directly)`,
         );
-      } else if (finding && method.isPublic !== true) {
+      } else if (finding && !finding.funds && method.isPublic !== true && !allows("TSB101")) {
         this.warn(
           "TSB101",
           method,
@@ -1805,6 +2052,14 @@ class Validator {
             });
           }
         }
+      },
+    });
+    const writtenMaps = new Set<string>();
+    walkStatements(method.body, {
+      onExpr: (expr) => {
+        if (expr.kind !== "call" || expr.callee.kind !== "prop" || expr.callee.name !== "set") return;
+        const target = expr.callee.object;
+        if (target.kind === "prop" && target.object.kind === "this") writtenMaps.add(target.name);
       },
     });
     const typeMayCarryAddress = (type: TypeRef): boolean =>
@@ -1847,6 +2102,11 @@ class Validator {
       },
       isAddressTyped,
       typeMayCarryAddress,
+      writtenMaps,
+      isMapField: (fieldName) => {
+        const field = this.fields.get(fieldName);
+        return field !== undefined && isMap(field.type);
+      },
     };
   }
 
@@ -2498,6 +2758,11 @@ class Validator {
         }
         const inner = left.args[0] as TypeRef;
         const right = this.infer(expr.right, inner, state);
+        if (right && isOption(right) && sameType(right.args[0] as TypeRef, inner)) {
+          // Chained `a ?? b ?? c`: `a ?? b` where b is itself optional stays optional (`u32 | undefined`),
+          // so the next `??` unwraps it, like TypeScript's nullish coalescing.
+          return optionOf(inner);
+        }
         if (right && !sameType(right, inner)) {
           this.error(
             "TSB003",

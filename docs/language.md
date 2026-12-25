@@ -353,14 +353,27 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
     (comparing with state, directly or via a local alias, and rejecting on mismatch or guarding the
     write) and a scalar state field is written (without also keying a `Map` write by it); it never
     blocks mainnet or the MCP gate.
-  - `TSB103` is the security version of that finding: the method authorizes an `Address` parameter
-    (directly or through a local alias: `const who = to; who.requireAuth()`) without comparing it
-    with state and then moves the contract's own funds to the caller's side —
-    `tokenTransfer` with `contractAddress()` (or a local holding it) as the source, or a non-view
-    `@client` call whose first argument is `contractAddress()`, a local holding it, or a struct/Vec
-    literal carrying it. A `Map` write keyed by the parameter is not a guard. `@public` does **not**
-    silence it and it blocks mainnet deploys and the MCP tools like `TSB100`; authorizing a stored
-    owner/admin address or guarding with `if (to != this.owner) throw ...` clears it.
+  - `TSB103` is the security gate for payouts of the contract's own funds. The method authorizes
+    someone (`requireAuth()`) and a `tokenTransfer` from `contractAddress()` (or a non-view
+    `@client` call that pays with our address) leaves on a path where no address stored in the
+    contract vouched for it. A path is vouched when at least one of these holds there: a stored
+    address signed (`this.owner.requireAuth()`) and the method did not overwrite that field first;
+    the signer was compared with a state address and rejected on mismatch (`if (who !=
+    this.owner) throw ...`); the signer has a stored balance that is checked and debited
+    (`this.bal.get(who) ?? 0n` compared with the amount, `this.bal.set(who, ...)`); or the signer
+    is in a state `Map` whitelist the path checks (`Map.has` or `Map.get(...) ?? false`). That
+    covers the normal vault/staking withdraw, an owner payout and a whitelisted claim. Everything
+    else warns: signing a value that came from a parameter, a struct field, a `Vec` element or a
+    `switch` binding; paying a parameter as the source; paying from a state field that holds
+    `contractAddress()`; a guard that only covers one branch; or comparing against state the
+    method just overwrote. For `@client` calls the payer is argument 0 of `transfer`, `burn` and
+    `approve`, argument 1 of `transfer_from`/`burn_from`, or any call with `contractAddress()` in
+    its first argument. `@public` does **not** silence it (like the `TSB100` own-funds case) and
+    it blocks mainnet deploys and the MCP tools (`--allow-warnings` overrides).
+  - `// @allow TSB103: reason` (or `TSB101`), alone on the line immediately above a method,
+    suppresses that warning for that method only; the reason is free text. Use it when a payout
+    is intentional and the heuristic cannot see the stored entitlement. `TSB100` cannot be
+    allowed this way and mentions inside other comments are ignored.
   - `--deny-warnings` on `build`/`deploy` makes all warnings fatal; mainnet deploys and the MCP
     tools deny `TSB100`/`TSB103` by default (`deploy --allow-warnings` overrides).
 - **`switch` is not a JavaScript switch**: cases do not fall through, `break` is rejected
@@ -395,6 +408,8 @@ type, calls to the builtins below,
   uses `{ let __f = ...; match __f { Some(__x) => __x, None => ... } }` for fallbacks that are
   calls, arithmetic, unary expressions or state reads, and the shorter `unwrap_or(...)` for plain
   leaves (literals, locals, parameters). The old eager `unwrap_or` ran the fallback every time.
+  A chained `a ?? b ?? c` is accepted when `b` is itself optional (`Map.get` or `Vec.get`): it
+  reads left to right lazily and the outer fallback only runs when both are missing.
 
 ### Builtins
 
@@ -533,7 +548,7 @@ Format: `file:line:col TSB### message`.
 | TSB100 | Warning: missing or path-dependent `requireAuth()` (an early `return`, branch or loop can reach an effect without it; own funds include `@client` calls receiving `contractAddress()`/unknown origins) |
 | TSB101 | Warning (advisory): authorizes an `Address` parameter without a real guard against state and writes a scalar state field |
 | TSB102 | Warning: a `@client` method comment mentions `@view` but is not a valid marker (`// @view` / `// @view: ...` / `/** @view */` on the immediately preceding line); the method is a normal call |
-| TSB103 | Warning (security gate): authorizes a caller-chosen `Address` parameter without a guard against state and sends the contract's own funds (`tokenTransfer`/non-view `@client` call from `contractAddress()`); not silenced by `@public`, blocks mainnet and the MCP tools |
+| TSB103 | Warning (security gate): sends the contract's own funds (`tokenTransfer`/non-view `@client` call from `contractAddress()`) after authorizing an address that no stored owner, guard, debited balance or whitelist vouched for on every path; not silenced by `@public` (a `// @allow TSB103: reason` above the method opts out), blocks mainnet and the MCP tools |
 
 ## Examples
 

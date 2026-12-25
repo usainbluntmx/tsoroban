@@ -293,18 +293,18 @@ const CATALOG: DiagnosticHelp[] = [
       "Heuristic: the method calls requireAuth() only on an Address parameter (chosen by whoever calls), writes a non-Map, non-Vec state field without keying a Map write by that address, and has no real guard comparing the parameter with state (directly or through a local alias) that rejects on mismatch or wraps the write. A caller can pass their own address and authorize themselves. It is advisory: it does not block mainnet or the MCP gate. When the same pattern moves the contract's own funds it is reported as TSB103 instead, which does block the gate.",
     hints: [
       "Compare the address with state (for example this.owner == who) before authorizing, or store per-address data keyed by it with Map.set(who, ...).",
-      "If the method is intentionally open, mark it @public.",
+      "If the method is intentionally open, mark it @public, or put // @allow TSB101: reason on the line immediately above the method.",
     ],
   },
   {
     code: "TSB103",
-    title: "Warning: own funds sent to a caller-chosen address",
+    title: "Warning: own funds sent without a stored voucher",
     meaning:
-      "The method authorizes an Address parameter without comparing it with state and then moves the contract's own funds to an address it controls: tokenTransfer with contractAddress() (or a local holding it) as the source, or a non-view @client call that receives contractAddress() directly, through a local, or inside a struct/Vec literal. Whoever calls can pass their own address, authorize it and take the funds. Authorizing a stored owner/admin address, or comparing the parameter with state before authorizing, clears the warning. It does not depend on @public: like the TSB100 own-funds case, mainnet deploys and the MCP tools refuse it by default.",
+      "Path-sensitive security gate: the contract's own funds leave (tokenTransfer whose source is contractAddress(), a local that held it, or an unknown origin; or a non-view @client call whose payer may be ours) after requireAuth(), on a path where no address stored in the contract vouched for the payout. A path is vouched when a stored address signed and the method did not overwrite that field first (this.owner.requireAuth()), when the signer was compared with a state address and rejected on mismatch, when the signer has a stored balance that is checked and debited, or when the signer is in a state Map whitelist checked on the path. The analysis merges paths by intersecting the facts they proved, so a guard that only covers one branch does not count. For @client calls the payer is argument 0 of transfer/burn/approve, argument 1 of transfer_from/burn_from, or any call with contractAddress() in its first argument. It is not silenced by @public, blocks mainnet deploys and the MCP tools (deploy --allow-warnings overrides), and one method can opt out with // @allow TSB103: reason on the line immediately above it.",
     hints: [
-      "Authorize a stored address (for example this.owner.requireAuth()) or compare the parameter with state: if (to != this.owner) throw Error.NotOwner; before to.requireAuth().",
-      "A Map write keyed by the parameter is not a guard: writing per-address data does not check the caller.",
-      "deploy --allow-warnings overrides the mainnet gate only if paying the caller's own address is intentional.",
+      "Authorize a stored address instead of the caller's: this.owner.requireAuth(), or compare the signer with state and throw on mismatch before any payout.",
+      "For withdrawals, check and debit a balance stored for the signer (this.bal.get(who) ?? 0n compared with the amount, then this.bal.set(who, ...)) or check a state Map whitelist (Map.has / Map.get(...) ?? false).",
+      "If the payout is intentional and the heuristic cannot see the entitlement, put // @allow TSB103: reason alone on the line immediately above the method instead of disabling the gate with --allow-warnings.",
     ],
   },
 ];

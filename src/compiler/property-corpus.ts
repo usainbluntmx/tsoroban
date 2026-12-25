@@ -823,4 +823,62 @@ export class Surface {
 }
 `,
   },
+  {
+    name: "chained-nullish",
+    source: `@contract
+export class Chain {
+  @instance n: u32;
+  @persistent m: Map<u32, u32>;
+  @persistent list: Vec<u32>;
+
+  @constructor
+  init(): void {
+    this.n = 5;
+  }
+
+  @public
+  fromMap(k: u32): u32 {
+    return this.m.get(k) ?? this.m.get(k + 1) ?? this.n;
+  }
+
+  @public
+  fromVec(i: u32): u32 {
+    return this.list.get(i) ?? this.list.get(i + 1) ?? this.n;
+  }
+}
+`,
+  },
+  {
+    name: "vault-withdraw",
+    source: `@client
+export interface Token {
+  transfer(from: Address, to: Address, amount: i128): void;
+}
+
+@error
+export enum Error {
+  Low = 1,
+}
+
+@contract
+export class Vault {
+  @instance token: Address;
+  @persistent bal: Map<Address, i128>;
+
+  @constructor
+  init(token: Address): void {
+    this.token = token;
+  }
+
+  @public
+  withdraw(who: Address, x: i128): void {
+    who.requireAuth();
+    const b: i128 = this.bal.get(who) ?? 0n;
+    if (b < x) throw Error.Low;
+    this.bal.set(who, b - x);
+    tokenTransfer(this.token, contractAddress(), who, x);
+  }
+}
+`,
+  },
 ];

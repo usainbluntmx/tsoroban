@@ -307,7 +307,7 @@ class TestsEmitter {
   // ---------- values ----------
 
   private rustTypeOf(type: TypeRef): string {
-    if (isVec(type)) return `soroban_sdk::${rustType(type)}`;
+    if (isVec(type)) return `soroban_sdk::Vec<${this.rustTypeOf(type.args[0] as TypeRef)}>`;
     const name = rustType(type);
     switch (name) {
       case "Address":
@@ -362,7 +362,7 @@ class TestsEmitter {
       case "string":
         return 'soroban_sdk::String::from_str(&env, "s")';
       default:
-        if (isVec(type)) return "soroban_sdk::Vec::new(&env)";
+        if (isVec(type)) return `soroban_sdk::Vec::<${this.rustTypeOf(type.args[0] as TypeRef)}>::new(&env)`;
         if (this.enums.has(type.name)) return this.enumVariant(type, "first");
         return this.structLiteral(type, (fieldType) => this.defaultValue(fieldType));
     }
@@ -388,7 +388,7 @@ class TestsEmitter {
       case "string":
         return `soroban_sdk::String::from_str(&env, "arg${index}")`;
       default:
-        if (isVec(type)) return "soroban_sdk::Vec::new(&env)";
+        if (isVec(type)) return `soroban_sdk::Vec::<${this.rustTypeOf(type.args[0] as TypeRef)}>::new(&env)`;
         if (this.enums.has(type.name)) return this.enumVariant(type, "last");
         return this.structLiteral(type, (fieldType) => this.defaultValue(fieldType));
     }

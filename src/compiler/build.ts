@@ -95,15 +95,16 @@ export function buildContract(source: string, file: string, options: BuildOption
   }
   const warnings = check.diagnostics.filter((d) => d.severity === "warning");
   const authWarnings = warnings.filter((d) => d.code === "TSB100" || d.code === "TSB103");
-  if (
-    (options.denyWarnings === true && warnings.length > 0) ||
-    (options.denyAuthWarnings === true && authWarnings.length > 0)
-  ) {
+  const gatedByAuth = options.denyAuthWarnings === true && authWarnings.length > 0;
+  if ((options.denyWarnings === true && warnings.length > 0) || gatedByAuth) {
+    const hint =
+      options.denyWarnings === true && warnings.length > 0
+        ? "fix them or drop --deny-warnings"
+        : "fix them, or pass --allow-warnings to override the mainnet/MCP gate (allowWarnings on the MCP tools)";
     return {
       diagnostics: check.diagnostics,
       ok: false,
-      toolOutput:
-        "refusing to build: validation produced security warnings (TSB100/TSB103); fix them or drop --deny-warnings",
+      toolOutput: `refusing to build: validation produced ${gatedByAuth ? "security warnings (TSB100/TSB103)" : "warnings"}; ${hint}`,
     };
   }
 

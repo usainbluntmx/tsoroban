@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 591 tests, no network needed
+npm test                         # tsc + node:test, 629 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -144,7 +144,7 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `@public` warns only when `ownFundsViolation` is true (a path moves own funds unauthorized).
   Reasons are classified as `before-auth` (top-level effect before auth) vs `conditional`
   (branch/early return) to pick the TSB100 message.
-- Warning gates: `denyAuthWarnings` = TSB100 only (mainnet/MCP defaults); `denyWarnings` =
+- Warning gates: `denyAuthWarnings` = TSB100/TSB103 (mainnet/MCP defaults); `denyWarnings` =
   `--deny-warnings` (all). New warnings must be classified explicitly.
 - `scripts/deploy-examples.sh` and `demo-fresh.sh` must keep stderr visible for result reads and
   invoke/deploy calls; only probes (`command -v`, `stellar keys address`) redirect stderr; tests
@@ -237,16 +237,24 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - TSB100 is path-sensitive (`containsEffect` + `analyzeStatement` returning fall states and a
   violation flag; `return` ends a path, `throw` reverts without violation, early bare `return` is
   fine; `@view` rejects state writes/tokenTransfer with TSB028, `@public` still warns on own funds).
-  `authParamFinding` returns `{ param, funds }`: `funds` (TSB103) fires when an authorized
-  `Address` parameter reaches a payout of the contract's own funds (`tokenTransfer` source or the
-  first argument of a non-view `@client` call is `contractAddress()`, a local holding it, or a
-  struct/Vec literal carrying it; `ownLocals`/`ownAggregates` follow simple locals and drop the
-  mark when a local is reassigned to something else). Locals that alias an `Address` parameter
-  (`paramAliases`, add-only, chains included) count as that parameter for `requireAuth()`,
-  `Map.set` keys and guards, so `const who = to; who.requireAuth()` authorizes `to`. TSB103 is not
-  silenced by `@public`, is not cleared by a `Map` keyed by the parameter, and blocks mainnet/MCP
-  together with TSB100 (`denyAuthWarnings` checks both codes). TSB101 stays advisory for scalar
-  state writes. `--deny-warnings` denies all warnings.
+- TSB103 lives in the same flow analysis (`hasUntrustedPayout` / `payoutViolation`): own funds
+  leaving an authorized path (`tokenTransfer` with own or unknown source, or a non-view `@client`
+  call whose payer argument may be ours — `PAYER_INDEX`: transfer/burn/approve 0,
+  transfer_from/burn_from 1 — or with `contractAddress()` in its first argument) warn unless a
+  stored address vouched for the payout on that path. `FlowState.facts` holds `auth:x`, `ok:x`
+  (proven by `refineStates`/`provenBy` from equality with state, `Map.has`, or a checked
+  entitlement), `state:x`, `alias:x=y`, `ent:x=y` and `trusted` (settled when an `auth:` meets an
+  `ok:`); facts merge by intersection on every join, so a voucher on only one branch does not
+  count. `dirty` tracks state fields overwritten with non-state values (`this.owner = to` makes
+  the field no longer trusted). A balance check only proves an entitlement when the same Map is
+  debited (`writtenMaps`). `// @allow TSB103: reason` (or `TSB101`), alone on the line immediately
+  above a method, suppresses that warning (`MethodDecl.allowedWarnings`, parsed in parse.ts);
+  nothing else can suppress TSB100. TSB101 (`authParamFinding`, with `paramAliases`/`ownLocals`)
+  stays advisory for scalar state writes. Both TSB100 and TSB103 block mainnet/MCP
+  (`denyAuthWarnings`). `--deny-warnings` denies all warnings.
+- Chained `a ?? b ?? c` is legal when `b` is optional: the validator returns `Option<inner>` for
+  `a ?? b` in that case and `emitFallback` treats a `nullish` fallback as lazy (and parenthesizes
+  a block expression used as the outer receiver).
 - Reserved names: `None`/`Some`/`Ok`/`Err`, contract name and declared type names (via `valueName`),
   and `String`/`Symbol`/`Address`/`Vec`/`TokenClient`/`IntoVal`/`Val` as types. Contract methods
   named `new` or `try_<m>` when `m` exists are TSB026 (they collide with the SDK client's

@@ -982,11 +982,25 @@ export function parse(source: string, file: string): ParseResult {
           err("TSB001", memberAt, "a method needs a body");
           continue;
         }
+        // `// @allow TSB103: reason` (or TSB101) alone on the line immediately above the method
+        // suppresses that warning for this method only.
+        const allowedWarnings: string[] = [];
+        const methodLine0 = sourceFile.getLineAndCharacterOfPosition(member.getStart(sourceFile)).line;
+        for (const range of ts.getLeadingCommentRanges(source, member.getFullStart()) ?? []) {
+          const raw = source.slice(range.pos, range.end).trim();
+          const match = /^\/\/\s*@allow\s+(TSB10[13])(?::\s*\S.*)?$/.exec(raw);
+          if (!match) continue;
+          const endLine0 = sourceFile.getLineAndCharacterOfPosition(range.end).line;
+          const lineStart = source.lastIndexOf("\n", range.pos - 1) + 1;
+          const ownLine = source.slice(lineStart, range.pos).trim() === "";
+          if (ownLine && endLine0 === methodLine0 - 1) allowedWarnings.push(match[1] as string);
+        }
         methods.push({
           name: member.name.text,
           isConstructor,
           ...(decorators.names.includes("public") ? { isPublic: true } : {}),
           ...(decorators.names.includes("view") ? { isView: true } : {}),
+          ...(allowedWarnings.length > 0 ? { allowedWarnings } : {}),
           params,
           returnType,
           body: parseBlock(member.body),

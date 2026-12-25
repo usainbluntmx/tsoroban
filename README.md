@@ -77,7 +77,7 @@ npm run demo                  # releases the open escrow below with the local `d
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
 bash scripts/verify-examples.sh   # compiles the eight examples and checks the wasm artifacts
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
-node scripts/property-check.mjs   # compile 17 accepted corpus contracts with cargo check (CI)
+node scripts/property-check.mjs   # compile 19 accepted corpus contracts with cargo check (CI)
 node scripts/behavior-fixtures-check.mjs # tsoroban test on U1/U2/V5 host-abort fixtures (CI)
 node scripts/differential-fuzz.mjs  # 240 random functions × 3 inputs vs JS model on host (CI)
 node scripts/literal-state-check.mjs # roundtrip numeric literal state writes and Vec get ?? on the host
@@ -130,9 +130,10 @@ node dist/src/cli.js deploy examples/token/token.ts --out out --network testnet 
 `build` and `deploy` reuse the previous wasm when the emitted Rust is byte-identical and the wasm
 still matches its recorded sha256 (`--force` rebuilds unconditionally). `--deny-warnings` turns any
 warning into a failure; mainnet deploys and the MCP tools deny **TSB100** (missing/path-dependent
-`requireAuth()`) and **TSB103** (authorizing a caller-chosen address and paying out the contract's
-own funds) by default (`deploy --allow-warnings` overrides); the advisory `TSB101` never blocks
-them.
+`requireAuth()`) and **TSB103** (paying out the contract's own funds after authorizing an address
+that no stored owner, guard, debited balance or whitelist vouched for on every path) by default
+(`deploy --allow-warnings` overrides, or opt a single method out with `// @allow TSB103: reason`
+on the line above it); the advisory `TSB101` never blocks them.
 
 See [docs/language.md](docs/language.md) for the accepted TypeScript subset, the Rust mapping and
 the `TSB###` diagnostics, [`docs/security.md`](docs/security.md) for the trust model and
@@ -348,7 +349,7 @@ Honest list of what a judge will not find in this repository:
   method that fails for another reason before `requireAuth()` with default arguments. Methods
   that can throw before `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no
   auth-rejection test (they have error tests instead). Business logic beyond these deterministic
-  paths is covered by the compiler suite (591 tests with golden Rust files) and the on-chain runs
+  paths is covered by the compiler suite (629 tests with golden Rust files) and the on-chain runs
   above.
 - **Differential fuzzing against a reference model.** `scripts/differential-fuzz.mjs` (CI) generates
   deterministic random contracts (`src/compiler/fuzz-gen.ts` and `src/compiler/fuzz-addr.ts`,

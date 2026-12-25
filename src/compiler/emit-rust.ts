@@ -734,28 +734,7 @@ class Emitter {
         break;
       }
       case "nullish": {
-        const vecCall = expr.left.kind === "call" ? expr.left : undefined;
-        const vecRecv =
-          vecCall && vecCall.callee.kind === "prop" ? vecCall.callee.object : undefined;
-        const vecField =
-          vecCall &&
-          vecRecv?.kind === "prop" &&
-          vecRecv.object.kind === "this" &&
-          vecCall.callee.kind === "prop" &&
-          vecCall.callee.name === "get"
-            ? this.field(vecRecv.name)
-            : undefined;
-        if (vecField && !vecField.isMap) {
-          text = this.emitFallback(
-            `${this.emitStateRead(vecField)}.get(${this.emitExpr(vecCall!.args[0] as Expr)})`,
-            expr.right,
-          );
-        } else if (isMapGet(expr.left)) {
-          const call = expr.left as Extract<Expr, { kind: "call" }>;
-          text = this.emitMapGet(call, expr.right);
-        } else {
-          text = this.emitFallback(this.emitExpr(expr.left), expr.right);
-        }
+        text = this.emitNullish(expr);
         break;
       }
       case "string": {
@@ -910,27 +889,78 @@ class Emitter {
     return `DataKey::${field.rustVariant}(${this.emitExpr(keyExpr)})`;
   }
 
-  /** `a ?? b` evaluates b only when a is missing; plain leaves keep the shorter unwrap_or. */
-  private emitFallback(option: string, right: Expr): string {
+  /**
+   * `a ?? b` evaluates b only when a is missing; plain leaves keep the shorter unwrap_or.
+   * `a ?? b ?? c` parses left-associatively but means `a ?? (b ?? c)`: the chain is flattened and
+   * emitted right-to-left so every fallback is evaluated lazily (and the right side of the first
+   * `??` may itself be optional).
+   */
+  private emitNullish(expr: Extract<Expr, { kind: "nullish" }>): string {
+    const parts: Expr[] = [];
+    const collect = (node: Expr): void => {
+      if (node.kind === "nullish") {
+        collect(node.left);
+        collect(node.right);
+      } else {
+        parts.push(node);
+      }
+    };
+    collect(expr);
+    const last = parts[parts.length - 1] as Expr;
+    let text = this.emitExpr(last);
+    let lazy = this.isLazyFallback(last);
+    for (let index = parts.length - 2; index >= 0; index -= 1) {
+      text = this.emitNullishStep(parts[index] as Expr, text, lazy);
+      lazy = true;
+    }
+    return text;
+  }
+
+  private isLazyFallback(right: Expr): boolean {
     let lazy = false;
     walkExpr(right, {
       onExpr: (node) => {
         if (node.kind === "call" || node.kind === "binary" || node.kind === "unary") lazy = true;
         if (node.kind === "prop" && node.object.kind === "this") lazy = true;
+        if (node.kind === "nullish") lazy = true;
       },
     });
-    const fallback = this.emitExpr(right);
+    return lazy;
+  }
+
+  private emitNullishStep(left: Expr, fallback: string, lazy: boolean): string {
+    const vecCall = left.kind === "call" ? left : undefined;
+    const vecRecv = vecCall && vecCall.callee.kind === "prop" ? vecCall.callee.object : undefined;
+    const vecField =
+      vecCall &&
+      vecRecv?.kind === "prop" &&
+      vecRecv.object.kind === "this" &&
+      vecCall.callee.kind === "prop" &&
+      vecCall.callee.name === "get"
+        ? this.field(vecRecv.name)
+        : undefined;
+    if (vecField && !vecField.isMap) {
+      const option = `${this.emitStateRead(vecField)}.get(${this.emitExpr(vecCall!.args[0] as Expr)})`;
+      return this.emitFallbackText(option, fallback, lazy);
+    }
+    if (isMapGet(left)) {
+      return this.emitMapGet(left as Extract<Expr, { kind: "call" }>, fallback, lazy);
+    }
+    return this.emitFallbackText(this.emitExpr(left), fallback, lazy);
+  }
+
+  private emitFallbackText(option: string, fallback: string, lazy: boolean): string {
     if (!lazy) return `${option}.unwrap_or(${fallback})`;
     return `{ let __f = ${option}; match __f { Some(__x) => __x, None => ${fallback} } }`;
   }
 
-  private emitMapGet(expr: Extract<Expr, { kind: "call" }>, fallback: Expr): string {
+  private emitMapGet(expr: Extract<Expr, { kind: "call" }>, fallback: string, lazy: boolean): string {
     const callee = expr.callee as Extract<Expr, { kind: "prop" }>;
     const object = callee.object as Extract<Expr, { kind: "prop" }>;
     const field = this.field(object.name);
     const key = this.emitMapKey(field, expr.args[0] as Expr);
     const valueType = rustType(field.valueType as TypeRef);
-    return `{ let __k = ${key}; let __o: Option<${valueType}> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, ${PERSISTENT_THRESHOLD}, ${PERSISTENT_BUMP}); } ${this.emitFallback("__o", fallback)} }`;
+    return `{ let __k = ${key}; let __o: Option<${valueType}> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, ${PERSISTENT_THRESHOLD}, ${PERSISTENT_BUMP}); } ${this.emitFallbackText("__o", fallback, lazy)} }`;
   }
 
   private emitCall(expr: Extract<Expr, { kind: "call" }>): string {
