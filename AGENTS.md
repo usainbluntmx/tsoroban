@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 554 tests, no network needed
+npm test                         # tsc + node:test, 556 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -185,6 +185,19 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   >u32 integer intermediates, /0 or %0, `Vec.set` on state, reading an unset non-default state
   field, `requireAuth()` more than once in a call). `scripts/behavior-fixtures-check.mjs` (CI) runs
   `tsoroban test` on the U1/U2 fixtures and must stay green.
+- Differential fuzzing: `src/compiler/fuzz-gen.ts` generates deterministic random contracts
+  (seed) and predicts each call with a JS reference model; `scripts/differential-fuzz.mjs` (CI)
+  compiles them via `writeBuildProject`, replaces `src/tests.rs` with a try_* harness (fresh
+  env/contract per case), and requires exact agreement on values and host traps (default: 180
+  functions / 540 calls). Model rules that must stay aligned with the emitter: u32 range trap on
+  every arithmetic op and `u32::MIN`-style underflow, `/` and `%` by zero trap, state starts from
+  the constructor per fresh registration, local `Vec` copy, `for...of` snapshot, `for` update
+  runs on `continue`, `??` fallbacks are side-effect-free leaves (the emitter evaluates them
+  eagerly), and no constant-only arithmetic or literal-zero divisor is generated. Never remove the
+  `#![allow(arithmetic_overflow)]` / `#![allow(unconditional_panic)]` attributes in emitted
+  `lib.rs`: constant-folded traps must compile and trap at runtime. After changing emitter or
+  semantics, regenerate `tests/expected/*.rs` (the lib header changed) and run
+  `node scripts/differential-fuzz.mjs` plus `scripts/rust-tests.sh` (108 tests).
 - Own-funds flow: `switch` payload bindings enter maybeLocals when their type may carry an Address
   (`typeMayCarryAddress`), as do all non-scalar params; client args use `argMayCarryOwn` (object/
   array literals walk for contractAddress/maybe locals, other args require `isAddressTyped`).

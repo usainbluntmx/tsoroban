@@ -452,7 +452,10 @@ module, all behind `#[cfg(test)]` so the wasm is unchanged:
   (local `Vec` copies) and aborts the plan when the simulated path could trap on the host
   (overflow/underflow, division by zero, `Vec.set` out of range, reading an unset non-default
   state field, `requireAuth()` twice in one call), so it never emits an assertion for an aborting
-  path.
+  path. Arithmetic overflow/underflow and division/modulo by zero trap at runtime (the release
+  profile keeps `overflow-checks = true`), including constant-folded expressions such as
+  `3 - 8` or `5 % 0`; the emitted crate allows rustc's constant-overflow and unconditional-panic
+  lints so those compile and trap instead of failing the build.
 - `<fn>_without_auth_is_rejected` — only when every path that returns, throws or falls through
   calls `requireAuth()` before exiting (computed by the flow analysis, not just the first
   statement). It registers the contract, does **not** call `mock_all_auths()`, invokes `try_<fn>`

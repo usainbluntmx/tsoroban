@@ -59,6 +59,9 @@ class Emitter {
     this.push("// TypeScript requires locals to be initialized and does not reject unused names.");
     this.push("#![allow(unused_assignments)]");
     this.push("#![allow(unused_variables)]");
+    this.push("// Constant-folded overflow and divide-by-zero must trap at runtime, not fail rustc.");
+    this.push("#![allow(arithmetic_overflow)]");
+    this.push("#![allow(unconditional_panic)]");
     this.push(`use soroban_sdk::{${this.imports().join(", ")}};`);
     this.push("");
 

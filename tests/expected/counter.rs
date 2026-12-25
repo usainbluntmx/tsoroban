@@ -5,6 +5,9 @@
 // TypeScript requires locals to be initialized and does not reject unused names.
 #![allow(unused_assignments)]
 #![allow(unused_variables)]
+// Constant-folded overflow and divide-by-zero must trap at runtime, not fail rustc.
+#![allow(arithmetic_overflow)]
+#![allow(unconditional_panic)]
 use soroban_sdk::{contract, contractimpl, contracttype, Env};
 
 const DAY_IN_LEDGERS: u32 = 17_280;

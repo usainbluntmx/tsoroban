@@ -22,7 +22,10 @@ and what a reviewer still has to check. Read this before deploying, especially o
   contract types. The generated crate is `#![no_std]`.
 - **Overflow is a trap, not a wrap.** Generated `Cargo.toml` keeps
   `overflow-checks = true` in the release profile: arithmetic that leaves the range traps and
-  reverts the invocation deterministically (same as the network expects).
+  reverts the invocation deterministically (same as the network expects). The emitted crate
+  allows rustc's `arithmetic_overflow` and `unconditional_panic` lints so constant-folded
+  underflow or `% 0` compiles and traps at runtime (checked by the differential fuzzer) instead
+  of failing the Rust build.
 - **Authorization is explicit.** tsoroban never inserts `require_auth()`. A method authenticates
   exactly the addresses it calls `who.requireAuth()` on. `TSB100` is path-sensitive: it warns when
   any path that completes normally (an early `return` or the end of the method) reaches a state
@@ -116,12 +119,13 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (554 tests, no network) |
+| Subset + typing diagnostics | `npm test` (556 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
 | Generated Rust host tests (`cargo test`, 108 tests incl. missing-auth rejections and deterministic error/value assertions) | `bash scripts/rust-tests.sh` |
 | Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
+| Semantics match a JS reference model on random contracts | `node scripts/differential-fuzz.mjs` (CI, 180 functions / 540 host calls: 280 traps + 260 values, 0 differences; seed configurable) |
 | Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 14 contracts) |
 | Literal state writes and Vec get ?? roundtrip on the host | `node scripts/literal-state-check.mjs` (CI) |
 | Static behavior expectations are conservative | `npm test` (`tests/review-round7.test.ts`) and `node scripts/behavior-fixtures-check.mjs` (CI, 8 host-abort/growing-loop fixtures) |
