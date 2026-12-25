@@ -10,10 +10,12 @@
     "tsoroban-lsp": "dist/src/lsp/stdio.js"
   },
   "files": [
-    "dist",
+    "dist/src",
     "examples",
     "skills",
     "docs/language.md",
+    "docs/security.md",
+    "docs/performance.md",
     "AGENTS.md",
     "llms.txt",
     "LICENSE",

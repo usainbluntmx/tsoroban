@@ -2,15 +2,10 @@
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { parseArgs, UsageError } from "./args.js";
-import { buildContract } from "./compiler/build.js";
-import { checkSource } from "./compiler/check.js";
-import { deployContract } from "./compiler/deploy.js";
 import { explainDiagnostic, listDiagnosticCodes } from "./compiler/explain.js";
-import { formatContract } from "./compiler/fmt.js";
 import { initProject, type TemplateName } from "./compiler/init.js";
-import { testContract } from "./compiler/test.js";
 import { formatDiagnostic, hasErrors } from "./diagnostics.js";
-import { defaultDoctorRunner, diagnose } from "./doctor.js";
+import { defaultDoctorRunnerAsync, diagnoseAsync } from "./doctor.js";
 import { VERSION } from "./version.js";
 
 export const HELP = `tsoroban ${VERSION} — write Soroban contracts in TypeScript, deploy auditable Rust.
@@ -21,6 +16,7 @@ Usage:
 Commands:
   check <file.ts>                 Validate a contract file and report diagnostics
   build <file.ts> [--out dir]     Compile TypeScript to Rust and build the wasm
+                                  --force rebuilds even when the Rust is unchanged
   deploy <file.ts> [options]      Compile, build and deploy to a Stellar network
                                   --network <testnet|mainnet|futurenet|localnet>
                                   --source <identity>
@@ -53,9 +49,10 @@ function readSource(file: string): string | undefined {
   }
 }
 
-export function runCheck(file: string): number {
+export async function runCheck(file: string): Promise<number> {
   const source = readSource(file);
   if (source === undefined) return 1;
+  const { checkSource } = await import("./compiler/check.js");
   const outcome = checkSource(source, file);
   for (const diagnostic of outcome.diagnostics) {
     console.error(formatDiagnostic(diagnostic));
@@ -65,11 +62,18 @@ export function runCheck(file: string): number {
   return 0;
 }
 
-export function runBuild(file: string, flags: Record<string, string | boolean>): number {
+export async function runBuild(
+  file: string,
+  flags: Record<string, string | boolean>,
+): Promise<number> {
   const source = readSource(file);
   if (source === undefined) return 1;
+  const { buildContract } = await import("./compiler/build.js");
   const outRoot = typeof flags["out"] === "string" ? flags["out"] : "out";
-  const outcome = buildContract(source, file, { outRoot });
+  const outcome = buildContract(source, file, {
+    outRoot,
+    ...(flags["force"] === true ? { force: true } : {}),
+  });
   for (const diagnostic of outcome.diagnostics) {
     console.error(formatDiagnostic(diagnostic));
   }
@@ -86,11 +90,11 @@ export function runBuild(file: string, flags: Record<string, string | boolean>):
   return 0;
 }
 
-export function runDeploy(
+export async function runDeploy(
   file: string,
   flags: Record<string, string | boolean>,
   passthrough: string[],
-): number {
+): Promise<number> {
   const network = flags["network"];
   if (typeof network !== "string") {
     console.error("tsoroban: 'deploy' needs --network <testnet|mainnet|futurenet|localnet>");
@@ -103,6 +107,7 @@ export function runDeploy(
   }
   const sourceCode = readSource(file);
   if (sourceCode === undefined) return 1;
+  const { deployContract } = await import("./compiler/deploy.js");
   const outRoot = typeof flags["out"] === "string" ? flags["out"] : "out";
   const alias = typeof flags["alias"] === "string" ? flags["alias"] : undefined;
   const outcome = deployContract(sourceCode, file, {
@@ -110,6 +115,7 @@ export function runDeploy(
     network,
     source,
     ...(alias ? { alias } : {}),
+    ...(flags["force"] === true ? { force: true } : {}),
     ctorArgs: passthrough,
   });
   for (const diagnostic of outcome.diagnostics) {
@@ -129,9 +135,13 @@ export function runDeploy(
   return 0;
 }
 
-export function runTest(file: string, flags: Record<string, string | boolean>): number {
+export async function runTest(
+  file: string,
+  flags: Record<string, string | boolean>,
+): Promise<number> {
   const source = readSource(file);
   if (source === undefined) return 1;
+  const { testContract } = await import("./compiler/test.js");
   const outRoot = typeof flags["out"] === "string" ? flags["out"] : "out";
   const outcome = testContract(source, file, { outRoot });
   for (const diagnostic of outcome.diagnostics) {
@@ -171,8 +181,8 @@ export function runInit(name: string, flags: Record<string, string | boolean>): 
   return 0;
 }
 
-export function runDoctor(flags: Record<string, string | boolean>): number {
-  const report = diagnose(process.versions.node, defaultDoctorRunner);
+export async function runDoctor(flags: Record<string, string | boolean>): Promise<number> {
+  const report = await diagnoseAsync(process.versions.node, defaultDoctorRunnerAsync);
   if (flags["json"] === true) {
     console.log(JSON.stringify(report, null, 2));
     return report.ok ? 0 : 1;
@@ -207,9 +217,13 @@ export function runExplain(code: string): number {
   return 0;
 }
 
-export function runFmt(file: string, flags: Record<string, string | boolean>): number {
+export async function runFmt(
+  file: string,
+  flags: Record<string, string | boolean>,
+): Promise<number> {
   const source = readSource(file);
   if (source === undefined) return 1;
+  const { formatContract } = await import("./compiler/fmt.js");
   const check = flags["check"] === true;
   const outcome = formatContract(source, file, { check });
   for (const diagnostic of outcome.diagnostics) {
@@ -233,7 +247,7 @@ export function runFmt(file: string, flags: Record<string, string | boolean>): n
   return 0;
 }
 
-export function main(argv: string[]): number {
+export async function main(argv: string[]): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs(argv);
@@ -298,4 +312,11 @@ export function main(argv: string[]): number {
   }
 }
 
-process.exitCode = main(process.argv.slice(2));
+void main(process.argv.slice(2))
+  .then((code) => {
+    process.exitCode = code;
+  })
+  .catch((error: unknown) => {
+    console.error(`tsoroban: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  });

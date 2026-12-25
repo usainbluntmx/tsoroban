@@ -10,6 +10,7 @@ builds the wasm with the official Stellar toolchain. The deployed contract is a 
 
 - Language reference: [`docs/language.md`](docs/language.md)
 - Security model (trust boundaries, storage/auth/TTL, keys, residual risk): [`docs/security.md`](docs/security.md)
+- Performance notes (measured optimizations, declined CSE with data): [`docs/performance.md`](docs/performance.md)
 - Public README (what, who for, how to run): [`README.md`](README.md)
 
 ## How to run
@@ -19,7 +20,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 395 tests, no network needed
+npm test                         # tsc + node:test, 400 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -123,6 +124,18 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `scripts/warnings-check.sh` green.
 - `npm test`, `bash scripts/verify-examples.sh`, `bash scripts/warnings-check.sh` and
   `bash scripts/rust-tests.sh` must stay green before any commit.
+- CLI startup depends on lazy imports: `src/cli.ts` must import the compiler (`check`, `build`,
+  `deploy`, `test`, `fmt`, `lsp`, `mcp`) only with `await import(...)` inside the command, never at
+  the top level; `explain`, `init`, `doctor` and `args` stay compiler-free. `doctor` runs the
+  synchronous `diagnose` in tests and the concurrent `diagnoseAsync` in the CLI — keep both
+  producing identical reports.
+- Build cache: `buildContract` writes `.tsoroban-build.json` (version, sha256 of emitted Rust,
+  wasm file name/size/sha256) after a successful real build and skips `stellar contract build`
+  only when all of them still match and the wasm on disk hashes to the recorded value. Failed
+  builds never write a stamp; `force: true` (CLI `--force`, build and deploy only) bypasses it.
+  Tests inject `runner` to exercise the cache without the Stellar CLI (the CI `test` job has none).
+- Do not ship the compiled tests in the npm package: `package.json#files` uses `dist/src` (bins
+  live there), plus examples, skills and the docs listed; verify with `npm pack --dry-run`.
 
 ## Status
 

@@ -29,7 +29,7 @@ export class UsageError extends Error {
   }
 }
 
-const BOOLEAN_FLAGS = new Set(["print-rust", "help", "version", "check", "json"]);
+const BOOLEAN_FLAGS = new Set(["print-rust", "help", "version", "check", "json", "force"]);
 const VALUE_FLAGS = new Set([
   "out",
   "network",
@@ -164,6 +164,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   if (flags["json"] === true) {
     throw new UsageError("'--json' is only accepted by 'doctor'");
+  }
+  if (flags["force"] === true && command !== "build" && command !== "deploy") {
+    throw new UsageError("'--force' is only accepted by 'build' and 'deploy'");
   }
 
   const network = flags["network"];

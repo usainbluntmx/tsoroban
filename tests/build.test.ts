@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { buildContract } from "../src/compiler/build.js";
+import { buildContract, type BuildToolRunner } from "../src/compiler/build.js";
 
 const COUNTER = `@contract
 export class Counter {
@@ -118,5 +118,90 @@ describe("build: Stellar CLI integration", () => {
     } finally {
       process.env.PATH = previous;
     }
+  });
+});
+
+describe("build: cached rebuilds", () => {
+  function stubBuilder(): { runner: BuildToolRunner; calls: { manifest: string; cwd: string }[] } {
+    const calls: { manifest: string; cwd: string }[] = [];
+    const runner: BuildToolRunner = (manifest, cwd) => {
+      calls.push({ manifest, cwd });
+      writeFileSync(join(cwd, "counter.wasm"), Buffer.from("fake-wasm-bytes"));
+      return { status: 0, stdout: "built with a stub\n", stderr: "" };
+    };
+    return { runner, calls };
+  }
+
+  it("skips the Stellar CLI when the generated Rust and the wasm are unchanged", () => {
+    const outRoot = tempDir();
+    const { runner, calls } = stubBuilder();
+
+    const first = buildContract(COUNTER, "counter.ts", { outRoot, runner });
+    assert.equal(first.ok, true);
+    assert.equal(calls.length, 1);
+    assert.equal(first.wasmSize, "fake-wasm-bytes".length);
+    const dir = join(outRoot, "counter");
+    assert.equal(existsSync(join(dir, ".tsoroban-build.json")), true);
+
+    const second = buildContract(COUNTER, "counter.ts", { outRoot, runner });
+    assert.equal(second.ok, true);
+    assert.equal(calls.length, 1, "second build must not call the runner");
+    assert.equal(second.wasmHash, first.wasmHash);
+    assert.equal(second.wasmSize, first.wasmSize);
+    assert.match(second.toolOutput ?? "", /^cached build/);
+  });
+
+  it("rebuilds when the source changes, when forced, or when the wasm is tampered with", () => {
+    const outRoot = tempDir();
+    const { runner, calls } = stubBuilder();
+    buildContract(COUNTER, "counter.ts", { outRoot, runner });
+    assert.equal(calls.length, 1);
+
+    const changed = COUNTER.replace("+ 1", "+ 2");
+    buildContract(changed, "counter.ts", { outRoot, runner });
+    assert.equal(calls.length, 2, "a changed source must rebuild");
+
+    buildContract(changed, "counter.ts", { outRoot, runner, force: true });
+    assert.equal(calls.length, 3, "--force must rebuild");
+
+    const wasmPath = join(outRoot, "counter", "counter.wasm");
+    writeFileSync(wasmPath, Buffer.from("tampered"));
+    buildContract(changed, "counter.ts", { outRoot, runner });
+    assert.equal(calls.length, 4, "a tampered wasm must rebuild");
+  });
+
+  it("rebuilds when the stamp or the wasm is missing", () => {
+    const outRoot = tempDir();
+    const { runner, calls } = stubBuilder();
+    buildContract(COUNTER, "counter.ts", { outRoot, runner });
+    assert.equal(calls.length, 1);
+
+    const dir = join(outRoot, "counter");
+    rmSync(join(dir, ".tsoroban-build.json"));
+    buildContract(COUNTER, "counter.ts", { outRoot, runner });
+    assert.equal(calls.length, 2, "a missing stamp must rebuild");
+
+    rmSync(join(dir, "counter.wasm"));
+    buildContract(COUNTER, "counter.ts", { outRoot, runner });
+    assert.equal(calls.length, 3, "a missing wasm must rebuild");
+  });
+
+  it("does not treat a failed build as cacheable", () => {
+    const outRoot = tempDir();
+    const calls: number[] = [];
+    const failing: BuildToolRunner = (_manifest, cwd) => {
+      calls.push(1);
+      writeFileSync(join(cwd, "counter.wasm"), Buffer.from("partial"));
+      return { status: 1, stdout: "", stderr: "boom" };
+    };
+    const first = buildContract(COUNTER, "counter.ts", { outRoot, runner: failing });
+    assert.equal(first.ok, false);
+    assert.equal(existsSync(join(outRoot, "counter", ".tsoroban-build.json")), false);
+
+    const { runner, calls: stubCalls } = stubBuilder();
+    const second = buildContract(COUNTER, "counter.ts", { outRoot, runner });
+    assert.equal(second.ok, true);
+    assert.equal(stubCalls.length, 1);
+    assert.equal(calls.length, 1);
   });
 });

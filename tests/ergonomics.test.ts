@@ -11,7 +11,7 @@ import { explainDiagnostic, listDiagnosticCodes } from "../src/compiler/explain.
 import { emitRust } from "../src/compiler/emit-rust.js";
 import { formatContract } from "../src/compiler/fmt.js";
 import { initProject, pascalCase } from "../src/compiler/init.js";
-import { diagnose, type DoctorRunner } from "../src/doctor.js";
+import { diagnose, diagnoseAsync, type AsyncDoctorRunner, type DoctorRunner } from "../src/doctor.js";
 import { runExplainTool } from "../src/mcp/tools.js";
 
 const cliPath = fileURLToPath(new URL("../src/cli.js", import.meta.url));
@@ -70,6 +70,13 @@ describe("parseArgs: ergonomics commands", () => {
     assert.match(usageError(["check", "a.ts", "--template", "basic"]), /'--template' is only accepted by 'init'/);
     assert.match(usageError(["check", "a.ts", "--check"]), /'--check' is only accepted by 'fmt'/);
     assert.match(usageError(["check", "a.ts", "--json"]), /'--json' is only accepted by 'doctor'/);
+
+    const forcedBuild = parseArgs(["build", "a.ts", "--force"]);
+    assert.equal(forcedBuild.flags["force"], true);
+    const forcedDeploy = parseArgs(["deploy", "a.ts", "--network", "testnet", "--source", "dev", "--force"]);
+    assert.equal(forcedDeploy.flags["force"], true);
+    assert.match(usageError(["check", "a.ts", "--force"]), /'--force' is only accepted by 'build' and 'deploy'/);
+    assert.match(usageError(["test", "a.ts", "--force"]), /'--force' is only accepted by 'build' and 'deploy'/);
   });
 });
 
@@ -318,5 +325,26 @@ describe("cli: ergonomics commands", () => {
     const dirty = runCli(["fmt", counterExample, "--check"]);
     assert.equal(dirty.status, 1);
     assert.match(dirty.stderr, /is not rustfmt-clean/);
+  });
+});
+
+describe("doctor: concurrent probes", () => {
+  it("reports the same checks as the synchronous diagnose with an async runner", async () => {
+    const results: Record<string, { ok: boolean; stdout: string; stderr: string }> = {
+      cargo: { ok: true, stdout: "cargo 1.101.0\n", stderr: "" },
+      rustup: { ok: true, stdout: "wasm32v1-none\n", stderr: "" },
+      stellar: { ok: false, stdout: "", stderr: "command not found\n" },
+      rustfmt: { ok: true, stdout: "rustfmt 1.12.0\n", stderr: "" },
+    };
+    const pending: string[] = [];
+    const asyncRunner: AsyncDoctorRunner = (command) => {
+      pending.push(command);
+      return Promise.resolve(results[command] ?? { ok: false, stdout: "", stderr: "" });
+    };
+    const syncRunner: DoctorRunner = (command) => results[command] ?? { ok: false, stdout: "", stderr: "" };
+    const report = await diagnoseAsync("24.21.0", asyncRunner);
+    assert.deepEqual(report, diagnose("24.21.0", syncRunner));
+    assert.deepEqual(pending.sort(), ["cargo", "rustfmt", "rustup", "stellar"]);
+    assert.equal(report.ok, false);
   });
 });

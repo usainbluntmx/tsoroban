@@ -7,6 +7,7 @@
 
 - [Language reference](docs/language.md): accepted TypeScript subset, emitted Rust, `TSB###` diagnostics
 - [Security model](docs/security.md): trust boundaries, storage/auth/TTL rules, toolchain pins, residual risk
+- [Performance notes](docs/performance.md): measured startup, incremental builds, package size and CI numbers
 - [AGENTS.md](AGENTS.md): commands, rules and status for AI agents and judges
 - [README.md](README.md): what it is, who it is for, how to run, verified testnet deployments
 - [skills/tsoroban/SKILL.md](skills/tsoroban/SKILL.md): an agent skill that teaches the workflow
@@ -25,6 +26,8 @@
 ## Agent interface
 
 - MCP server over stdio: `tsoroban-mcp` or `npx tsoroban mcp`
+- `build`/`deploy` are incremental (skip the compiler when the emitted Rust and wasm are unchanged;
+  `--force` rebuilds)
 - Tools: `tsoroban_language`, `tsoroban_examples`, `tsoroban_explain`, `tsoroban_check`,
   `tsoroban_build`, `tsoroban_test`, `tsoroban_deploy`, `tsoroban_invoke`
 - CLI: `tsoroban check|build|test|fmt|deploy|init|doctor|explain|mcp|lsp`

@@ -20,6 +20,8 @@ export interface DeployOptions {
   ctorArgs: string[];
   runStellar?: boolean;
   runner?: StellarRunner;
+  /** Rebuild the wasm even when the generated Rust is unchanged. */
+  force?: boolean;
   /** Injectable for tests; defaults to the real buildContract. */
   buildRunner?: (source: string, file: string, options: BuildOptions) => BuildOutcome;
 }
@@ -86,6 +88,7 @@ export function deployContract(
   const build = runBuild(source, file, {
     outRoot: options.outRoot,
     ...(options.runStellar === undefined ? {} : { runStellar: options.runStellar }),
+    ...(options.force === true ? { force: true } : {}),
   });
   if (!build.ok || !build.wasmPath || !build.wasmSize || !build.wasmHash) {
     return build;

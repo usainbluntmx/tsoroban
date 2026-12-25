@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { hasErrors, type Diagnostic } from "../diagnostics.js";
+import { VERSION } from "../version.js";
 import { checkSource } from "./check.js";
 import { emitRust, sha256, writeBuildProject } from "./emit-rust.js";
-import { readFileSync } from "node:fs";
 
 export interface BuildOutcome {
   diagnostics: Diagnostic[];
@@ -16,10 +16,65 @@ export interface BuildOutcome {
   toolOutput?: string;
 }
 
+export interface BuildToolResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  error?: NodeJS.ErrnoException;
+}
+
+export type BuildToolRunner = (manifest: string, cwd: string) => BuildToolResult;
+
 export interface BuildOptions {
   outRoot: string;
   /** Run the Stellar CLI. Tests can disable it to only write the project files. */
   runStellar?: boolean;
+  /** Ignore the cached build stamp and always run `stellar contract build`. */
+  force?: boolean;
+  /** Injectable Stellar CLI runner for tests. */
+  runner?: BuildToolRunner;
+}
+
+const STAMP_FILE = ".tsoroban-build.json";
+
+interface BuildStamp {
+  version: string;
+  rustHash: string;
+  wasmFile: string;
+  wasmSize: number;
+  wasmHash: string;
+}
+
+const defaultRunner: BuildToolRunner = (manifest, cwd) => {
+  const result = spawnSync(
+    "stellar",
+    ["contract", "build", "--manifest-path", manifest, "--out-dir", resolve(cwd)],
+    { encoding: "utf8", cwd },
+  );
+  return {
+    status: result.status,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+    ...(result.error ? { error: result.error as NodeJS.ErrnoException } : {}),
+  };
+};
+
+function readStamp(dir: string): BuildStamp | undefined {
+  try {
+    const parsed = JSON.parse(readFileSync(join(dir, STAMP_FILE), "utf8")) as Partial<BuildStamp>;
+    if (
+      typeof parsed.version === "string" &&
+      typeof parsed.rustHash === "string" &&
+      typeof parsed.wasmFile === "string" &&
+      typeof parsed.wasmSize === "number" &&
+      typeof parsed.wasmHash === "string"
+    ) {
+      return parsed as BuildStamp;
+    }
+  } catch {
+    // no stamp yet, or unreadable: fall through to a real build
+  }
+  return undefined;
 }
 
 export function buildContract(source: string, file: string, options: BuildOptions): BuildOutcome {
@@ -41,12 +96,34 @@ export function buildContract(source: string, file: string, options: BuildOption
     };
   }
 
+  const rustHash = sha256(Buffer.from(rust, "utf8"));
+
+  // Fast path: the generated Rust is byte-identical to the last successful build and the wasm
+  // still matches the recorded hash, so `stellar contract build` would reproduce the same bytes.
+  if (options.force !== true) {
+    const stamp = readStamp(project.dir);
+    if (stamp && stamp.version === VERSION && stamp.rustHash === rustHash) {
+      const cachedPath = join(project.dir, stamp.wasmFile);
+      if (existsSync(cachedPath)) {
+        const bytes = readFileSync(cachedPath);
+        if (bytes.length === stamp.wasmSize && sha256(bytes) === stamp.wasmHash) {
+          return {
+            diagnostics: check.diagnostics,
+            ok: true,
+            rust,
+            wasmPath: cachedPath,
+            wasmSize: stamp.wasmSize,
+            wasmHash: stamp.wasmHash,
+            toolOutput: "cached build: generated Rust and wasm are unchanged (use --force to rebuild)",
+          };
+        }
+      }
+    }
+  }
+
   const manifest = resolve(project.dir, "Cargo.toml");
-  const result = spawnSync(
-    "stellar",
-    ["contract", "build", "--manifest-path", manifest, "--out-dir", resolve(project.dir)],
-    { encoding: "utf8", cwd: project.dir },
-  );
+  const runner = options.runner ?? defaultRunner;
+  const result = runner(manifest, project.dir);
 
   if (result.error) {
     const code = (result.error as NodeJS.ErrnoException).code;
@@ -79,13 +156,27 @@ export function buildContract(source: string, file: string, options: BuildOption
   }
 
   const bytes = readFileSync(finalPath);
+  const wasmSize = statSync(finalPath).size;
+  const wasmHash = sha256(bytes);
+  const stamp: BuildStamp = {
+    version: VERSION,
+    rustHash,
+    wasmFile: relative(project.dir, finalPath),
+    wasmSize,
+    wasmHash,
+  };
+  try {
+    writeFileSync(join(project.dir, STAMP_FILE), `${JSON.stringify(stamp, null, 2)}\n`, "utf8");
+  } catch {
+    // a read-only project directory should not fail the build
+  }
   return {
     diagnostics: check.diagnostics,
     ok: true,
     rust,
     wasmPath: finalPath,
-    wasmSize: statSync(finalPath).size,
-    wasmHash: sha256(bytes),
+    wasmSize,
+    wasmHash,
     toolOutput: result.stdout.trim(),
   };
 }

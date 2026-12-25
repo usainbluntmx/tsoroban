@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 
 export interface DoctorCommandResult {
   ok: boolean;
@@ -8,6 +8,8 @@ export interface DoctorCommandResult {
 }
 
 export type DoctorRunner = (command: string, args: string[]) => DoctorCommandResult;
+
+export type AsyncDoctorRunner = (command: string, args: string[]) => Promise<DoctorCommandResult>;
 
 export interface DoctorCheck {
   name: string;
@@ -34,6 +36,22 @@ export function defaultDoctorRunner(command: string, args: string[]): DoctorComm
   };
 }
 
+export function defaultDoctorRunnerAsync(
+  command: string,
+  args: string[],
+): Promise<DoctorCommandResult> {
+  return new Promise((resolvePromise) => {
+    execFile(command, args, { encoding: "utf8" }, (error, stdout, stderr) => {
+      resolvePromise({
+        ok: error === null || error === undefined,
+        stdout: stdout ?? "",
+        stderr: stderr ?? "",
+        ...(error ? { error: error as NodeJS.ErrnoException } : {}),
+      });
+    });
+  });
+}
+
 function meetsNode(version: string, minimum: [number, number]): boolean {
   const parts = version.replace(/^v/, "").split(".");
   const major = Number.parseInt(parts[0] ?? "0", 10);
@@ -47,7 +65,14 @@ function firstLine(result: DoctorCommandResult): string {
   return line.length > 0 ? line : result.stderr.trim().split("\n")[0] ?? "";
 }
 
-export function diagnose(nodeVersion: string, runner: DoctorRunner): DoctorReport {
+interface ProbeResults {
+  cargo: DoctorCommandResult;
+  rustup: DoctorCommandResult;
+  stellar: DoctorCommandResult;
+  rustfmt: DoctorCommandResult;
+}
+
+function assembleReport(nodeVersion: string, results: ProbeResults): DoctorReport {
   const checks: DoctorCheck[] = [];
 
   const nodeOk = meetsNode(nodeVersion, MINIMUM_NODE);
@@ -59,7 +84,7 @@ export function diagnose(nodeVersion: string, runner: DoctorRunner): DoctorRepor
     ...(nodeOk ? {} : { hint: "install Node.js 22.12 or newer from https://nodejs.org" }),
   });
 
-  const cargo = runner("cargo", ["--version"]);
+  const cargo = results.cargo;
   checks.push({
     name: "cargo",
     ok: cargo.ok,
@@ -68,7 +93,7 @@ export function diagnose(nodeVersion: string, runner: DoctorRunner): DoctorRepor
     ...(cargo.ok ? {} : { hint: "install Rust with rustup (https://rustup.rs); tsoroban build/test compile with cargo" }),
   });
 
-  const rustup = runner("rustup", ["target", "list", "--installed"]);
+  const rustup = results.rustup;
   const targets = rustup.ok ? rustup.stdout.split(/\r?\n/).map((line) => line.trim()) : [];
   const wasmOk = rustup.ok && targets.includes("wasm32v1-none");
   checks.push({
@@ -79,7 +104,7 @@ export function diagnose(nodeVersion: string, runner: DoctorRunner): DoctorRepor
     ...(wasmOk ? {} : { hint: "run: rustup target add wasm32v1-none" }),
   });
 
-  const stellar = runner("stellar", ["--version"]);
+  const stellar = results.stellar;
   checks.push({
     name: "stellar",
     ok: stellar.ok,
@@ -90,7 +115,7 @@ export function diagnose(nodeVersion: string, runner: DoctorRunner): DoctorRepor
       : { hint: "install the Stellar CLI (30.x): https://github.com/stellar/stellar-cli — build, deploy and invoke call it" }),
   });
 
-  const rustfmt = runner("rustfmt", ["--version"]);
+  const rustfmt = results.rustfmt;
   checks.push({
     name: "rustfmt",
     ok: rustfmt.ok,
@@ -100,4 +125,27 @@ export function diagnose(nodeVersion: string, runner: DoctorRunner): DoctorRepor
   });
 
   return { ok: checks.filter((check) => check.required).every((check) => check.ok), checks };
+}
+
+export function diagnose(nodeVersion: string, runner: DoctorRunner): DoctorReport {
+  return assembleReport(nodeVersion, {
+    cargo: runner("cargo", ["--version"]),
+    rustup: runner("rustup", ["target", "list", "--installed"]),
+    stellar: runner("stellar", ["--version"]),
+    rustfmt: runner("rustfmt", ["--version"]),
+  });
+}
+
+/** Same checks as `diagnose`, but probes the toolchain concurrently. */
+export async function diagnoseAsync(
+  nodeVersion: string,
+  runner: AsyncDoctorRunner,
+): Promise<DoctorReport> {
+  const [cargo, rustup, stellar, rustfmt] = await Promise.all([
+    runner("cargo", ["--version"]),
+    runner("rustup", ["target", "list", "--installed"]),
+    runner("stellar", ["--version"]),
+    runner("rustfmt", ["--version"]),
+  ]);
+  return assembleReport(nodeVersion, { cargo, rustup, stellar, rustfmt });
 }

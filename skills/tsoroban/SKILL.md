@@ -27,7 +27,10 @@ If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx tsoroban mcp`)
 | `tsoroban_deploy` | Build + `stellar contract deploy`; returns the contract id |
 | `tsoroban_invoke` | Call a deployed function; simulated read by default, `send: true` to submit |
 
-Without MCP, run the CLI: `tsoroban check <file.ts>`, `tsoroban build <file.ts> --out out`,
+`tsoroban_build`/`tsoroban_deploy` are incremental: when the emitted Rust and wasm are unchanged
+the Stellar CLI is skipped (pass `--force` on the CLI to rebuild anyway).
+
+Without MCP, run the CLI: `tsoroban check <file.ts>`, `tsoroban build <file.ts> --out out [--force]`,
 `tsoroban deploy <file.ts> --network testnet --source <identity> --alias <name> -- <ctor args>`,
 `tsoroban build <file.ts> --print-rust`, `tsoroban init <name> [--template basic|token]`,
 `tsoroban explain <TSB###>`, `tsoroban doctor`, `tsoroban fmt <file.ts>`, `tsoroban lsp` (stdio

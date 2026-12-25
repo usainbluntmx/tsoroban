@@ -34,6 +34,10 @@ same storage semantics, same bindings.
   values are cloned, and all eight examples compile with `cargo rustc -- -D warnings`.
 - **Documented security model.** [`docs/security.md`](docs/security.md) covers what the compiler
   does and does not change, storage/auth/TTL rules, the toolchain pins, keys and residual risk.
+- **Fast feedback.** `build` and `deploy` skip `stellar contract build` when the generated Rust
+  and the wasm are unchanged (`--force` rebuilds); commands that do not need the compiler start in
+  ~0.1 s; the npm package ships only `dist/src`. [`docs/performance.md`](docs/performance.md) has
+  the measurements and what was deliberately skipped.
 
 ## How to run
 
@@ -118,8 +122,13 @@ node dist/src/cli.js deploy examples/token/token.ts --out out --network testnet 
   --alias my-token -- --admin G... --decimals 7 --name "Demo" --symbol DMO
 ```
 
+`build` and `deploy` reuse the previous wasm when the emitted Rust is byte-identical and the wasm
+still matches its recorded sha256 (`--force` rebuilds unconditionally).
+
 See [docs/language.md](docs/language.md) for the accepted TypeScript subset, the Rust mapping and
-the `TSB###` diagnostics. `AGENTS.md` has the short version for AI agents.
+the `TSB###` diagnostics, [`docs/security.md`](docs/security.md) for the trust model and
+[`docs/performance.md`](docs/performance.md) for the measured optimizations. `AGENTS.md` has the
+short version for AI agents.
 
 ## Verified testnet deployments
 
@@ -273,7 +282,7 @@ Honest list of what a judge will not find in this repository:
   the constructor wrote) and one `try_<fn>` smoke call per exported function, then runs them with
   `cargo test` on the host (61 tests across the eight examples). They prove deployability,
   constructor storage and typed-client wiring; behaviour is still covered by the compiler suite
-  (395 tests, golden Rust files) and the on-chain runs above.
+  (400 tests, golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`
@@ -325,12 +334,15 @@ skills/
 llms.txt            agent index of the repository
 docs/
   language.md       the accepted TypeScript subset, the Rust mapping, diagnostics
+  security.md       trust boundaries, storage/auth/TTL rules, toolchain pins, residual risk
+  performance.md    measured optimizations: startup, incremental builds, package size, CI
   DEMO_SCRIPT.md    the 3-minute video script
   demo.gif          rendered demo run (scripts/render-demo-gif.py)
   demo-transcript.txt
 scripts/
   demo-fresh.sh        self-contained judge demo (own keys, deploy, fund, release)
   verify-examples.sh   builds all examples and checks the wasm artifacts
+  warnings-check.sh    compiles every generated crate with cargo rustc -- -D warnings
   deploy-examples.sh   deploys the examples to testnet and smoke tests them
   rust-tests.sh        runs the generated Rust host tests for every example
   render-demo-gif.py   renders docs/demo.gif from the transcript
