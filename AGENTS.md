@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 639 tests, no network needed
+npm test                         # tsc + node:test, 658 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -100,7 +100,8 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   unique, `break` directly in a case is `TSB020`. `SwitchStmt.exhaustive` is the validator's flag
   for `alwaysReturns`.
 - Diagnostics catalog: `src/compiler/explain.ts` must keep one entry per `TSB###` code (a test
-  asserts all 24); when a code gains a new meaning, update its entry and `docs/language.md`.
+  asserts every catalogued code is documented); when a code gains a new meaning, update its entry
+  and `docs/language.md`.
 - Ergonomics modules are pure where possible: `initProject` (fs), `diagnose(nodeVersion, runner)`
   and `formatContract(source, file, { runner })` take injectable runners so tests do not depend on
   the machine; templates live in `src/compiler/init.ts` and must pass `check` (tested).
@@ -158,7 +159,7 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - `@client` read marker is strict: `// @view` or `// @view: ...` (or single-line `/** @view */`)
   alone on the line IMMEDIATELY before the method; any other mention of `@view` in leading
   comments gets TSB102 and does not mark the method. `parseClientInterface` checks the comment
-  shape and end line.
+  shape and end line. TSB102 is also used for `@allow` comments (see the TSB103 bullet).
 - Unknown-origin own-funds warnings (state/struct/Vec/call, Address parameters, for...of over
   Vec<Address>) are intentionally conservative; `if (x == contractAddress()) throw` (then block
   always exits) proves x is not the contract and clears the mark. Client call arguments are only
@@ -167,11 +168,11 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - Emitter storage writes: `setTypes` pins `set::<DataKey, T>` when the value is purely numeric or
   an empty `[]` Vec literal; `scripts/literal-state-check.mjs` (CI) roundtrips every scalar type
   plus Map.set literals and `Vec` get ?? on the host.
-- `??` is lazy: `emitFallback(option, right)` keeps `unwrap_or(...)` when the fallback is a plain
-  leaf (literal, local, parameter) and emits `{ let __f = option; match __f { Some(__x) => __x,
-  None => fallback } }` when it is a call, arithmetic, unary or state read. `Map.get` goes through
-  `emitMapGet(call, fallbackExpr)` and state `Vec.get` through `emitFallback` too. Never go back to
-  a bare `unwrap_or` for non-leaf fallbacks: the fallback would run (and possibly trap or call
+- `??` is lazy: `emitNullish`/`emitNullishStep`/`emitFallbackText` keep `unwrap_or(...)` when the
+  fallback is a plain leaf (literal, local, parameter) and emit `{ let __o/__f = ...; match ... {
+  Some(__x) => __x, None => fallback } }` when it is a call, arithmetic, unary, state read or
+  another `??`. `Map.get` goes through `emitMapGet(call, fallbackText, lazy)`. Never go back to a
+  bare `unwrap_or` for non-leaf fallbacks: the fallback would run (and possibly trap or call
   another contract) even when the value exists.
 - `Vec.isEmpty()` maps to `is_empty()` in both emitter paths (state/local and the call path); the
   method name is never emitted verbatim.
@@ -242,22 +243,35 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   call whose payer argument may be ours — `PAYER_INDEX`: transfer/burn/approve 0,
   transfer_from/burn_from 1 — or with `contractAddress()` in its first argument) warn unless a
   stored address vouched for the payout on that path. `FlowState.facts` holds `auth:x`, `ok:x`
-  (proven by `refineStates`/`provenBy` from equality with state, `Map.has`, or a checked
-  entitlement), `state:x`, `alias:x=y`, `ent:x=y` and `trusted` (settled when an `auth:` meets an
-  `ok:`); facts merge by intersection on every join, so a voucher on only one branch does not
-  count. `dirty` tracks state fields overwritten with non-state values (`this.owner = to` makes
-  the field no longer trusted), `ent:x=y` with `entmap:x=map` (balance, from `?? 0`) or
-  `entwl:x=map` (whitelist, from `?? false`), and `debit:map=key` for every `this.map.set(key, ...)`
-  on the path. A balance check proves `okbal:x=map`, which only settles `trusted` when a matching
+  (proven by `refineStates`/`provenBy` from equality with state, `Map.has` on a non-numeric map, a
+  whitelist entitlement, or a balance check), `state:x`, `alias:x=y`, `trusted` (settled when an
+  `auth:` meets an `ok:` or a discharged `okbal:`), and `debit:map=key` for every `this.map.set(key,
+  ...)` on the path. Facts merge by intersection (`mergeFacts`) on every join, so a voucher on only
+  one branch does not count; the exception is `when:ok=x` (a boolean local that holds a comparison,
+  paired with `isfalse:x`), which survives the join.
+- Balance vouchers (`okbal:x=map`, from `entmap:x=map`) only settle `trusted` when a matching
   `debit:map=x` is present (same path, same address, before the payout; `settleTrust` runs again
-  after each expression so a later debit counts). `// @allow TSB103: reason` (or `TSB101`), alone on the line immediately
-  above a method, suppresses that warning (`MethodDecl.allowedWarnings`, parsed in parse.ts);
-  nothing else can suppress TSB100. TSB101 (`authParamFinding`, with `paramAliases`/`ownLocals`)
-  stays advisory for scalar state writes. Both TSB100 and TSB103 block mainnet/MCP
-  (`denyAuthWarnings`). `--deny-warnings` denies all warnings.
+  after each expression, so a later debit counts). Vacuous checks prove nothing: `Map.has` on a
+  numeric map (`isNumericMapField`), `b >= 0`, `b >= -x`; writing the balance back unchanged or
+  increased is not a debit (`stateDebits` compares against the signer's entitlement).
+  `remainderOf` (`rem:x=owner` / `remmap:x=map`) makes `r = b - x; if (r < 0) throw ...` prove the
+  same as `b >= x`. Whitelist entitlements come from `?? false` maps (`entwl:x=map`).
+- `dropMutatedLocals` drops `state:` from a local `Vec` once `push`/`set` stores a value that does
+  not come from state. `dirty` tracks state fields overwritten with non-state values
+  (`this.owner = to` makes the field no longer trusted).
+- `openWrites` + `checkOpenVouchers` add an advisory TSB101 on a method that lets any caller
+  overwrite a state field another method trusts to pay out own funds (also when it is `@public`):
+  `'g' lets any caller overwrite 'this.owner', and 'f' pays the contract's own funds trusting it`.
+- `// @allow TSB103: reason` (or `TSB101`), alone on the line immediately above a method,
+  suppresses that warning (`MethodDecl.allowedWarnings`, parsed in parse.ts). The reason is
+  required; a misplaced marker (blank line or comment between, `/* */`, trailing on the same
+  line), an unknown code or an unused `@allow` is ignored and reported as TSB102
+  (`allowedWarningUsed`). Nothing can suppress TSB100. TSB101 (`authParamFinding`, with
+  `paramAliases`/`ownLocals`) stays advisory for scalar state writes. Both TSB100 and TSB103 block
+  mainnet/MCP (`denyAuthWarnings`). `--deny-warnings` denies all warnings.
 - Chained `a ?? b ?? c` is legal when `b` is optional: the validator returns `Option<inner>` for
-  `a ?? b` in that case and `emitFallback` treats a `nullish` fallback as lazy (and parenthesizes
-  a block expression used as the outer receiver).
+  `a ?? b` in that case, and `emitNullish` flattens the left-associative tree and emits it
+  right-to-left (the last part may be a leaf `unwrap_or`, every earlier step is a lazy `match`).
 - Reserved names: `None`/`Some`/`Ok`/`Err`, contract name and declared type names (via `valueName`),
   and `String`/`Symbol`/`Address`/`Vec`/`TokenClient`/`IntoVal`/`Val` as types. Contract methods
   named `new` or `try_<m>` when `m` exists are TSB026 (they collide with the SDK client's
@@ -299,7 +313,8 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - Naming: `nameLength` also enforces `TSB026` (valid Rust identifier, not a Rust keyword, not
   `env`/`DataKey`/`ContractError`/`Env`); user types get `TSB026` when they collide with a generated
   `<Client>Client`, and state fields are checked separately because they are only emitted as
-  PascalCase `DataKey` variants (`TSB026` for invalid variants, `TSB015` for variant collisions).
+  PascalCase `DataKey` variants (`TSB026` for invalid variants or Rust keywords such as `Self`,
+  `TSB015` for variant collisions).
 - TSB100 uses `guaranteesRequireAuth` (top-level call, or if/else / exhaustive switch where every
   branch authorizes) plus effects from `tokenTransfer` (own funds when the source is
   `contractAddress()`), client calls and `tryCall`; `@public` silences it. The gate lives in
