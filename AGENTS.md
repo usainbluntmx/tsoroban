@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 494 tests, no network needed
+npm test                         # tsc + node:test, 501 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -123,6 +123,21 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - The generated crate has exactly three `#![allow(...)]` lines (non_snake_case,
   unused_assignments, unused_variables); do not add more — fix the emission instead, and keep
   `scripts/warnings-check.sh` green.
+- TSB100 flow analysis tracks two things per path: `authorized` and the `contractAddress()`
+  provenance of locals (`contractLocals` keyed by unique rustName). `if`/`switch` merge branch
+  states, loops reach a fixed point over entry states (with `break`/`continue` states collected);
+  `@public` warns only when `ownFundsViolation` is true (a path moves own funds unauthorized).
+  Reasons are classified as `before-auth` (top-level effect before auth) vs `conditional`
+  (branch/early return) to pick the TSB100 message.
+- Warning gates: `denyAuthWarnings` = TSB100 only (mainnet/MCP defaults); `denyWarnings` =
+  `--deny-warnings` (all). New warnings must be classified explicitly.
+- `scripts/deploy-examples.sh` and `demo-fresh.sh` must keep stderr visible for result reads and
+  invoke/deploy calls; only probes (`command -v`, `stellar keys address`) redirect stderr; tests
+  assert this.
+- Generated Rust tests add `<fn>_without_auth_is_rejected` for methods with `authFirst` (first
+  executable statement is `requireAuth()`, computed by `startsWithRequireAuth`) using
+  `Env::default()` without `mock_all_auths` and asserting `try_<fn>` is `Err`; regenerate
+  `tests/expected/registry-tests.rs` and re-run `scripts/rust-tests.sh` when changing them.
 - Locals are block-scoped (`withScope` in validate.ts copies `state.locals` and restores it).
   Every declaration gets a unique Rust name from `allocateRustName` stored on `Local.rustName`
   and annotated on AST nodes (`VarDecl.rustName`, `ForOfStmt.rustName`, `SwitchCase.bindingNames`,

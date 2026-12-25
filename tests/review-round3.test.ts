@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { buildContract } from "../src/compiler/build.js";
 import { checkSource } from "../src/compiler/check.js";
 import { emitRust } from "../src/compiler/emit-rust.js";
+import { emitTests } from "../src/compiler/emit-tests.js";
 import { contract, codesOf, diagnosticsOf, examplePath } from "./helpers.js";
 
 function emitSource(source: string): string {
@@ -17,6 +18,12 @@ function emitSource(source: string): string {
 
 function exampleSource(name: string): string {
   return readFileSync(examplePath(`${name}/${name}.ts`), "utf8");
+}
+
+function emitTestsForRegistry(): string {
+  const outcome = checkSource(exampleSource("registry"), "registry.ts");
+  assert.ok(outcome.ir);
+  return emitTests(outcome.ir);
 }
 
 function warningsOf(source: string): { code: string; message: string }[] {
@@ -81,7 +88,7 @@ enum Kind { A, B }
 `);
     assert.ok(
       warningsOf(afterReturn).some(
-        (w) => w.code === "TSB100" && /only calls requireAuth\(\) inside a branch or after an early return/.test(w.message),
+        (w) => w.code === "TSB100" && /runs an effect before requireAuth\(\) on some path/.test(w.message),
       ),
     );
   });
@@ -384,5 +391,102 @@ describe("R6: registry score cap and docs", () => {
       assert.doesNotMatch(source, /@public\n\s+(balanceOf|trustedBalance|reportedBalance|tokenBalance)\(/);
       assert.match(source, /@view\n\s+(balanceOf|trustedBalance|reportedBalance|tokenBalance)\(/);
     }
+  });
+});
+
+describe("N1: contractAddress taint is path-sensitive", () => {
+  it("warns when a branch or loop can clear the contractAddress local before tokenTransfer in @public", () => {
+    const branch = `@contract
+export class C {
+  @instance other: Address;
+  @public
+  drain(c: bool, to: Address, token: Address): void {
+    let me: Address = contractAddress();
+    if (c) {
+      me = this.other;
+    }
+    tokenTransfer(token, me, to, 1n);
+  }
+}
+`;
+    const branchWarnings = warningsOf(branch);
+    assert.equal(branchWarnings.length, 1, branchWarnings.map((w) => w.message).join("\n"));
+    assert.equal(branchWarnings[0]?.code, "TSB100");
+    assert.match(branchWarnings[0]?.message ?? "", /contract's own funds/);
+    const loop = branch.replace("if (c) {\n      me = this.other;\n    }", "while (c) {\n      me = this.other;\n    }");
+    assert.ok(warningsOf(loop).some((w) => w.code === "TSB100" && /contract's own funds/.test(w.message)));
+  });
+
+  it("warns when a branch can add contractAddress() to a local", () => {
+    const source = `@contract
+export class C {
+  @instance other: Address;
+  @public
+  drain(c: bool, to: Address, token: Address): void {
+    let me: Address = this.other;
+    if (c) {
+      me = contractAddress();
+    }
+    tokenTransfer(token, me, to, 1n);
+  }
+}
+`;
+    assert.ok(warningsOf(source).some((w) => w.code === "TSB100" && /contract's own funds/.test(w.message)));
+  });
+
+  it("does not warn when every path reassigns the local away from the contract", () => {
+    const source = `@contract
+export class C {
+  @instance other: Address;
+  @public
+  drain(to: Address, token: Address): void {
+    let me: Address = contractAddress();
+    me = this.other;
+    tokenTransfer(token, me, to, 1n);
+  }
+}
+`;
+    assert.deepEqual(warningsOf(source), []);
+  });
+});
+
+describe("N3: TSB100 message names the failing path kind", () => {
+  it("says the effect runs before requireAuth() for straight-line code", () => {
+    const diagnostics = diagnosticsOf(
+      contract(
+        "\n  @instance count: u32;\n  @instance owner: Address;\n  bump(): void {\n    this.count = this.count + 1;\n    this.owner.requireAuth();\n  }\n",
+      ),
+    ).filter((d) => d.code === "TSB100");
+    assert.equal(diagnostics.length, 1);
+    assert.match(diagnostics[0]?.message ?? "", /runs an effect before requireAuth\(\) on some path/);
+    assert.doesNotMatch(diagnostics[0]?.message ?? "", /inside a branch or after an early return/);
+  });
+});
+
+describe("N2 / N5: docs and scripts", () => {
+  it("documents @view as a local promise, not absence of external effects", () => {
+    for (const file of ["docs/language.md", "docs/security.md"]) {
+      const text = readFileSync(join(process.cwd(), file), "utf8");
+      assert.match(text, /local promise|read-only \*\*local\*\*|guarantees this contract's storage and funds only/);
+      assert.match(text, /not .*no external effects|does \*\*not\*\* mean "free of external\s+effects"/i);
+    }
+  });
+
+  it("keeps stderr visible in scripts/deploy-examples.sh result reads", () => {
+    const script = readFileSync(join(process.cwd(), "scripts/deploy-examples.sh"), "utf8");
+    assert.doesNotMatch(script, /2>\/dev\/null/);
+  });
+});
+
+describe("P2-5: generated Rust tests assert missing authorization", () => {
+  it("emits a no-mock auth rejection test for methods whose first statement is requireAuth()", () => {
+    const tests = emitTestsForRegistry();
+    const start = tests.indexOf("fn register_without_auth_is_rejected()");
+    assert.ok(start >= 0, "missing auth rejection test");
+    const end = tests.indexOf("\n}", start);
+    const block = tests.slice(start, end);
+    assert.match(block, /Env::default\(\)/);
+    assert.match(block, /assert!\(result\.is_err\(\), "register must require authorization"\)/);
+    assert.doesNotMatch(block, /env\.mock_all_auths\(\)/);
   });
 });

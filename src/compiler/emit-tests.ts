@@ -78,6 +78,10 @@ class TestsEmitter {
       if (fn.isConstructor) continue;
       this.push("");
       this.emitFunctionTest(fn);
+      if (fn.authFirst === true) {
+        this.push("");
+        this.emitAuthRejectionTest(fn);
+      }
     }
     return `${this.lines.join("\n")}\n`;
   }
@@ -174,6 +178,20 @@ class TestsEmitter {
     );
     const args = fn.params.map((param) => `&${this.defaultValue(param.type)}`);
     this.push(`    let _ = client.try_${fn.rustName}(${args.join(", ")});`);
+    this.push("}");
+  }
+
+  private emitAuthRejectionTest(fn: IRFunction): void {
+    const name = snakeCase(fn.rustName);
+    const args = fn.params.map((param) => `&${this.defaultValue(param.type)}`);
+    this.push("#[test]");
+    this.push(`fn ${name}_without_auth_is_rejected() {`);
+    this.push(`    let ${ENV} = soroban_sdk::Env::default();`);
+    this.push(`    let contract_id = ${ENV}.register(${this.ir.name}, ${this.registration});`);
+    this.push(`    let client = ${this.ir.name}Client::new(&${ENV}, &contract_id);`);
+    this.push(`    // No mock_all_auths(): requireAuth() on the real host must reject the call.`);
+    this.push(`    let result = client.try_${fn.rustName}(${args.join(", ")});`);
+    this.push(`    assert!(result.is_err(), "${fn.rustName} must require authorization");`);
     this.push("}");
   }
 

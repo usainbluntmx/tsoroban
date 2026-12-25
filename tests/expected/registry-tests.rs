@@ -37,6 +37,16 @@ fn register_accepts_default_arguments() {
 }
 
 #[test]
+fn register_without_auth_is_rejected() {
+    let env = soroban_sdk::Env::default();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    // No mock_all_auths(): requireAuth() on the real host must reject the call.
+    let result = client.try_register(&soroban_sdk::Address::generate(&env), &0u32);
+    assert!(result.is_err(), "register must require authorization");
+}
+
+#[test]
 fn bump_accepts_default_arguments() {
     let env = soroban_sdk::Env::default();
     env.mock_all_auths();
@@ -47,6 +57,16 @@ fn bump_accepts_default_arguments() {
 }
 
 #[test]
+fn bump_without_auth_is_rejected() {
+    let env = soroban_sdk::Env::default();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    // No mock_all_auths(): requireAuth() on the real host must reject the call.
+    let result = client.try_bump(&soroban_sdk::Address::generate(&env), &0u32);
+    assert!(result.is_err(), "bump must require authorization");
+}
+
+#[test]
 fn deactivate_accepts_default_arguments() {
     let env = soroban_sdk::Env::default();
     env.mock_all_auths();
@@ -54,6 +74,16 @@ fn deactivate_accepts_default_arguments() {
     let client = RegistryClient::new(&env, &contract_id);
     // try_deactivate returns contract errors and traps as values instead of panicking.
     let _ = client.try_deactivate(&soroban_sdk::Address::generate(&env));
+}
+
+#[test]
+fn deactivate_without_auth_is_rejected() {
+    let env = soroban_sdk::Env::default();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    // No mock_all_auths(): requireAuth() on the real host must reject the call.
+    let result = client.try_deactivate(&soroban_sdk::Address::generate(&env));
+    assert!(result.is_err(), "deactivate must require authorization");
 }
 
 #[test]

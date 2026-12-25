@@ -64,6 +64,8 @@ export interface IRFunction {
   params: { name: string; type: TypeRef }[];
   returnType: TypeRef;
   returnsResult: boolean;
+  /** First executable statement calls requireAuth(); used by generated negative auth tests. */
+  authFirst?: boolean;
   body: Stmt[];
 }
 
@@ -205,6 +207,7 @@ export function buildIR(ast: SubsetAST): ContractIR {
     params: method.params.map((param) => ({ name: param.name, type: param.type })),
     returnType: method.returnType,
     returnsResult: containsThrow(method.body),
+    ...(method.authFirst === true ? { authFirst: true } : {}),
     body: method.body,
   }));
 

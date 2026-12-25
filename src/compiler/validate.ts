@@ -137,18 +137,67 @@ interface FlowContext {
   clientHandles: Set<string>;
 }
 
-interface FlowResult {
-  /** Authorization states of paths that can continue after this block. */
-  fall: Set<boolean>;
-  violation: boolean;
+type ViolationReason = "before-auth" | "conditional";
+
+interface FlowState {
+  authorized: boolean;
+  /** Rust local names currently holding contractAddress() on this path. */
+  contractLocals: Set<string>;
+}
+
+interface FlowFlags {
+  effectViolation: boolean;
+  ownFundsViolation: boolean;
+  ownTransfer: boolean;
+  reasons: Set<ViolationReason>;
+}
+
+interface FlowResult extends FlowFlags {
+  /** Paths that continue after this block normally. */
+  fall: FlowState[];
+  /** Paths that exit the enclosing loop with break. */
+  breaks: FlowState[];
+  /** Paths that continue the enclosing loop with continue. */
+  continues: FlowState[];
 }
 
 const LOCAL_SAFE_METHODS = new Set(["requireAuth", "len", "isEmpty", "get", "push", "set"]);
 
-function unionStates(...sets: Set<boolean>[]): Set<boolean> {
-  const out = new Set<boolean>();
-  for (const set of sets) for (const value of set) out.add(value);
-  return out;
+function emptyFlags(): FlowFlags {
+  return {
+    effectViolation: false,
+    ownFundsViolation: false,
+    ownTransfer: false,
+    reasons: new Set<ViolationReason>(),
+  };
+}
+
+function addFlags(target: FlowFlags, ...sources: FlowFlags[]): void {
+  for (const source of sources) {
+    target.effectViolation = target.effectViolation || source.effectViolation;
+    target.ownFundsViolation = target.ownFundsViolation || source.ownFundsViolation;
+    target.ownTransfer = target.ownTransfer || source.ownTransfer;
+    for (const reason of source.reasons) target.reasons.add(reason);
+  }
+}
+
+function cloneState(state: FlowState): FlowState {
+  return { authorized: state.authorized, contractLocals: new Set(state.contractLocals) };
+}
+
+function stateKey(state: FlowState): string {
+  return `${state.authorized ? "1" : "0"}|${[...state.contractLocals].sort().join(",")}`;
+}
+
+function mergeStates(...groups: FlowState[][]): FlowState[] {
+  const seen = new Map<string, FlowState>();
+  for (const group of groups) {
+    for (const state of group) {
+      const key = stateKey(state);
+      if (!seen.has(key)) seen.set(key, cloneState(state));
+    }
+  }
+  return [...seen.values()];
 }
 
 /** True when the expression performs a state write, moves funds or calls another contract. */
@@ -181,6 +230,28 @@ function containsEffect(expr: Expr, ctx: FlowContext): boolean {
   return found;
 }
 
+function isContractAddressExpr(expr: Expr, state: FlowState): boolean {
+  if (expr.kind === "call" && expr.callee.kind === "ident" && expr.callee.name === "contractAddress") {
+    return true;
+  }
+  if (expr.kind === "ident") return state.contractLocals.has(expr.rustName ?? expr.name);
+  return false;
+}
+
+function containsOwnFundsTransfer(expr: Expr, state: FlowState): boolean {
+  let found = false;
+  walkExpr(expr, {
+    onExpr: (node) => {
+      if (found || node.kind !== "call" || node.callee.kind !== "ident" || node.callee.name !== "tokenTransfer") {
+        return;
+      }
+      const source = node.args[1];
+      if (source && isContractAddressExpr(source, state)) found = true;
+    },
+  });
+  return found;
+}
+
 function containsTokenTransfer(expr: Expr): boolean {
   let found = false;
   walkExpr(expr, {
@@ -205,111 +276,251 @@ function bodyCallsTokenTransfer(stmts: Stmt[]): boolean {
   return found;
 }
 
-function analyzeBlock(stmts: Stmt[], incoming: Set<boolean>, ctx: FlowContext): FlowResult {
-  let fall = new Set(incoming);
-  let violation = false;
-  for (const stmt of stmts) {
-    if (fall.size === 0) break;
-    const result = analyzeStatement(stmt, fall, ctx);
-    violation = violation || result.violation;
-    fall = result.fall;
+/** Applies the effects and any requireAuth() of one expression to a set of path states. */
+function applyExprEffects(
+  expr: Expr,
+  states: FlowState[],
+  ctx: FlowContext,
+  inBranch: boolean,
+): { states: FlowState[]; flags: FlowFlags } {
+  const flags = emptyFlags();
+  const effect = containsEffect(expr, ctx);
+  const auth = containsRequireAuth(expr);
+  if (effect) {
+    flags.effectViolation = states.some((state) => !state.authorized) && !auth;
+    flags.ownTransfer = states.some((state) => containsOwnFundsTransfer(expr, state));
+    flags.ownFundsViolation =
+      !auth &&
+      states.some((state) => !state.authorized && containsOwnFundsTransfer(expr, state));
+    if (flags.effectViolation || flags.ownFundsViolation) {
+      flags.reasons.add(inBranch ? "conditional" : "before-auth");
+    }
   }
-  return { fall, violation };
+  const next = states.map((state) => {
+    if (!auth) return cloneState(state);
+    const authorized = { authorized: true, contractLocals: new Set(state.contractLocals) };
+    return authorized;
+  });
+  return { states: next, flags };
 }
 
-function analyzeStatement(stmt: Stmt, incoming: Set<boolean>, ctx: FlowContext): FlowResult {
+function analyzeBlock(
+  stmts: Stmt[],
+  incoming: FlowState[],
+  ctx: FlowContext,
+  inBranch: boolean,
+): FlowResult {
+  const flags = emptyFlags();
+  let states = mergeStates(incoming);
+  const breaks: FlowState[] = [];
+  const continues: FlowState[] = [];
+  for (const stmt of stmts) {
+    if (states.length === 0) break;
+    const result = analyzeStatement(stmt, states, ctx, inBranch);
+    addFlags(flags, result);
+    states = result.fall;
+    breaks.push(...result.breaks);
+    continues.push(...result.continues);
+  }
+  return { ...flags, fall: states, breaks, continues };
+}
+
+function loopResult(
+  stmt: Extract<Stmt, { kind: "while" | "for" | "forOf" }>,
+  incoming: FlowState[],
+  ctx: FlowContext,
+  inBranch: boolean,
+): FlowResult {
+  const flags = emptyFlags();
+  let entry = mergeStates(incoming);
+  const breaks: FlowState[] = [];
+  // Fixed point over loop entries (auth / contractAddress taint can change per iteration).
+  for (let iteration = 0; iteration < 32; iteration += 1) {
+    let iterationFlags = emptyFlags();
+    let bodyIn = entry;
+    if (stmt.kind === "while" || stmt.kind === "for") {
+      const test = applyExprEffects(stmt.test, entry, ctx, inBranch);
+      addFlags(iterationFlags, test.flags);
+      bodyIn = test.states;
+    }
+    let bodyResult: FlowResult;
+    if (stmt.kind === "forOf") {
+      const iterable = applyExprEffects(stmt.iterable, entry, ctx, inBranch);
+      addFlags(iterationFlags, iterable.flags);
+      bodyResult = analyzeBlock(stmt.body, iterable.states, ctx, true);
+    } else {
+      const bodyStates = analyzeBlock(stmt.body, bodyIn, ctx, true);
+      bodyResult = bodyStates;
+      if (stmt.kind === "for" && stmt.update) {
+        const feed = mergeStates(bodyStates.fall, bodyStates.continues);
+        const update = analyzeStatement(stmt.update, feed, ctx, true);
+        addFlags(flags, update);
+        bodyResult = {
+          ...bodyStates,
+          effectViolation: bodyStates.effectViolation || update.effectViolation,
+          ownFundsViolation: bodyStates.ownFundsViolation || update.ownFundsViolation,
+          ownTransfer: bodyStates.ownTransfer || update.ownTransfer,
+          reasons: new Set([...bodyStates.reasons, ...update.reasons]),
+          fall: update.fall,
+          breaks: bodyStates.breaks,
+          continues: [],
+        };
+        bodyResult.breaks.push(...update.breaks);
+      }
+    }
+    addFlags(iterationFlags, bodyResult);
+    addFlags(flags, iterationFlags);
+    breaks.push(...bodyResult.breaks);
+    const feed = mergeStates(bodyResult.fall, bodyResult.continues);
+    const nextEntry = mergeStates(entry, feed);
+    const same =
+      nextEntry.length === entry.length &&
+      nextEntry.every((state) => entry.some((candidate) => stateKey(candidate) === stateKey(state)));
+    entry = nextEntry;
+    if (same) break;
+  }
+  const fall = mergeStates(entry, breaks, stmt.kind === "forOf" ? [] : []);
+  // Exits via the condition use any entry state; breaks leave with their state.
+  return { ...flags, fall, breaks: [], continues: [] };
+}
+
+function analyzeStatement(
+  stmt: Stmt,
+  incoming: FlowState[],
+  ctx: FlowContext,
+  inBranch: boolean,
+): FlowResult {
+  const flags = emptyFlags();
+  const empty = (): FlowResult => ({ ...flags, fall: [], breaks: [], continues: [] });
   switch (stmt.kind) {
     case "var": {
-      const effect = containsEffect(stmt.init, ctx);
-      return { fall: new Set(incoming), violation: effect && incoming.has(false) };
+      const init = applyExprEffects(stmt.init, incoming, ctx, inBranch);
+      addFlags(flags, init.flags);
+      const localName = stmt.rustName ?? stmt.name;
+      const fall = init.states.map((state) => {
+        const next = cloneState(state);
+        const tainted = state.contractLocals.has(localName) || isContractAddressExpr(stmt.init, state) || containsOwnFundsAlias(stmt.init, state);
+        if (tainted) next.contractLocals.add(localName);
+        else next.contractLocals.delete(localName);
+        return next;
+      });
+      return { ...flags, fall, breaks: [], continues: [] };
     }
     case "expr": {
-      const effect = containsEffect(stmt.expr, ctx);
-      const auth = containsRequireAuth(stmt.expr);
-      const violation = effect && !auth && incoming.has(false);
-      const fall = auth && incoming.size > 0 ? new Set<boolean>([true]) : new Set(incoming);
-      return { fall, violation };
+      const result = applyExprEffects(stmt.expr, incoming, ctx, inBranch);
+      addFlags(flags, result.flags);
+      return { ...flags, fall: result.states, breaks: [], continues: [] };
     }
     case "assign": {
-      const effect =
-        stmt.target.kind === "state" || containsEffect(stmt.value, ctx);
-      return { fall: new Set(incoming), violation: effect && incoming.has(false) };
+      if (stmt.target.kind === "state") {
+        const value = applyExprEffects(stmt.value, incoming, ctx, inBranch);
+        addFlags(flags, value.flags);
+        flags.effectViolation = flags.effectViolation || incoming.some((state) => !state.authorized);
+        flags.ownTransfer = flags.ownTransfer || incoming.some((state) => containsOwnFundsTransfer(stmt.value, state));
+        if (flags.effectViolation) flags.reasons.add(inBranch ? "conditional" : "before-auth");
+        return { ...flags, fall: value.states, breaks: [], continues: [] };
+      }
+      const value = applyExprEffects(stmt.value, incoming, ctx, inBranch);
+      addFlags(flags, value.flags);
+      const targetName = stmt.target.rustName ?? stmt.target.name;
+      const fall = value.states.map((state) => {
+        const next = cloneState(state);
+        const tainted = isContractAddressExpr(stmt.value, state) || containsOwnFundsAlias(stmt.value, state);
+        if (tainted) next.contractLocals.add(targetName);
+        else next.contractLocals.delete(targetName);
+        return next;
+      });
+      return { ...flags, fall, breaks: [], continues: [] };
     }
     case "return": {
-      const effect = stmt.value ? containsEffect(stmt.value, ctx) : false;
-      return { fall: new Set<boolean>(), violation: effect && incoming.has(false) };
+      if (stmt.value) {
+        const value = applyExprEffects(stmt.value, incoming, ctx, inBranch);
+        addFlags(flags, value.flags);
+        if (incoming.some((state) => !state.authorized) && containsEffect(stmt.value, ctx) && !containsRequireAuth(stmt.value)) {
+          if (!flags.effectViolation) {
+            flags.effectViolation = true;
+            flags.reasons.add(inBranch ? "conditional" : "before-auth");
+          }
+        }
+      }
+      return empty();
     }
     case "throw":
-      return { fall: new Set<boolean>(), violation: false };
+      return empty();
     case "if": {
-      let violation = containsEffect(stmt.test, ctx) && incoming.has(false);
-      const thenResult = analyzeBlock(stmt.then, incoming, ctx);
+      const test = applyExprEffects(stmt.test, incoming, ctx, inBranch);
+      addFlags(flags, test.flags);
+      const thenResult = analyzeBlock(stmt.then, test.states, ctx, true);
+      addFlags(flags, thenResult);
       const elseResult = stmt.else
-        ? analyzeBlock(stmt.else, incoming, ctx)
-        : { fall: new Set(incoming), violation: false };
-      violation = violation || thenResult.violation || elseResult.violation;
-      return { fall: unionStates(thenResult.fall, elseResult.fall), violation };
-    }
-    case "while": {
-      let violation = containsEffect(stmt.test, ctx) && incoming.has(false);
-      const body = analyzeBlock(stmt.body, incoming, ctx);
-      violation = violation || body.violation;
-      if (containsEffect(stmt.test, ctx) && body.fall.has(false)) violation = true;
-      return { fall: unionStates(incoming, body.fall), violation };
-    }
-    case "for": {
-      let violation = false;
-      let states = new Set(incoming);
-      if (stmt.init) {
-        const init = analyzeStatement(stmt.init, states, ctx);
-        violation = violation || init.violation;
-        states = init.fall;
-      }
-      const testEffect = containsEffect(stmt.test, ctx);
-      if (testEffect && states.has(false)) violation = true;
-      const body = analyzeBlock(stmt.body, states, ctx);
-      violation = violation || body.violation;
-      let updated = body.fall;
-      if (stmt.update && updated.size > 0) {
-        const update = analyzeStatement(stmt.update, updated, ctx);
-        violation = violation || update.violation;
-        updated = update.fall;
-      }
-      if (testEffect && updated.has(false)) violation = true;
-      return { fall: unionStates(states, updated), violation };
-    }
-    case "forOf": {
-      const violation =
-        containsEffect(stmt.iterable, ctx) && incoming.has(false);
-      const body = analyzeBlock(stmt.body, incoming, ctx);
+        ? analyzeBlock(stmt.else, test.states, ctx, true)
+        : { ...emptyFlags(), fall: test.states, breaks: [], continues: [] };
+      addFlags(flags, elseResult);
       return {
-        fall: unionStates(incoming, body.fall),
-        violation: violation || body.violation,
+        ...flags,
+        fall: mergeStates(thenResult.fall, elseResult.fall),
+        breaks: [...thenResult.breaks, ...elseResult.breaks],
+        continues: [...thenResult.continues, ...elseResult.continues],
       };
     }
+    case "while":
+    case "for": {
+      if (stmt.kind === "for" && stmt.init) {
+        const init = analyzeStatement(stmt.init, incoming, ctx, inBranch);
+        addFlags(flags, init);
+        const loop = loopResult(stmt as Extract<Stmt, { kind: "while" | "for" | "forOf" }>, init.fall, ctx, inBranch);
+        addFlags(flags, loop);
+        return { ...flags, fall: loop.fall, breaks: [], continues: [] };
+      }
+      const loop = loopResult(stmt as Extract<Stmt, { kind: "while" | "for" | "forOf" }>, incoming, ctx, inBranch);
+      addFlags(flags, loop);
+      return { ...flags, fall: loop.fall, breaks: [], continues: [] };
+    }
+    case "forOf": {
+      const loop = loopResult(stmt, incoming, ctx, inBranch);
+      addFlags(flags, loop);
+      return { ...flags, fall: loop.fall, breaks: [], continues: [] };
+    }
     case "switch": {
-      let violation = containsEffect(stmt.selector, ctx) && incoming.has(false);
-      const falls: Set<boolean>[] = [];
+      const selector = applyExprEffects(stmt.selector, incoming, ctx, inBranch);
+      addFlags(flags, selector.flags);
+      const falls: FlowState[][] = [];
+      const breaks: FlowState[] = [];
+      const continues: FlowState[] = [];
       for (const item of stmt.cases) {
-        const arm = analyzeBlock(item.body, incoming, ctx);
-        violation = violation || arm.violation;
+        const arm = analyzeBlock(item.body, selector.states, ctx, true);
+        addFlags(flags, arm);
         falls.push(arm.fall);
+        breaks.push(...arm.breaks);
+        continues.push(...arm.continues);
       }
       if (stmt.defaultBody) {
-        const arm = analyzeBlock(stmt.defaultBody, incoming, ctx);
-        violation = violation || arm.violation;
+        const arm = analyzeBlock(stmt.defaultBody, selector.states, ctx, true);
+        addFlags(flags, arm);
         falls.push(arm.fall);
+        breaks.push(...arm.breaks);
+        continues.push(...arm.continues);
       }
-      return { fall: unionStates(...falls), violation };
+      return { ...flags, fall: mergeStates(...falls), breaks, continues };
     }
+    case "break":
+      return { ...flags, fall: [], breaks: mergeStates(incoming), continues: [] };
+    case "continue":
+      return { ...flags, fall: [], breaks: [], continues: mergeStates(incoming) };
     default:
-      return { fall: new Set<boolean>(), violation: false };
+      return empty();
   }
 }
 
-/** True when some path reaches an effect without a prior requireAuth() (or returns after one). */
-function authViolation(method: MethodDecl, ctx: FlowContext): boolean {
-  return analyzeBlock(method.body, new Set<boolean>([false]), ctx).violation;
+function analyzeMethodFlow(method: MethodDecl, ctx: FlowContext): FlowFlags {
+  const result = analyzeBlock(method.body, [{ authorized: false, contractLocals: new Set<string>() }], ctx, false);
+  return result;
+}
+
+/** Wraps a value expression that copies a contractAddress-holding local (e.g. wrapped calls). */
+function containsOwnFundsAlias(expr: Expr, state: FlowState): boolean {
+  if (expr.kind === "ident") return state.contractLocals.has(expr.rustName ?? expr.name);
+  return false;
 }
 
 /** R3 heuristic: authorizing a caller-chosen parameter before writing a global scalar. */
@@ -1138,16 +1349,15 @@ class Validator {
         );
       }
     } else {
-      const violation = authViolation(method, this.flowContext(method));
-      if (violation && (method.isPublic !== true || state.movesOwnFunds)) {
-        if (!state.hasRequireAuth || state.movesOwnFunds) {
-          if (state.movesOwnFunds) {
-            this.warn(
-              "TSB100",
-              method,
-              `'${method.name}' moves the contract's own funds through tokenTransfer but never calls requireAuth() on every path`,
-            );
-          } else if (state.writesState) {
+      const flow = analyzeMethodFlow(method, this.flowContext(method));
+      if (flow.effectViolation) {
+        const ownMessage = `'${method.name}' moves the contract's own funds through tokenTransfer but never calls requireAuth() on every path`;
+        if (method.isPublic === true) {
+          if (flow.ownFundsViolation) this.warn("TSB100", method, ownMessage);
+        } else if (flow.ownFundsViolation) {
+          this.warn("TSB100", method, ownMessage);
+        } else if (!state.hasRequireAuth) {
+          if (state.writesState) {
             this.warn(
               "TSB100",
               method,
@@ -1160,6 +1370,12 @@ class Validator {
               `'${method.name}' calls another contract but never calls requireAuth()`,
             );
           }
+        } else if (flow.reasons.has("before-auth")) {
+          this.warn(
+            "TSB100",
+            method,
+            `'${method.name}' runs an effect before requireAuth() on some path`,
+          );
         } else {
           this.warn(
             "TSB100",
@@ -1179,6 +1395,21 @@ class Validator {
         }
       }
     }
+    if (!method.isConstructor) method.authFirst = this.startsWithRequireAuth(method);
+  }
+
+  /** True when the first executable top-level statement calls requireAuth(). */
+  private startsWithRequireAuth(method: MethodDecl): boolean {
+    for (const stmt of method.body) {
+      if (stmt.kind === "var") continue;
+      return (
+        stmt.kind === "expr" &&
+        stmt.expr.kind === "call" &&
+        stmt.expr.callee.kind === "prop" &&
+        stmt.expr.callee.name === "requireAuth"
+      );
+    }
+    return false;
   }
 
   private flowContext(method: MethodDecl): FlowContext {

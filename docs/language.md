@@ -322,8 +322,9 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
   normally (an early `return` or the end of the method) reaches a state write, `Map.set`/`Vec`
   push, `tokenTransfer`, client call or `tryCall` before `requireAuth()` ran on that path; a
   `throw` path reverts and an early `return` without effects is fine.
-  - `@view` marks a read-only method: writing state or calling `tokenTransfer` is the `TSB028`
-    **error**; client calls are allowed (the promise covers this contract's local state and funds).
+  - `@view` marks a read-only method: writing this contract's state or calling `tokenTransfer`
+    is the `TSB028` **error**. It is a local promise, not "no external effects": client calls are
+    allowed and the callee may change its own state.
   - `@public` marks an intentionally open method and silences `TSB100`/`TSB101`, **except** that
     moving the contract's own funds (`tokenTransfer` from `contractAddress()`) still warns.
   - `TSB101` is an advisory warning: an `Address` parameter is authorized without being compared
@@ -417,7 +418,11 @@ module, all behind `#[cfg(test)]` so the wasm is unchanged:
   struct values, which have no `PartialEq`).
 - `<fn>_accepts_default_arguments` for every exported function — registers the contract and calls
   the generated client's `try_<fn>` with default arguments. `try_*` returns contract errors and
-  host traps as values instead of panicking, so the smoke tests are stable.
+  host traps as values instead of panicking, so the smoke tests are stable. The result is not
+  asserted: these still do not cover business logic or specific contract error codes.
+- `<fn>_without_auth_is_rejected` — only when the first executable statement of the method is
+  `requireAuth()`. It registers the contract, does **not** call `mock_all_auths()`, invokes
+  `try_<fn>` with default arguments and asserts the host rejects it (`assert!(result.is_err())`).
 
 The tests run on the host VM: no network and no funded account. They complement, not replace, the
 compiler test suite and the on-chain runs.

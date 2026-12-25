@@ -42,7 +42,7 @@ echo "== counter"
 COUNTER_ID=$(deploy examples/counter/counter.ts tso-counter)
 echo "counter: $COUNTER_ID"
 invoke tso-counter --send=yes -- increment >/dev/null
-COUNTER_VALUE=$(invoke tso-counter -- value 2>/dev/null | tail -1 | tr -d '"')
+COUNTER_VALUE=$(invoke tso-counter -- value | tail -1 | tr -d '"')
 echo "counter value: $COUNTER_VALUE"
 test "$COUNTER_VALUE" = "1"
 
@@ -51,7 +51,7 @@ TOKEN_ID=$(deploy examples/token/token.ts tso-token \
   --admin "$DEPLOYER_ADDR" --decimals 7 --name "Tsoroban Token" --symbol TSO)
 echo "token: $TOKEN_ID"
 invoke tso-token --send=yes -- mint --to "$DEPLOYER_ADDR" --amount 10000000 >/dev/null
-BALANCE=$(invoke tso-token -- balance --owner "$DEPLOYER_ADDR" 2>/dev/null | tail -1 | tr -d '"')
+BALANCE=$(invoke tso-token -- balance --owner "$DEPLOYER_ADDR" | tail -1 | tr -d '"')
 echo "token balance: $BALANCE"
 test "$BALANCE" = "10000000"
 
@@ -62,11 +62,11 @@ ESCROW_ID=$(deploy examples/escrow/escrow.ts tso-escrow \
   --amount 1000000 --deadline "$DEADLINE")
 echo "escrow: $ESCROW_ID"
 invoke tso-escrow --send=yes -- fund >/dev/null
-ESCROW_BALANCE=$(invoke tso-token -- balance --owner "$ESCROW_ID" 2>/dev/null | tail -1 | tr -d '"')
+ESCROW_BALANCE=$(invoke tso-token -- balance --owner "$ESCROW_ID" | tail -1 | tr -d '"')
 echo "escrow token balance after fund: $ESCROW_BALANCE"
 test "$ESCROW_BALANCE" = "1000000"
 invoke tso-escrow --send=yes -- release >/dev/null
-ESCROW_BALANCE=$(invoke tso-token -- balance --owner "$ESCROW_ID" 2>/dev/null | tail -1 | tr -d '"')
+ESCROW_BALANCE=$(invoke tso-token -- balance --owner "$ESCROW_ID" | tail -1 | tr -d '"')
 echo "escrow token balance after release: $ESCROW_BALANCE"
 test "$ESCROW_BALANCE" = "0"
 
@@ -74,74 +74,74 @@ echo "== registry"
 REGISTRY_ID=$(deploy examples/registry/registry.ts tso-registry --capacity 10)
 echo "registry: $REGISTRY_ID"
 invoke tso-registry --send=yes -- register --owner "$DEPLOYER_ADDR" --score 5 >/dev/null
-HAS=$(invoke tso-registry -- has --owner "$DEPLOYER_ADDR" 2>/dev/null | tail -1 | tr -d '"')
+HAS=$(invoke tso-registry -- has --owner "$DEPLOYER_ADDR" | tail -1 | tr -d '"')
 echo "registry has deployer: $HAS"
 test "$HAS" = "true"
-BUMPED=$(invoke tso-registry --send=yes -- bump --owner "$DEPLOYER_ADDR" --by 3 2>/dev/null | tail -1 | tr -d '"')
+BUMPED=$(invoke tso-registry --send=yes -- bump --owner "$DEPLOYER_ADDR" --by 3 | tail -1 | tr -d '"')
 echo "registry bump result: $BUMPED"
 test "$BUMPED" = "8"
-SCORE=$(invoke tso-registry -- scoreOf --owner "$DEPLOYER_ADDR" 2>/dev/null | tail -1 | tr -d '"')
+SCORE=$(invoke tso-registry -- scoreOf --owner "$DEPLOYER_ADDR" | tail -1 | tr -d '"')
 echo "registry score: $SCORE"
 test "$SCORE" = "8"
-TOTAL=$(invoke tso-registry -- count 2>/dev/null | tail -1 | tr -d '"')
+TOTAL=$(invoke tso-registry -- count | tail -1 | tr -d '"')
 echo "registry count: $TOTAL"
 test "$TOTAL" = "1"
 
 echo "== order"
 ORDER_ID=$(deploy examples/order/order.ts tso-order --buyer "$DEPLOYER_ADDR")
 echo "order: $ORDER_ID"
-STATUS=$(invoke tso-order -- statusOf 2>/dev/null | tail -1 | tr -d '"')
+STATUS=$(invoke tso-order -- statusOf | tail -1 | tr -d '"')
 echo "order status after deploy: $STATUS"
 test "$STATUS" = "Created"
 invoke tso-order --send=yes -- addLine --index 1 --sku 42 --qty 5 >/dev/null
-TOTAL=$(invoke tso-order -- totalQty 2>/dev/null | tail -1 | tr -d '"')
+TOTAL=$(invoke tso-order -- totalQty | tail -1 | tr -d '"')
 echo "order total: $TOTAL"
 test "$TOTAL" = "5"
 invoke tso-order --send=yes -- pay >/dev/null
-STATUS=$(invoke tso-order -- statusOf 2>/dev/null | tail -1 | tr -d '"')
+STATUS=$(invoke tso-order -- statusOf | tail -1 | tr -d '"')
 echo "order status after pay: $STATUS"
 test "$STATUS" = "Paid"
 invoke tso-order --send=yes -- ship >/dev/null
-STATUS=$(invoke tso-order -- statusOf 2>/dev/null | tail -1 | tr -d '"')
+STATUS=$(invoke tso-order -- statusOf | tail -1 | tr -d '"')
 echo "order status after ship: $STATUS"
 test "$STATUS" = "Shipped"
-LINE_STATUS=$(invoke tso-order -- lineStatus --index 1 2>/dev/null | tail -1 | tr -d '"')
+LINE_STATUS=$(invoke tso-order -- lineStatus --index 1 | tail -1 | tr -d '"')
 echo "order line status: $LINE_STATUS"
 test "$LINE_STATUS" = "Created"
 
 echo "== vault (cross-contract client)"
 VAULT_ID=$(deploy examples/vault/vault.ts tso-vault --owner "$DEPLOYER_ADDR" --token "$TOKEN_ID")
 echo "vault: $VAULT_ID"
-SHARE=$(invoke tso-vault --send=yes -- deposit --from "$DEPLOYER_ADDR" --amount 1000 2>/dev/null | tail -1 | tr -d '"')
+SHARE=$(invoke tso-vault --send=yes -- deposit --from "$DEPLOYER_ADDR" --amount 1000 | tail -1 | tr -d '"')
 echo "vault share after deposit: $SHARE"
 test "$SHARE" = "1000"
-VAULT_BAL=$(invoke tso-vault -- tokenBalance 2>/dev/null | tail -1 | tr -d '"')
+VAULT_BAL=$(invoke tso-vault -- tokenBalance | tail -1 | tr -d '"')
 echo "vault token balance: $VAULT_BAL"
 test "$VAULT_BAL" = "1000"
-WITHDRAWN=$(invoke tso-vault --send=yes -- withdraw --to "$DEPLOYER_ADDR" --amount 400 2>/dev/null | tail -1 | tr -d '"')
+WITHDRAWN=$(invoke tso-vault --send=yes -- withdraw --to "$DEPLOYER_ADDR" --amount 400 | tail -1 | tr -d '"')
 echo "vault share after withdraw: $WITHDRAWN"
 test "$WITHDRAWN" = "600"
-VAULT_BAL=$(invoke tso-vault -- tokenBalance 2>/dev/null | tail -1 | tr -d '"')
+VAULT_BAL=$(invoke tso-vault -- tokenBalance | tail -1 | tr -d '"')
 echo "vault token balance after withdraw: $VAULT_BAL"
 test "$VAULT_BAL" = "600"
 
 echo "== notes (Vec, strings, for, tryCall)"
 NOTES_ID=$(deploy examples/notes/notes.ts tso-notes --author "$DEPLOYER_ADDR" --label "board" --token "$TOKEN_ID")
 echo "notes: $NOTES_ID"
-ADDED=$(invoke tso-notes --send=yes -- add --author "$DEPLOYER_ADDR" --body "hello" --kind Text 2>/dev/null | tail -1 | tr -d '"')
+ADDED=$(invoke tso-notes --send=yes -- add --author "$DEPLOYER_ADDR" --body "hello" --kind Text | tail -1 | tr -d '"')
 echo "notes count after add: $ADDED"
 test "$ADDED" = "1"
-NOTE=$(invoke tso-notes -- noteAt --index 0 2>/dev/null | tail -1 | tr -d '"')
+NOTE=$(invoke tso-notes -- noteAt --index 0 | tail -1 | tr -d '"')
 echo "note 0: $NOTE"
 test "$NOTE" = "hello"
-HAS=$(invoke tso-notes -- hasNote --index 0 2>/dev/null | tail -1 | tr -d '"')
+HAS=$(invoke tso-notes -- hasNote --index 0 | tail -1 | tr -d '"')
 echo "hasNote(0): $HAS"
 test "$HAS" = "true"
 invoke tso-notes --send=yes -- setTag --index 0 --tag "pinned" >/dev/null
-TAG=$(invoke tso-notes -- tagAt --index 0 2>/dev/null | tail -1 | tr -d '"')
+TAG=$(invoke tso-notes -- tagAt --index 0 | tail -1 | tr -d '"')
 echo "tag 0: $TAG"
 test "$TAG" = "pinned"
-PAID=$(invoke tso-notes --send=yes -- pay --from "$DEPLOYER_ADDR" --to "$DEPLOYER_ADDR" --amount 1 2>/dev/null | tail -1 | tr -d '"')
+PAID=$(invoke tso-notes --send=yes -- pay --from "$DEPLOYER_ADDR" --to "$DEPLOYER_ADDR" --amount 1 | tail -1 | tr -d '"')
 echo "pay ok: $PAID"
 test "$PAID" = "true"
 FAILED=$(invoke tso-notes --send=yes -- pay --from "$DEPLOYER_ADDR" --to "$DEPLOYER_ADDR" --amount 999999999999999999 2>&1 | grep -c "Error(Contract, #3)" || true)
@@ -154,23 +154,23 @@ test "$BADAMT" -ge 1
 echo "== board (payload enum + switch)"
 BOARD_ID=$(deploy examples/board/board.ts tso-board --owner "$DEPLOYER_ADDR" --name "board")
 echo "board: $BOARD_ID"
-DESCRIBED=$(invoke tso-board -- describe --command '{"Rename":"admin"}' 2>/dev/null | tail -1 | tr -d '"')
+DESCRIBED=$(invoke tso-board -- describe --command '{"Rename":"admin"}' | tail -1 | tr -d '"')
 echo "describe Rename(admin): $DESCRIBED"
 test "$DESCRIBED" = "1"
-MOVED=$(invoke tso-board --send=yes -- apply --command "{\"Add\":[\"$DEPLOYER_ADDR\",\"5\"]}" 2>/dev/null | tail -1 | tr -d '"')
+MOVED=$(invoke tso-board --send=yes -- apply --command "{\"Add\":[\"$DEPLOYER_ADDR\",\"5\"]}" | tail -1 | tr -d '"')
 echo "apply Add(5): $MOVED"
 test "$MOVED" = "3"
-BAL=$(invoke tso-board -- balanceOf --who "$DEPLOYER_ADDR" 2>/dev/null | tail -1 | tr -d '"')
+BAL=$(invoke tso-board -- balanceOf --who "$DEPLOYER_ADDR" | tail -1 | tr -d '"')
 echo "board balance: $BAL"
 test "$BAL" = "5"
-RENAMED=$(invoke tso-board --send=yes -- apply --command '{"Rename":"alpha"}' 2>/dev/null | tail -1 | tr -d '"')
+RENAMED=$(invoke tso-board --send=yes -- apply --command '{"Rename":"alpha"}' | tail -1 | tr -d '"')
 echo "apply Rename(alpha): $RENAMED"
 test "$RENAMED" = "2"
-BOARD_NAME=$(invoke tso-board -- currentName 2>/dev/null | tail -1 | tr -d '"')
+BOARD_NAME=$(invoke tso-board -- currentName | tail -1 | tr -d '"')
 echo "board name: $BOARD_NAME"
 test "$BOARD_NAME" = "alpha"
 invoke tso-board --send=yes -- apply --command Pause >/dev/null
-PAUSED=$(invoke tso-board -- isPaused 2>/dev/null | tail -1 | tr -d '"')
+PAUSED=$(invoke tso-board -- isPaused | tail -1 | tr -d '"')
 echo "board paused: $PAUSED"
 test "$PAUSED" = "true"
 
