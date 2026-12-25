@@ -295,8 +295,8 @@ export interface MethodDecl extends Position {
   isPublic?: boolean;
   /** @view promises the method does not write state and never calls tokenTransfer. */
   isView?: boolean;
-  /** Set by the validator: the first executable statement calls requireAuth(). */
-  authFirst?: boolean;
+  /** Set by the validator: every path that returns, throws or falls through authorizes first. */
+  authRequired?: boolean;
   params: Param[];
   returnType: TypeRef;
   body: Stmt[];

@@ -258,17 +258,27 @@ const CATALOG: DiagnosticHelp[] = [
     code: "TSB028",
     title: "@view method is not read-only",
     meaning:
-      "@view promises that the method only reads local state. A @view method that writes state (assignment, Map.set, Vec push/set), calls tokenTransfer, or calls a @client method not marked read-only is rejected. TypeScript forbids decorators on interface members, so a read-only client method is marked with a leading comment containing @view (for example \"// @view\"); marked client calls are allowed even with contractAddress() as an argument. The promise is local: a marked callee is trusted by that marker.",
+      "@view promises that the method only reads local state. A @view method that writes state (assignment, Map.set, Vec push/set), calls tokenTransfer, or calls a @client method not marked read-only is rejected. TypeScript forbids decorators on interface members, so a read-only client method is marked with a leading comment on its own line that STARTS with @view (for example \"// @view\" or \"/** @view */\"); a comment merely mentioning @view gets TSB102 and does not mark the method. Marked client calls are allowed even with contractAddress() as an argument. The promise is local: a marked callee is trusted by that marker.",
     hints: [
       "Remove @view if the method changes state or moves tokens.",
       "Read-only methods that call a @client method can keep @view; document that the callee may still change its own state.",
     ],
   },
   {
+    code: "TSB102",
+    title: "Warning: @view mentioned in a comment that does not start with the marker",
+    meaning:
+      "A @client interface method had a leading comment that mentions @view but does not start with @view on its own line, so it is treated as a normal (non-view) client call. If the method is a read, write the marker as // @view ... or /** @view */ on the line(s) immediately before it; otherwise remove the mention so the intent is explicit.",
+    hints: [
+      "Put // @view (optionally followed by a description) on its own line directly above the client method.",
+      "A comment such as '// NOTE: transfer is NOT @view' does not mark the method; it is a normal call.",
+    ],
+  },
+  {
     code: "TSB100",
     title: "Warning: missing or path-dependent requireAuth()",
     meaning:
-      "Path-sensitive check: a non-constructor method can reach an effect (state write, Map.set/Vec push, tokenTransfer, client call or tryCall) without requireAuth() having run on that path, including when an early return skips it. When no requireAuth() exists anywhere the message names the effect; when it exists but a path misses it, the message says whether the effect runs before requireAuth() or only a branch/early return skipped it. Moving the contract's own funds includes tokenTransfer from contractAddress() or an unknown-origin address (state/struct field, Vec element, call result) and non-view @client calls receiving contractAddress(). State analysis keeps at most two states per point, so methods with many branches stay fast.",
+      "Path-sensitive check: a non-constructor method can reach an effect (state write, Map.set/Vec push, tokenTransfer, client call or tryCall) without requireAuth() having run on that path, including when an early return skips it. When no requireAuth() exists anywhere the message names the effect; when it exists but a path misses it, the message says whether the effect runs before requireAuth() or only a branch/early return skipped it. Moving the contract's own funds includes tokenTransfer from contractAddress() or an unknown-origin address (state/struct field, Vec element, call result) and non-view @client calls receiving contractAddress(). Unknown origins are treated conservatively: a local reloaded from a state field counts as a candidate even if that field can never hold the contract address (no annotation to opt out yet). State analysis keeps at most two states per point, so methods with many branches stay fast.",
     hints: [
       "Call who.requireAuth() (the Address that must approve the change) before the effect, on every path, before any early return.",
       "For tokenTransfer, authenticate the owner of the source address; when the source is contractAddress(), authenticate whoever is allowed to move the contract's own funds.",

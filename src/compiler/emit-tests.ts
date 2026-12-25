@@ -78,7 +78,7 @@ class TestsEmitter {
       if (fn.isConstructor) continue;
       this.push("");
       this.emitFunctionTest(fn);
-      if (fn.authFirst === true) {
+      if (fn.authRequired === true) {
         this.push("");
         this.emitAuthRejectionTest(fn);
       }

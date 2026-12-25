@@ -154,6 +154,8 @@ interface FlowFlags {
   effectViolation: boolean;
   ownFundsViolation: boolean;
   ownTransfer: boolean;
+  /** Some path returns, throws or falls through without requireAuth() having run. */
+  unauthorizedExit: boolean;
   reasons: Set<ViolationReason>;
 }
 
@@ -173,6 +175,7 @@ function emptyFlags(): FlowFlags {
     effectViolation: false,
     ownFundsViolation: false,
     ownTransfer: false,
+    unauthorizedExit: false,
     reasons: new Set<ViolationReason>(),
   };
 }
@@ -182,6 +185,7 @@ function addFlags(target: FlowFlags, ...sources: FlowFlags[]): void {
     target.effectViolation = target.effectViolation || source.effectViolation;
     target.ownFundsViolation = target.ownFundsViolation || source.ownFundsViolation;
     target.ownTransfer = target.ownTransfer || source.ownTransfer;
+    target.unauthorizedExit = target.unauthorizedExit || source.unauthorizedExit;
     for (const reason of source.reasons) target.reasons.add(reason);
   }
 }
@@ -485,6 +489,7 @@ function analyzeStatement(
       return { ...flags, fall, breaks: [], continues: [] };
     }
     case "return": {
+      if (incoming.some((state) => !state.authorized)) flags.unauthorizedExit = true;
       if (stmt.value) {
         const value = applyExprEffects(stmt.value, incoming, ctx, inBranch);
         addFlags(flags, value.flags);
@@ -498,6 +503,7 @@ function analyzeStatement(
       return empty();
     }
     case "throw":
+      if (incoming.some((state) => !state.authorized)) flags.unauthorizedExit = true;
       return empty();
     case "if": {
       const test = applyExprEffects(stmt.test, incoming, ctx, inBranch);
@@ -571,6 +577,7 @@ function analyzeMethodFlow(method: MethodDecl, ctx: FlowContext): FlowFlags {
     ctx,
     false,
   );
+  if (result.fall.some((state) => !state.authorized)) result.unauthorizedExit = true;
   return result;
 }
 
@@ -1457,6 +1464,7 @@ class Validator {
       );
     }
 
+    let flowFlags: FlowFlags | undefined;
     if (method.isView === true || method.isConstructor) {
       if (method.isView === true) {
         const forbidden = state.writesState
@@ -1478,6 +1486,7 @@ class Validator {
       }
     } else {
       const flow = analyzeMethodFlow(method, this.flowContext(method));
+      flowFlags = flow;
       if (flow.effectViolation) {
         const ownMessage = `'${method.name}' moves the contract's own funds through tokenTransfer but never calls requireAuth() on every path`;
         if (method.isPublic === true) {
@@ -1523,21 +1532,9 @@ class Validator {
         }
       }
     }
-    if (!method.isConstructor) method.authFirst = this.startsWithRequireAuth(method);
-  }
-
-  /** True when the first executable top-level statement calls requireAuth(). */
-  private startsWithRequireAuth(method: MethodDecl): boolean {
-    for (const stmt of method.body) {
-      if (stmt.kind === "var") continue;
-      return (
-        stmt.kind === "expr" &&
-        stmt.expr.kind === "call" &&
-        stmt.expr.callee.kind === "prop" &&
-        stmt.expr.callee.name === "requireAuth"
-      );
+    if (!method.isConstructor && flowFlags !== undefined) {
+      method.authRequired = state.hasRequireAuth && !flowFlags.unauthorizedExit;
     }
-    return false;
   }
 
   private flowContext(method: MethodDecl): FlowContext {

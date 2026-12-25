@@ -110,9 +110,10 @@ export interface Token {
 ```
 
 TypeScript does not allow decorators on interface members, so a read-only client method is marked
-with a leading comment containing `@view` (`// @view ...` or `/** @view */`); methods without the
-marker cannot be called from a `@view` contract method (`TSB028`) and passing them `contractAddress()`
-or an unknown-origin Address counts as moving the contract's own funds.
+with a leading comment **on its own line that starts with** `@view` (`// @view ...` or
+`/** @view */`); a comment that merely mentions `@view` gets the `TSB102` warning and does not mark
+the method. Unmarked methods cannot be called from a `@view` contract method (`TSB028`) and passing
+them `contractAddress()` or an unknown-origin Address counts as moving the contract's own funds.
 
 ```ts
 @instance token: Address;
@@ -332,11 +333,14 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
   `throw` path reverts and an early `return` without effects is fine.
   - `@view` marks a read-only method: writing this contract's state, calling `tokenTransfer`, or
     calling a `@client` method not marked read-only (see Clients) is the `TSB028` **error**. It is a
-    local promise, not "no external effects": client calls marked `// @view` are allowed and the
-    callee is trusted by that marker.
+    local promise, not "no external effects": client calls marked with a leading `// @view` comment
+    are allowed and the callee is trusted by that marker. Comments that mention `@view` without
+    starting with it are not markers (`TSB102` warning).
   - `@public` marks an intentionally open method and silences `TSB100`/`TSB101`, **except** that
     moving the contract's own funds (`tokenTransfer` or a non-view `@client` call that receives
     `contractAddress()`, an unknown origin such as a state/struct field or Vec element) still warns.
+    Unknown origins are conservative: a local reloaded from a state field that can never be the
+    contract address still warns; pass the address as a parameter to avoid it.
   - `TSB101` is an advisory warning: an `Address` parameter is authorized without a real guard
     (comparing with state, directly or via a local alias, and rejecting on mismatch or guarding the
     write) and a scalar state field is written (without also keying a `Map` write by it); it never
@@ -431,9 +435,13 @@ module, all behind `#[cfg(test)]` so the wasm is unchanged:
   the generated client's `try_<fn>` with default arguments. `try_*` returns contract errors and
   host traps as values instead of panicking, so the smoke tests are stable. The result is not
   asserted: these still do not cover business logic or specific contract error codes.
-- `<fn>_without_auth_is_rejected` — only when the first executable statement of the method is
-  `requireAuth()`. It registers the contract, does **not** call `mock_all_auths()`, invokes
-  `try_<fn>` with default arguments and asserts the host rejects it (`assert!(result.is_err())`).
+- `<fn>_without_auth_is_rejected` — only when every path that returns, throws or falls through
+  calls `requireAuth()` before exiting (computed by the flow analysis, not just the first
+  statement). It registers the contract, does **not** call `mock_all_auths()`, invokes `try_<fn>`
+  with default arguments and asserts the host rejects it with the auth error shape
+  (`assert!(matches!(result, Err(Err(_))))`), so a contract error does not count as rejection.
+  Methods that can throw before `requireAuth()` with default arguments (for example
+  `escrow.fund`/`escrow.refund`) are skipped.
 
 The tests run on the host VM: no network and no funded account. They complement, not replace, the
 compiler test suite and the on-chain runs.
@@ -474,6 +482,7 @@ Format: `file:line:col TSB### message`.
 | TSB028 | `@view` method writes state, calls `tokenTransfer`, or calls a `@client` method not marked `// @view` |
 | TSB100 | Warning: missing or path-dependent `requireAuth()` (an early `return`, branch or loop can reach an effect without it; own funds include `@client` calls receiving `contractAddress()`/unknown origins) |
 | TSB101 | Warning (advisory): authorizes an `Address` parameter without a real guard against state and writes a scalar state field |
+| TSB102 | Warning: a `@client` method comment mentions `@view` without starting with the marker; the method is a normal call |
 
 ## Examples
 

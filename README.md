@@ -315,12 +315,14 @@ Honest list of what a judge will not find in this repository:
   `Vec`, `void`) — no `Map`.
 - **Generated Rust tests cover more than smoke, not full behaviour.** `tsoroban test` emits
   `constructor_registers_the_contract`, `constructor_stores_state` (asserting the storage entries
-  the constructor wrote), one `try_<fn>` smoke call per exported function, and — for methods whose
-  first statement is `requireAuth()` — a `<fn>_without_auth_is_rejected` test that runs with a real
-  `Env::default()` (no `mock_all_auths`) and asserts the call is rejected; the eight examples run 79
-  tests on the host. They do not assert business logic, specific contract error codes or return
-  values yet (behaviour is covered by the compiler suite, 501 tests with golden Rust files, and the
-  on-chain runs above).
+  the constructor wrote), one `try_<fn>` smoke call per exported function, and — for methods where
+  every path that returns, throws or falls through calls `requireAuth()` before exiting — a
+  `<fn>_without_auth_is_rejected` test that runs with a real `Env::default()` (no `mock_all_auths`)
+  and asserts the host error shape `Err(Err(_))`; the eight examples run 79 tests on the host.
+  Methods that can throw before `requireAuth()` with default arguments (for example `escrow.fund`
+  and `escrow.refund`) are intentionally skipped. They do not assert business logic, specific
+  contract error codes or return values yet (behaviour is covered by the compiler suite, 521 tests
+  with golden Rust files, and the on-chain runs above).
 - **No mainnet deployment.** Everything is on testnet.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`

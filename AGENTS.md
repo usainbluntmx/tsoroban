@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 516 tests, no network needed
+npm test                         # tsc + node:test, 521 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -149,10 +149,18 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - `scripts/deploy-examples.sh` and `demo-fresh.sh` must keep stderr visible for result reads and
   invoke/deploy calls; only probes (`command -v`, `stellar keys address`) redirect stderr; tests
   assert this.
-- Generated Rust tests add `<fn>_without_auth_is_rejected` for methods with `authFirst` (first
-  executable statement is `requireAuth()`, computed by `startsWithRequireAuth`) using
-  `Env::default()` without `mock_all_auths` and asserting `try_<fn>` is `Err`; regenerate
-  `tests/expected/registry-tests.rs` and re-run `scripts/rust-tests.sh` when changing them.
+- Generated Rust tests add `<fn>_without_auth_is_rejected` for methods with `authRequired`
+  (flow analysis: every return/throw/fallthrough path authorizes first; `flow.unauthorizedExit`
+  must be false) using `Env::default()` without `mock_all_auths` and asserting
+  `matches!(result, Err(Err(_)))`; methods that can throw before auth with default arguments
+  (escrow.fund/refund) are skipped. Regenerate `tests/expected/registry-tests.rs` and re-run
+  `scripts/rust-tests.sh` when changing them.
+- `@client` read marker is strict: a comment on its own line that STARTS with `@view`
+  (`// @view ...` or `/** @view */`); comments merely mentioning `@view` get TSB102 warning and
+  do not mark the method. `parseClientInterface` reads leading comment ranges and checks the
+  line prefix.
+- Unknown-origin own-funds warnings (state/struct/Vec/call) are intentionally conservative and
+  documented as such; no opt-out annotation yet.
 - Locals are block-scoped (`withScope` in validate.ts copies `state.locals` and restores it).
   Every declaration gets a unique Rust name from `allocateRustName` stored on `Local.rustName`
   and annotated on AST nodes (`VarDecl.rustName`, `ForOfStmt.rustName`, `SwitchCase.bindingNames`,

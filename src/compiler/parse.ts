@@ -53,6 +53,10 @@ export function parse(source: string, file: string): ParseResult {
     return undefined;
   }
 
+  function warn(code: string, at: Position, message: string): void {
+    diagnostics.push({ code, severity: "warning", message, file, line: at.line, col: at.col });
+  }
+
   function decoratorsOf(node: ts.Node): { names: string[]; at: Position } {
     const at = pos(node);
     const decorators = ts.getDecorators(node as ts.HasDecorators) ?? [];
@@ -656,10 +660,27 @@ export function parse(source: string, file: string): ParseResult {
         return undefined;
       }
       // TypeScript does not allow decorators on interface members, so a read-only client method
-      // is marked with a leading comment containing @view (for example "// @view ..." or "/** @view */").
+      // is marked with a comment ON ITS OWN LINE that STARTS with @view ("// @view ..." or
+      // "/** @view */"). A comment that merely mentions @view elsewhere is not a marker and gets
+      // the TSB102 warning so it cannot silently turn a method into a view.
       const comments = ts.getLeadingCommentRanges(source, member.getFullStart()) ?? [];
-      const commentText = comments.map((range) => source.slice(range.pos, range.end)).join("\n");
-      const isView = /@view\b/.test(commentText);
+      let isView = false;
+      let mentionedOutsideMarker = false;
+      for (const range of comments) {
+        const raw = source.slice(range.pos, range.end);
+        const lineStart = source.lastIndexOf("\n", range.pos - 1) + 1;
+        const ownLine = source.slice(lineStart, range.pos).trim() === "";
+        if (!ownLine) continue;
+        if (/^(?:\/\/+|\/\*+)\s*@view\b/.test(raw.trim())) isView = true;
+        else if (/@view\b/.test(raw)) mentionedOutsideMarker = true;
+      }
+      if (mentionedOutsideMarker) {
+        warn(
+          "TSB102",
+          memberAt,
+          `client method '${member.name.text}' mentions @view in a comment that does not start with the marker; it is treated as a normal (non-view) call`,
+        );
+      }
       if (member.typeParameters && member.typeParameters.length > 0) {
         err("TSB001", memberAt, "generic methods are not supported");
         return undefined;

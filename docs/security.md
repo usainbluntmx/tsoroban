@@ -48,8 +48,10 @@ and what a reviewer still has to check. Read this before deploying, especially o
   conservative around loops. The `contractAddress()` provenance of locals is also path-sensitive:
   after an `if`/`switch` or loop the analysis keeps every state reachable on any path, so a branch
   that clears (or sets) the mark still warns in `@public` methods. Addresses with unknown origin
-  (state fields, struct fields, Vec elements, call results) count as own-funds candidates; the
-  state merge keeps at most two states per point so the analysis stays linear.
+  (state fields, struct fields, Vec elements, call results) count as own-funds candidates; this
+  is intentionally conservative, so a local reloaded from a state field that can never hold the
+  contract address still warns (there is no opt-out annotation; pass the address as a parameter to
+  avoid it). The state merge keeps at most two states per point so the analysis stays linear.
 - **Storage is explicit and bounded by construction.** State lives in one instance `DataKey`
   variant per field or one persistent entry per key for `Map<K, V>`. There is no hidden storage.
   Numeric and `bool` reads default to `0`/`false` when unset, `Vec` reads default to an empty
@@ -108,7 +110,7 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (516 tests, no network) |
+| Subset + typing diagnostics | `npm test` (521 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
