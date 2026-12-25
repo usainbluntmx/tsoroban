@@ -17,10 +17,12 @@ Requirements: Node >= 20, Rust stable with the `wasm32v1-none` target, Stellar C
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 232 tests, no network needed
+npm test                         # tsc + node:test, 245 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
+node dist/src/cli.js test examples/registry/registry.ts
 bash scripts/verify-examples.sh  # builds the four examples with stellar contract build
+bash scripts/rust-tests.sh       # generates and runs the Rust host tests (cargo test)
 bash scripts/demo-fresh.sh       # self-contained: own keys, deploys, funds, releases (~40 s)
 ```
 
@@ -34,7 +36,8 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 ## Agent interface
 
 - MCP server over stdio: `tsoroban mcp` or the `tsoroban-mcp` bin. Tools: `tsoroban_language`,
-  `tsoroban_examples`, `tsoroban_check`, `tsoroban_build`, `tsoroban_deploy`, `tsoroban_invoke`.
+  `tsoroban_examples`, `tsoroban_check`, `tsoroban_build`, `tsoroban_test`, `tsoroban_deploy`,
+  `tsoroban_invoke`.
   Handlers live in `src/mcp/tools.ts` (pure, unit tested) and `src/mcp/server.ts` (registration).
 - Skill: `skills/tsoroban/SKILL.md` (workflow + language cheat sheet). Repository index: `llms.txt`.
 - stdout is the MCP protocol: never `console.log` in `src/mcp/*`; write diagnostics to stderr.
@@ -53,7 +56,11 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   at least one positive and one negative test, and an example that builds.
 - Struct literals carry their resolved type on the AST node (`ObjectExpr.structName`, set by the
   validator, read by the emitter). Keep that boundary: the emitter never re-infers types.
-- `npm test` and `bash scripts/verify-examples.sh` must stay green before any commit.
+- Generated Rust tests live in `src/compiler/emit-tests.ts`; `tests/expected/registry-tests.rs` is
+  their golden file. The module must only use `try_*` client variants (never `.unwrap()` on an
+  invocation) and stays behind `#[cfg(test)]` so the wasm and the golden `*.rs` files are untouched.
+- `npm test`, `bash scripts/verify-examples.sh` and `bash scripts/rust-tests.sh` must stay green
+  before any commit.
 
 ## Status
 

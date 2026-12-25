@@ -1,4 +1,4 @@
-export const COMMANDS = ["check", "build", "deploy", "mcp"] as const;
+export const COMMANDS = ["check", "build", "deploy", "test", "mcp"] as const;
 
 export type Command = (typeof COMMANDS)[number];
 

@@ -163,6 +163,24 @@ Every output is a normal `soroban-sdk 30` contract: `#![no_std]`, `#[contract]`,
 `soroban-sdk = "=30.1.0"`), `rust-toolchain.toml` (`stable` + `wasm32v1-none`) and `line-map.json`.
 Addresses and strings are cloned at every non-final use so the generated code always compiles.
 
+## Generated Rust tests
+
+`tsoroban test` writes `src/tests.rs` (plus the `testutils` dev-dependency and a
+`#[cfg(test)] mod tests;` line in `lib.rs`) and runs `cargo test` in the project. The generated
+module, all behind `#[cfg(test)]` so the wasm is unchanged:
+
+- `constructor_registers_the_contract` — registers the contract with default constructor arguments.
+- `constructor_stores_state` — registers it with distinct scalar arguments and asserts that every
+  state field the constructor assigned from a parameter holds the value that was passed
+  (`assert_eq!` on the storage entry for scalars, `Address`, `string` and `Symbol`; `is_some()` for
+  struct values, which have no `PartialEq`).
+- `<fn>_accepts_default_arguments` for every exported function — registers the contract and calls
+  the generated client's `try_<fn>` with default arguments. `try_*` returns contract errors and
+  host traps as values instead of panicking, so the smoke tests are stable.
+
+The tests run on the host VM: no network and no funded account. They complement, not replace, the
+compiler test suite and the on-chain runs.
+
 ## Diagnostics
 
 Format: `file:line:col TSB### message`.
@@ -170,7 +188,7 @@ Format: `file:line:col TSB### message`.
 | Code | Meaning |
 |---|---|
 | TSB001 | Unsupported syntax or construct |
-| TSB002 | Unknown type, field, function or identifier |
+| TSB002 | Unknown type, field, function or identifier, or a recursive struct cycle |
 | TSB003 | Numeric rule broken (floats, literal suffix/type mismatch, out of range), type mismatch (including struct literal fields), or a non-void method that can fall through |
 | TSB004 | Missing type annotation (parameter, method return, local) |
 | TSB005 | Identifier longer than 30 characters |
@@ -203,6 +221,7 @@ tsoroban check <file.ts>                       # validate, print diagnostics, "o
 tsoroban build <file.ts> [--out dir]           # emit Rust, build the wasm, print wasm path/size/sha256
 tsoroban deploy <file.ts> --network <net> --source <identity> [--alias name] [-- <ctor args>]
 tsoroban build <file.ts> --print-rust          # also print the generated Rust
+tsoroban test <file.ts> [--out dir]            # generate the host tests and run cargo test
 tsoroban mcp                                   # run the MCP server over stdio for AI agents
 ```
 

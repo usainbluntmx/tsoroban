@@ -5,6 +5,7 @@ import { parseArgs, UsageError } from "./args.js";
 import { buildContract } from "./compiler/build.js";
 import { checkSource } from "./compiler/check.js";
 import { deployContract } from "./compiler/deploy.js";
+import { testContract } from "./compiler/test.js";
 import { formatDiagnostic, hasErrors } from "./diagnostics.js";
 import { VERSION } from "./version.js";
 
@@ -20,6 +21,7 @@ Commands:
                                   --network <testnet|mainnet|futurenet|localnet>
                                   --source <identity>
                                   --alias <name>
+  test <file.ts> [--out dir]      Generate and run the Rust unit tests with cargo test
   mcp                             Run the MCP server over stdio (tools for AI agents)
 
 Options:
@@ -116,6 +118,22 @@ export function runDeploy(
   return 0;
 }
 
+export function runTest(file: string, flags: Record<string, string | boolean>): number {
+  const source = readSource(file);
+  if (source === undefined) return 1;
+  const outRoot = typeof flags["out"] === "string" ? flags["out"] : "out";
+  const outcome = testContract(source, file, { outRoot });
+  for (const diagnostic of outcome.diagnostics) {
+    console.error(formatDiagnostic(diagnostic));
+  }
+  if (!outcome.ok) {
+    if (outcome.output) console.error(outcome.output);
+    return 1;
+  }
+  console.log(`rust tests: ${outcome.passed} passed, ${outcome.failed ?? 0} failed`);
+  return 0;
+}
+
 export function main(argv: string[]): number {
   let parsed;
   try {
@@ -141,6 +159,8 @@ export function main(argv: string[]): number {
       return runBuild(parsed.file as string, parsed.flags);
     case "deploy":
       return runDeploy(parsed.file as string, parsed.flags, parsed.passthrough);
+    case "test":
+      return runTest(parsed.file as string, parsed.flags);
     case "mcp": {
       void import("./mcp/server.js")
         .then((module) => module.startStdioServer())

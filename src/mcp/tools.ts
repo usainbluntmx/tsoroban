@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { buildContract, type BuildOutcome, type BuildOptions } from "../compiler/build.js";
 import { checkSource } from "../compiler/check.js";
 import { CONTRACT_ID_PATTERN, deployContract, type StellarRunner } from "../compiler/deploy.js";
+import { testContract } from "../compiler/test.js";
 import { formatDiagnostic, hasErrors } from "../diagnostics.js";
 
 const NETWORKS = new Set(["testnet", "mainnet", "futurenet", "localnet"]);
@@ -163,6 +164,35 @@ export function runDeployTool(input: DeployToolInput, deps: ToolDeps = {}): Depl
     diagnostics: outcome.diagnostics.map(formatDiagnostic),
     ...buildFields(outcome, input.includeRust === true),
     ...(outcome.contractId ? { contractId: outcome.contractId } : {}),
+  };
+}
+
+// ---------- test ----------
+
+export interface TestToolInput extends SourceInput {
+  out?: string;
+}
+
+export interface TestToolResult {
+  ok: boolean;
+  diagnostics: string[];
+  passed?: number;
+  failed?: number;
+  output?: string;
+}
+
+export function runTestTool(input: TestToolInput, deps: ToolDeps = {}): TestToolResult {
+  const { source, file } = resolveSource(input);
+  const outcome = testContract(source, file, {
+    outRoot: input.out ?? "out",
+    ...(deps.runner ? { runner: deps.runner } : {}),
+  });
+  return {
+    ok: outcome.ok,
+    diagnostics: outcome.diagnostics.map(formatDiagnostic),
+    ...(outcome.passed !== undefined ? { passed: outcome.passed } : {}),
+    ...(outcome.failed !== undefined ? { failed: outcome.failed } : {}),
+    ...(outcome.output ? { output: outcome.output.slice(0, 4000) } : {}),
   };
 }
 

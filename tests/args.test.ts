@@ -48,6 +48,7 @@ describe("parseArgs", () => {
     assert.match(usageError(["check"]), /'check' needs a <file\.ts> argument/);
     assert.match(usageError(["build"]), /'build' needs a <file\.ts> argument/);
     assert.match(usageError(["deploy"]), /'deploy' needs a <file\.ts> argument/);
+    assert.match(usageError(["test"]), /'test' needs a <file\.ts> argument/);
   });
 
   it("parses check with a file", () => {

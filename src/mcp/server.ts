@@ -10,6 +10,7 @@ import {
   runCheckTool,
   runDeployTool,
   runInvokeTool,
+  runTestTool,
 } from "./tools.js";
 
 function message(error: unknown): string {
@@ -111,6 +112,27 @@ export function createServer(): McpServer {
     async (input) => {
       try {
         const result = runBuildTool(input);
+        return text(result, !result.ok);
+      } catch (error) {
+        return text({ ok: false, error: message(error) }, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "tsoroban_test",
+    {
+      title: "tsoroban test",
+      description:
+        "Write the cargo project with its generated #[cfg(test)] Rust tests (constructor storage assertions plus one smoke invocation per exported function) and run `cargo test` on the host, no network needed. Requires cargo on PATH. Returns { ok, passed, failed, output }.",
+      inputSchema: {
+        ...SOURCE_SCHEMA,
+        out: z.string().optional().describe("Output directory for the cargo project (default 'out')."),
+      },
+    },
+    async (input) => {
+      try {
+        const result = runTestTool(input);
         return text(result, !result.ok);
       } catch (error) {
         return text({ ok: false, error: message(error) }, true);

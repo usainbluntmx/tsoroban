@@ -46,6 +46,12 @@ export function zeroDefault(type: TypeRef): string | undefined {
   return undefined;
 }
 
+/** Rust type name for a TypeRef (structs and Map keep their name). */
+export function rustType(type: TypeRef): string {
+  if (type.name === "string") return "String";
+  return type.name;
+}
+
 export function describe(type: TypeRef): string {
   if (type.args.length === 0) return type.name;
   return `${type.name}<${type.args.map(describe).join(", ")}>`;

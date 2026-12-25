@@ -143,6 +143,20 @@ describe("validate: struct literals", () => {
     assert.ok(codesOf(source).includes("TSB017"));
   });
 
+  it("rejects struct cycles (A -> B -> A) → TSB002", () => {
+    const prelude =
+      "interface A { b: B }\ninterface B { a: A }\n";
+    const source = contract(`\n  @instance a: A;\n  get(): u32 { return 1; }\n`, prelude);
+    assert.ok(codesOf(source).includes("TSB002"));
+  });
+
+  it("accepts a non-cyclic struct chain (A -> B)", () => {
+    const prelude =
+      "interface B { n: u32 }\ninterface A { b: B }\n";
+    const source = contract(`\n  peek(a: A): u32 { return a.b.n; }\n`, prelude);
+    assert.deepEqual(codesOf(source), []);
+  });
+
   it("rejects a literal where the expected type is not a struct → TSB009", () => {
     const source = contract(`
   @persistent m: Map<Address, i128>;

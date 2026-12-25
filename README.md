@@ -62,8 +62,10 @@ Other ways to run it:
 ```bash
 npm run demo                  # releases the open escrow below with the local `dev` identity
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
-bash scripts/verify-examples.sh   # compiles the three examples and checks the wasm artifacts
-bash scripts/deploy-examples.sh   # deploys the three examples to testnet and smoke tests them
+bash scripts/verify-examples.sh   # compiles the four examples and checks the wasm artifacts
+bash scripts/deploy-examples.sh   # deploys the four examples to testnet and smoke tests them
+bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the four examples
+node dist/src/cli.js test examples/registry/registry.ts
 ```
 
 ### Environment variables
@@ -88,6 +90,7 @@ back to read-only mode and says so.
 ```bash
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out --print-rust
+node dist/src/cli.js test examples/token/token.ts        # generates src/tests.rs and runs cargo test
 node dist/src/cli.js deploy examples/token/token.ts --out out --network testnet --source dev \
   --alias my-token -- --admin G... --decimals 7 --name "Demo" --symbol DMO
 ```
@@ -159,8 +162,8 @@ optional for the hackathon) and [`demo/README.md`](demo/README.md) for the demo 
 
 ## Agent tooling (MCP server and skill)
 
-Coding agents can write, check, build, deploy and call contracts through a Model Context Protocol
-server over stdio. It ships with the package as `tsoroban-mcp` (`tsoroban mcp` starts the same
+Coding agents can write, check, build, test, deploy and call contracts through a Model Context
+Protocol server over stdio. It ships with the package as `tsoroban-mcp` (`tsoroban mcp` starts the same
 server):
 
 ```json
@@ -180,6 +183,7 @@ Install it with `npm install -g .` from a clone (or `npm link`); without a globa
 | `tsoroban_examples` | Lists the examples or returns one example's TypeScript source |
 | `tsoroban_check` | Validates `code` or `file` → `{ ok, diagnostics }` |
 | `tsoroban_build` | Emits Rust, runs `stellar contract build` → wasm path, size, sha256 (and the Rust with `includeRust`) |
+| `tsoroban_test` | Writes the generated `#[cfg(test)]` Rust tests and runs `cargo test` → `{ ok, passed, failed }` |
 | `tsoroban_deploy` | Builds and runs `stellar contract deploy` → contract id |
 | `tsoroban_invoke` | Runs `stellar contract invoke`; simulated read by default, `send: true` to submit |
 
@@ -187,7 +191,8 @@ The server never receives secrets: deploy and send-invoke take a Stellar CLI **i
 (`dev`, `alice`, …) resolved from the local keystore, and `mainnet` spends real funds. Errors come
 back as MCP `isError` results with the compiler diagnostics or the CLI output. The stdio server is
 covered by `tests/mcp.test.ts` (tools list, `check`, `language`, `examples` over a real stdio
-client); during development it also deployed the counter and ran `increment` / `value` on testnet.
+client; the other tools are unit tested with injected runners); during development it also
+deployed the counter and ran `increment` / `value` on testnet.
 
 [`skills/tsoroban/SKILL.md`](skills/tsoroban/SKILL.md) is an agent skill (Claude Code, Codex,
 Cursor, Hermes) with the workflow and the language cheat sheet, and [`llms.txt`](llms.txt) indexes
@@ -205,8 +210,12 @@ Honest list of what a judge will not find in this repository:
 - **No cross-contract client bindings.** Contracts can call a SEP-41 token through
   `tokenTransfer(...)` (the escrow does), but there is no generic generated client for arbitrary
   contracts.
-- **No generated Rust unit tests.** Behaviour is verified by the compiler test suite (211 tests,
-  golden Rust files for the four examples) and by the on-chain runs listed above.
+- **Generated Rust tests are structural smoke tests.** `tsoroban test` emits
+  `constructor_registers_the_contract`, `constructor_stores_state` (asserting the storage entries
+  the constructor wrote) and one `try_<fn>` smoke call per exported function, then runs them with
+  `cargo test` on the host (23 tests across the four examples). They prove deployability, constructor
+  storage and typed-client wiring; behaviour is still covered by the compiler suite (245 tests,
+  golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
 - **No editor/LSP plugin.** `src/runtime/tsoroban.d.ts` gives editor types for the subset only.
 - **Not published to npm yet.** The package is installable from the repository (`npm install -g .`,
@@ -228,13 +237,15 @@ src/
     ir.ts           contract IR (state, functions, events, errors, features)
     check.ts        parse -> validate -> IR pipeline behind `tsoroban check`
     emit-rust.ts    IR -> soroban-sdk Rust, clone pass, line map, project scaffolding
+    emit-tests.ts   IR -> the generated #[cfg(test)] Rust test module (src/tests.rs)
     build.ts        writes the cargo project and runs `stellar contract build`
+    test.ts         writes the project with tests and runs `cargo test`
     deploy.ts       runs `stellar contract deploy` and parses the contract id
   runtime/
     tsoroban.d.ts   ambient types for your editor (Address, Map, i128, builtins)
   mcp/
-    tools.ts        MCP tool handlers (check, build, deploy, invoke, reference)
-    server.ts       MCP server with the six tools, registers them on an McpServer
+    tools.ts        MCP tool handlers (check, build, test, deploy, invoke, reference)
+    server.ts       MCP server with the seven tools, registers them on an McpServer
     stdio.ts        tsoroban-mcp entry point (stdio transport)
 examples/
   counter/counter.ts   token/token.ts   escrow/escrow.ts   registry/registry.ts
@@ -253,17 +264,19 @@ scripts/
   demo-fresh.sh        self-contained judge demo (own keys, deploy, fund, release)
   verify-examples.sh   builds all examples and checks the wasm artifacts
   deploy-examples.sh   deploys the examples to testnet and smoke tests them
+  rust-tests.sh        runs the generated Rust host tests for every example
   render-demo-gif.py   renders docs/demo.gif from the transcript
 tests/
   *.test.ts         node:test suites, compiled alongside src
   expected/*.rs     golden Rust output for the four examples
+  expected/registry-tests.rs   golden generated Rust test module
 ```
 
 ## Roadmap
 
 1. **v0.1** — `check`, `build`, `deploy`, typed-client demo, structs with field reads and literals,
    four deployed examples (done).
-2. Enums end to end with an example, cross-contract client bindings, generated Rust tests.
+2. Enums end to end with an example, cross-contract client bindings.
 3. Agent tooling: MCP server (`tsoroban mcp`) and skill (`skills/tsoroban`) (done); publish the
    package to npm and expand the tools.
 

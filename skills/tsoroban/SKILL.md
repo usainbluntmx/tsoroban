@@ -22,6 +22,7 @@ If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx tsoroban mcp`)
 | `tsoroban_examples` | List examples (`counter`, `token`, `escrow`, `registry`) or get one source |
 | `tsoroban_check` | Validate `code` or `file`; returns `{ ok, diagnostics }` |
 | `tsoroban_build` | Emit Rust + `stellar contract build`; returns wasm path, size, sha256 |
+| `tsoroban_test` | Generate the Rust host tests and run `cargo test` (constructor state + one smoke call per function) |
 | `tsoroban_deploy` | Build + `stellar contract deploy`; returns the contract id |
 | `tsoroban_invoke` | Call a deployed function; simulated read by default, `send: true` to submit |
 
@@ -37,10 +38,12 @@ Without MCP, run the CLI: `tsoroban check <file.ts>`, `tsoroban build <file.ts> 
    diagnostic by its code; do not work around the validator.
 4. `tsoroban_build` — read the generated Rust if the user wants an auditable review
    (`includeRust: true`).
-5. `tsoroban_deploy` on `testnet` with an identity the user already has in their Stellar CLI
+5. `tsoroban_test` (or `tsoroban test <file.ts>`) — runs the generated Rust host tests with
+   `cargo test`; fix the contract until they pass.
+6. `tsoroban_deploy` on `testnet` with an identity the user already has in their Stellar CLI
    keystore (e.g. `dev`). Constructor arguments go in `ctorArgs` as CLI pairs
    (`["--admin", "G...", "--decimals", "7"]`).
-6. Verify with `tsoroban_invoke` (simulated read first, then `send: true` to submit).
+7. Verify with `tsoroban_invoke` (simulated read first, then `send: true` to submit).
 
 ## Language cheat sheet
 

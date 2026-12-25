@@ -253,6 +253,36 @@ class Validator {
         this.validateTypeRef(field.type, field, `struct '${struct.name}'`);
       }
     }
+    this.rejectStructCycles();
+  }
+
+  /** Structs can reference other structs, but a cycle has no finite Rust value. */
+  private rejectStructCycles(): void {
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    const visit = (name: string, trail: string[]): void => {
+      if (visited.has(name)) return;
+      const struct = this.structs.get(name);
+      if (!struct) return;
+      if (visiting.has(name)) {
+        const start = trail.indexOf(name);
+        const cycle = [...trail.slice(start), name].join(" -> ");
+        this.error("TSB002", struct, `recursive struct cycle '${cycle}' is not supported`);
+        return;
+      }
+      visiting.add(name);
+      for (const field of struct.fields) {
+        if (field.type.name === name) continue; // already reported as a recursive field
+        if (this.structs.has(field.type.name)) {
+          visit(field.type.name, [...trail, name]);
+        }
+      }
+      visiting.delete(name);
+      visited.add(name);
+    };
+    for (const struct of this.structs.values()) {
+      visit(struct.name, []);
+    }
   }
 
   private validateEvents(): void {

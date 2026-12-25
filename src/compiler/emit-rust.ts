@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Expr, Stmt } from "./ast.js";
+import { emitTests } from "./emit-tests.js";
 import type { ContractIR, IRFunction, IRStateField } from "./ir.js";
-import { isMap, type Durability, type TypeRef } from "./types.js";
+import { isMap, rustType, type Durability, type TypeRef } from "./types.js";
 
 export interface EmitResult {
   rust: string;
@@ -18,17 +19,6 @@ const PERSISTENT_THRESHOLD = "BALANCE_LIFETIME_THRESHOLD";
 
 function isCopy(type: TypeRef): boolean {
   return ["u32", "u64", "i64", "i128", "bool", "Symbol"].includes(type.name);
-}
-
-function rustType(type: TypeRef): string {
-  switch (type.name) {
-    case "string":
-      return "String";
-    case "bool":
-      return "bool";
-    default:
-      return type.name;
-  }
 }
 
 export function emitRust(ir: ContractIR): EmitResult {
@@ -682,7 +672,16 @@ export interface BuildProject {
   rustPath: string;
 }
 
-export function writeBuildProject(ir: ContractIR, outRoot: string): BuildProject {
+export interface BuildProjectOptions {
+  /** Also write `src/tests.rs` (host tests) and the testutils dev-dependency. */
+  tests?: boolean;
+}
+
+export function writeBuildProject(
+  ir: ContractIR,
+  outRoot: string,
+  options: BuildProjectOptions = {},
+): BuildProject {
   const name = ir.name;
   const packageName = name
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
@@ -702,7 +701,10 @@ crate-type = ["cdylib"]
 
 [dependencies]
 soroban-sdk = "=30.1.0"
-
+${options.tests ? `
+[dev-dependencies]
+soroban-sdk = { version = "=30.1.0", features = ["testutils"] }
+` : ""}
 [profile.release]
 opt-level = "z"
 overflow-checks = true
@@ -723,7 +725,12 @@ targets = ["wasm32v1-none"]
   );
   const { rust, lineMap } = emitRust(ir);
   const rustPath = join(dir, "src", "lib.rs");
-  writeFileSync(rustPath, rust);
+  if (options.tests) {
+    writeFileSync(rustPath, `${rust}\n#[cfg(test)]\nmod tests;\n`);
+    writeFileSync(join(dir, "src", "tests.rs"), emitTests(ir));
+  } else {
+    writeFileSync(rustPath, rust);
+  }
   writeFileSync(join(dir, "line-map.json"), `${JSON.stringify(lineMap, null, 2)}\n`);
   return {
     name: packageName,

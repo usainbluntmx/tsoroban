@@ -12,6 +12,7 @@ import {
   runCheckTool,
   runDeployTool,
   runInvokeTool,
+  runTestTool,
 } from "../src/mcp/tools.js";
 
 const VALID_SOURCE = `@contract
@@ -126,6 +127,38 @@ describe("mcp tools: deploy", () => {
   });
 });
 
+describe("mcp tools: test", () => {
+  it("returns the cargo test summary", () => {
+    const result = runTestTool(
+      { code: VALID_SOURCE, out: "/tmp/tsoroban-mcp-test" },
+      {
+        runner: () => ({
+          status: 0,
+          stdout: "test result: ok. 3 passed; 0 failed; 0 ignored",
+          stderr: "",
+        }),
+      },
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.passed, 3);
+  });
+
+  it("reports a failing cargo run as not ok", () => {
+    const result = runTestTool(
+      { code: VALID_SOURCE, out: "/tmp/tsoroban-mcp-test" },
+      {
+        runner: () => ({
+          status: 101,
+          stdout: "test result: FAILED. 2 passed; 1 failed; 0 ignored",
+          stderr: "",
+        }),
+      },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.failed, 1);
+  });
+});
+
 describe("mcp tools: invoke", () => {
   it("builds the stellar contract invoke arguments", () => {
     const args = invokeArgs({
@@ -231,6 +264,7 @@ describe("mcp server over stdio", () => {
         "tsoroban_examples",
         "tsoroban_invoke",
         "tsoroban_language",
+        "tsoroban_test",
       ]);
 
       const valid = await client.callTool({
