@@ -31,6 +31,8 @@ export interface PropAccess extends Position {
   kind: "prop";
   object: Expr;
   name: string;
+  /** Set by the validator when this is a variant reference like `Status.Paid`. */
+  enumOf?: string;
 }
 
 export interface CallExpr extends Position {
@@ -164,6 +166,16 @@ export interface StructDecl extends Position {
   fields: FieldDecl[];
 }
 
+export interface EnumVariantDecl extends Position {
+  name: string;
+}
+
+export interface UserEnumDecl extends Position {
+  kind: "enum";
+  name: string;
+  variants: EnumVariantDecl[];
+}
+
 export interface EventDecl extends Position {
   kind: "event";
   name: string;
@@ -199,6 +211,7 @@ export interface ContractDecl extends Position {
 export interface SubsetAST {
   file: string;
   errorEnums: ErrorEnumDecl[];
+  enums: UserEnumDecl[];
   structs: StructDecl[];
   events: EventDecl[];
   contract?: ContractDecl;

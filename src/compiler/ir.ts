@@ -16,6 +16,11 @@ export interface IRStruct {
   fields: IRField[];
 }
 
+export interface IREnum {
+  name: string;
+  variants: string[];
+}
+
 export interface IREvent {
   name: string;
   fields: IRField[];
@@ -60,6 +65,7 @@ export interface IRFeatures {
 export interface ContractIR {
   name: string;
   errorEnum?: IRErrorEnum;
+  enums: IREnum[];
   structs: IRStruct[];
   events: IREvent[];
   state: IRStateField[];
@@ -155,6 +161,10 @@ export function buildIR(ast: SubsetAST): ContractIR {
   return {
     name: contract.name,
     ...(errorEnum ? { errorEnum } : {}),
+    enums: ast.enums.map((decl) => ({
+      name: decl.name,
+      variants: decl.variants.map((variant) => variant.name),
+    })),
     structs: ast.structs.map((struct) => ({
       name: struct.name,
       fields: struct.fields.map((field) => ({ name: field.name, type: field.type })),

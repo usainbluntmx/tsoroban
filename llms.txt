@@ -16,6 +16,7 @@
 - [token](examples/token/token.ts): `@persistent` Map, `@error` enum, events, `requireAuth`
 - [escrow](examples/escrow/escrow.ts): cross-contract `tokenTransfer`, deadline, refund
 - [registry](examples/registry/registry.ts): structs in a Map, `Map.has`, `while`, `@temporary`
+- [order](examples/order/order.ts): user enum as state/struct/event/return, enum comparisons
 
 ## Agent interface
 

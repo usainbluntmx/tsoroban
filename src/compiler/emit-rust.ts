@@ -41,6 +41,7 @@ class Emitter {
 
     this.emitConsts();
     this.emitErrorEnum();
+    this.emitEnums();
     this.emitStructs();
     this.emitDataKey();
     this.emitEvents();
@@ -77,7 +78,13 @@ class Emitter {
     items.add("contract");
     items.add("contractimpl");
     if (this.ir.errorEnum) items.add("contracterror");
-    if (this.ir.state.length > 0 || this.ir.structs.length > 0) items.add("contracttype");
+    if (
+      this.ir.state.length > 0 ||
+      this.ir.structs.length > 0 ||
+      this.ir.enums.length > 0
+    ) {
+      items.add("contracttype");
+    }
     if (this.ir.events.length > 0) items.add("contractevent");
     if (this.ir.features.usesTokenTransfer) items.add("token::TokenClient");
     if (this.ir.functions.length > 0) items.add("Env");
@@ -144,6 +151,19 @@ class Emitter {
     }
     this.push("}");
     this.push("");
+  }
+
+  private emitEnums(): void {
+    for (const decl of this.ir.enums) {
+      this.push("#[contracttype]");
+      this.push("#[derive(Clone, Debug, Eq, PartialEq)]");
+      this.push(`pub enum ${decl.name} {`);
+      for (const variant of decl.variants) {
+        this.push(`    ${variant},`);
+      }
+      this.push("}");
+      this.push("");
+    }
   }
 
   private emitStructs(): void {
@@ -373,6 +393,7 @@ class Emitter {
       case "this":
         throw new Error("the validator rejects bare 'this'");
       case "prop": {
+        if (expr.enumOf) return `${expr.enumOf}::${expr.name}`;
         if (expr.object.kind === "this") {
           return this.emitStateRead(this.field(expr.name));
         }

@@ -7,8 +7,9 @@ enforced by the test suite.
 ## File shape
 
 A contract file has exactly one `@contract class`, any number of `@error enum` (at most one),
-`@event interface` declarations, and plain `interface` declarations (structs). Imports, type
-aliases, top-level statements and classes without `@contract` are rejected.
+plain `enum` declarations (user enums), `@event interface` declarations, and plain `interface`
+declarations (structs). Imports, type aliases, top-level statements and classes without
+`@contract` are rejected.
 
 ```ts
 @error
@@ -48,7 +49,35 @@ export class Token {
 | `Address` | Accounts (`G...`) and contracts (`C...`). `addr.requireAuth()` is the only auth primitive. |
 | `string`, `Symbol` | Soroban `String` and `Symbol` |
 | `Map<K, V>` | Only as a `@persistent` state field. One ledger entry per key. `K` must be scalar. Methods: `get(k)` (must be unwrapped with `??`), `set(k, v)`, `has(k)`. |
+| `enum` | Unit-only `#[contracttype]` enum (`enum Status { Created, Paid }`). No payload variants, no explicit values (the `@error` enum is separate). Values are `Status.Paid`; `==` and `!=` work. Usable as state, parameter, return, struct field, `Map` value and event field; not as a `Map` key. |
 | `interface` | `#[contracttype]` struct: fields may be scalar, struct, or `Address`. No recursion, no `Map`. Read fields with `value.field`; build values with a struct literal. |
+
+## Enums
+
+```ts
+enum Status { Created, Paid, Shipped, Cancelled }
+
+@instance status: Status;
+
+@constructor
+init(): void { this.status = Status.Created; }
+
+pay(): void {
+  if (this.status != Status.Created) throw Error.WrongStatus;
+  this.status = Status.Paid;
+}
+```
+
+- Declared with a plain `enum` (no decorator) and plain variant names. `@error enum Error` is the
+  separate error enum and still requires integer values.
+- A variant is referenced as `Enum.Variant` and compiles to `Enum::Variant`. `==` and `!=` compare
+  two values of the same enum. Compare only enums of the same type; anything else is `TSB003`.
+- Emitted as `#[contracttype] #[derive(Clone, Debug, Eq, PartialEq)] pub enum Status { ... }`.
+  Enums can be state fields (`@instance`, `@persistent`, `@temporary`), parameters, return types,
+  struct fields, `Map` values and event fields; `Map` keys must stay scalar (`TSB007`).
+- Enum state has no default value: reading an unset entry traps, so a `@constructor` must assign it.
+- The generated Rust tests default an enum argument to its first variant and use the last variant
+  as the distinct constructor argument.
 
 ## Structs
 
@@ -106,6 +135,33 @@ returns still extend it. Persistent and temporary entries are extended only when
   `who.requireAuth()` itself. The compiler warns (`TSB100`) when a state-writing method that takes
   an `Address` never calls it.
 
+## Enums
+
+```ts
+enum Status { Created, Paid, Shipped, Cancelled }
+
+@instance status: Status;
+
+@constructor
+init(): void { this.status = Status.Created; }
+
+pay(): void {
+  if (this.status != Status.Created) throw Error.WrongStatus;
+  this.status = Status.Paid;
+}
+```
+
+- Declared with a plain `enum` (no decorator) and plain variant names. `@error enum Error` is the
+  separate error enum and still requires integer values.
+- A variant is referenced as `Enum.Variant` and compiles to `Enum::Variant`. `==` and `!=` compare
+  two values of the same enum. Compare only enums of the same type; anything else is `TSB003`.
+- Emitted as `#[contracttype] #[derive(Clone, Debug, Eq, PartialEq)] pub enum Status { ... }`.
+  Enums can be state fields (`@instance`, `@persistent`, `@temporary`), parameters, return types,
+  struct fields, `Map` values and event fields; `Map` keys must stay scalar (`TSB007`).
+- Enum state has no default value: reading an unset entry traps, so a `@constructor` must assign it.
+- The generated Rust tests default an enum argument to its first variant and use the last variant
+  as the distinct constructor argument.
+
 ## Structs
 
 ```ts
@@ -143,7 +199,8 @@ with a known struct type.
 ## Expressions
 
 Allowed: integer and boolean literals, identifiers, `this.<field>`, struct field reads
-`value.<field>`, struct literals with a known type, calls to the builtins below,
+`value.<field>`, enum variant references `Status.Paid`, struct literals with a known type, calls to
+the builtins below,
 `this.<map>.<get|set|has>`, `addr.requireAuth()`, arithmetic `+ - * / %`, comparisons
 `< <= > >= === !== == !=`, logical `&& ||`, unary `! -`, and `??` on `Map.get` results.
 
@@ -188,7 +245,7 @@ Format: `file:line:col TSB### message`.
 | Code | Meaning |
 |---|---|
 | TSB001 | Unsupported syntax or construct |
-| TSB002 | Unknown type, field, function or identifier, or a recursive struct cycle |
+| TSB002 | Unknown type, field, variant, function or identifier, a reserved enum name, or a recursive struct cycle |
 | TSB003 | Numeric rule broken (floats, literal suffix/type mismatch, out of range), type mismatch (including struct literal fields), or a non-void method that can fall through |
 | TSB004 | Missing type annotation (parameter, method return, local) |
 | TSB005 | Identifier longer than 30 characters |
@@ -204,6 +261,7 @@ Format: `file:line:col TSB### message`.
 | TSB015 | Duplicate name (type, field, method, parameter, local, variant) |
 | TSB016 | Invalid `@error` value (missing, zero, duplicate, non-integer) |
 | TSB017 | Struct literal problem (missing field, unknown field, duplicate field) |
+| TSB018 | User enum problem (empty enum, or a variant written with a value) |
 | TSB100 | Warning: state-writing method with an `Address` parameter never calls `requireAuth()` |
 
 ## Examples
@@ -213,6 +271,8 @@ Format: `file:line:col TSB### message`.
 - `examples/escrow/escrow.ts` — `tokenTransfer` cross-contract call, deadline (`now()`), `refund`.
 - `examples/registry/registry.ts` — structs in a `Map` (field reads and literals), `Map.has`,
   `while`, `else if`, `@temporary` state and events.
+- `examples/order/order.ts` — a user `enum Status` as state, struct field, event field and return
+  type; `==`/`!=` on enums driving the state machine.
 
 ## CLI
 

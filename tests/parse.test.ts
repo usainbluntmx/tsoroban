@@ -178,7 +178,8 @@ describe("parse: rejections (TSB001 / TSB004 / TSB006 / TSB010)", () => {
     ["static method", "@contract\nexport class C { static f(): void { } }", "TSB001"],
     ["private method", "@contract\nexport class C { private f(): void { } }", "TSB001"],
     ["type alias", "type Amount = i128;\n@contract\nexport class C {}", "TSB001"],
-    ["enum without @error", "enum Color { Red = 1 }\n@contract\nexport class C {}", "TSB001"],
+    ["enum variant with a value", "enum Color { Red = 1 }\n@contract\nexport class C {}", "TSB018"],
+    ["enum with an unsupported decorator", "@status enum Color { Red }\n@contract\nexport class C {}", "TSB001"],
     ["interface without event is a struct but method members are rejected", "@contract\nexport class C {}\ninterface S { f(): void }", "TSB001"],
     ["throw of something that is not Error.X", "@contract\nexport class C { f(): void { throw 1; } }", "TSB006"],
   ];

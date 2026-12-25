@@ -9,7 +9,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/tsoroban-target}"
 
 npm run build >/dev/null
 
-for example in counter token escrow registry; do
+for example in counter token escrow registry order; do
   echo "== $example (rust tests)"
   node dist/src/cli.js test "examples/$example/$example.ts" --out "$OUT"
 done

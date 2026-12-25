@@ -3,6 +3,7 @@ import type { Diagnostic, Severity } from "../diagnostics.js";
 import type {
   AssignTarget,
   ContractDecl,
+  EnumVariantDecl,
   ErrorEnumDecl,
   EventDecl,
   Expr,
@@ -14,6 +15,7 @@ import type {
   Stmt,
   StructDecl,
   SubsetAST,
+  UserEnumDecl,
   VariantDecl,
 } from "./ast.js";
 import type { Durability } from "./types.js";
@@ -433,6 +435,27 @@ export function parse(source: string, file: string): ParseResult {
     return fields;
   }
 
+  function parseUserEnum(node: ts.EnumDeclaration, at: Position): UserEnumDecl | undefined {
+    if (!ts.isIdentifier(node.name)) {
+      return err("TSB001", at, "enum names must be identifiers");
+    }
+    const variants: EnumVariantDecl[] = [];
+    for (const member of node.members) {
+      if (!ts.isIdentifier(member.name)) {
+        return err("TSB001", pos(member), "enum member names must be identifiers");
+      }
+      if (member.initializer) {
+        return err(
+          "TSB018",
+          pos(member.initializer),
+          "user enum variants cannot have values; write plain names",
+        );
+      }
+      variants.push({ name: member.name.text, ...pos(member) });
+    }
+    return { kind: "enum", name: node.name.text, variants, ...at };
+  }
+
   function parseErrorEnum(node: ts.EnumDeclaration, at: Position): ErrorEnumDecl | undefined {
     if (!ts.isIdentifier(node.name)) {
       return err("TSB001", at, "enum names must be identifiers");
@@ -617,7 +640,7 @@ export function parse(source: string, file: string): ParseResult {
 
   // ---------- top level ----------
 
-  const ast: SubsetAST = { file, errorEnums: [], structs: [], events: [] };
+  const ast: SubsetAST = { file, errorEnums: [], enums: [], structs: [], events: [] };
 
   for (const statement of sourceFile.statements) {
     const at = pos(statement);
@@ -627,8 +650,13 @@ export function parse(source: string, file: string): ParseResult {
     }
     if (ts.isEnumDeclaration(statement)) {
       const decorators = decoratorsOf(statement);
+      if (decorators.names.length === 0) {
+        const parsed = parseUserEnum(statement, at);
+        if (parsed) ast.enums.push(parsed);
+        continue;
+      }
       if (!decorators.names.includes("error")) {
-        err("TSB001", at, "an enum must be decorated with @error");
+        err("TSB001", at, "only '@error' is allowed on an enum");
         continue;
       }
       if (decorators.names.length !== 1) {

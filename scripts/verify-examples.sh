@@ -10,7 +10,7 @@ MAX_WASM_BYTES=131072
 npm run build >/dev/null
 rm -rf "$OUT"
 
-for example in counter token escrow registry; do
+for example in counter token escrow registry order; do
   echo "== $example"
   node dist/src/cli.js build "examples/$example/$example.ts" --out "$OUT"
   wasm="$OUT/$example/$example.wasm"

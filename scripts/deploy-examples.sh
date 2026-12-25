@@ -87,4 +87,26 @@ TOTAL=$(invoke tso-registry -- count 2>/dev/null | tail -1 | tr -d '"')
 echo "registry count: $TOTAL"
 test "$TOTAL" = "1"
 
-echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID"
+echo "== order"
+ORDER_ID=$(deploy examples/order/order.ts tso-order --buyer "$DEPLOYER_ADDR")
+echo "order: $ORDER_ID"
+STATUS=$(invoke tso-order -- statusOf 2>/dev/null | tail -1 | tr -d '"')
+echo "order status after deploy: $STATUS"
+test "$STATUS" = "Created"
+invoke tso-order --send=yes -- addLine --index 1 --sku 42 --qty 5 >/dev/null
+TOTAL=$(invoke tso-order -- totalQty 2>/dev/null | tail -1 | tr -d '"')
+echo "order total: $TOTAL"
+test "$TOTAL" = "5"
+invoke tso-order --send=yes -- pay >/dev/null
+STATUS=$(invoke tso-order -- statusOf 2>/dev/null | tail -1 | tr -d '"')
+echo "order status after pay: $STATUS"
+test "$STATUS" = "Paid"
+invoke tso-order --send=yes -- ship >/dev/null
+STATUS=$(invoke tso-order -- statusOf 2>/dev/null | tail -1 | tr -d '"')
+echo "order status after ship: $STATUS"
+test "$STATUS" = "Shipped"
+LINE_STATUS=$(invoke tso-order -- lineStatus --index 1 2>/dev/null | tail -1 | tr -d '"')
+echo "order line status: $LINE_STATUS"
+test "$LINE_STATUS" = "Created"
+
+echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID"

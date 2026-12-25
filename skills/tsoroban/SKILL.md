@@ -19,7 +19,7 @@ If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx tsoroban mcp`)
 | Tool | Purpose |
 |---|---|
 | `tsoroban_language` | Read the accepted subset, emitted Rust and every `TSB###` diagnostic. **Call first.** |
-| `tsoroban_examples` | List examples (`counter`, `token`, `escrow`, `registry`) or get one source |
+| `tsoroban_examples` | List examples (`counter`, `token`, `escrow`, `registry`, `order`) or get one source |
 | `tsoroban_check` | Validate `code` or `file`; returns `{ ok, diagnostics }` |
 | `tsoroban_build` | Emit Rust + `stellar contract build`; returns wasm path, size, sha256 |
 | `tsoroban_test` | Generate the Rust host tests and run `cargo test` (constructor state + one smoke call per function) |
@@ -87,7 +87,9 @@ export class Vault {
 
 - **Types:** `u32` (plain literals `42`), `u64`/`i64`/`i128` (bigint literals `42n`), `bool`,
   `Address`, `Symbol`, `string`, `Map<K, V>` (only as `@persistent` state, scalar key), structs
-  (`interface`). No floating point, no string literals, no generics beyond `Map`.
+  (`interface`), and user enums (`enum Status { Created, Paid }`, unit variants only, values
+  referenced as `Status.Paid`, `==`/`!=` allowed). No floating point, no string literals, no
+  generics beyond `Map`.
 - **State:** `@instance`, `@persistent`, `@temporary` decorators on class fields. `Map` is read with
   `.get(k)` (always unwrap with `?? default`), written with `.set(k, v)`, checked with `.has(k)`.
 - **Auth:** explicit `who.requireAuth()` (works on `Address` values and `contractAddress()`). The
@@ -118,6 +120,7 @@ export class Vault {
 - `TSB012` emit mismatch · `TSB013` throw/requireAuth in a `@constructor`
 - `TSB014` state read in a `@constructor` · `TSB015` duplicate name
 - `TSB016` invalid `@error` value · `TSB017` struct literal field missing/unknown/duplicate
+- `TSB018` user enum problem (empty enum, variant with a value)
 - `TSB100` warning: state-writing method with an Address never calls `requireAuth()`
 
 ## Safety rules

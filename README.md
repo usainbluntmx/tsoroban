@@ -62,9 +62,9 @@ Other ways to run it:
 ```bash
 npm run demo                  # releases the open escrow below with the local `dev` identity
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
-bash scripts/verify-examples.sh   # compiles the four examples and checks the wasm artifacts
-bash scripts/deploy-examples.sh   # deploys the four examples to testnet and smoke tests them
-bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the four examples
+bash scripts/verify-examples.sh   # compiles the five examples and checks the wasm artifacts
+bash scripts/deploy-examples.sh   # deploys the five examples to testnet and smoke tests them
+bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the five examples
 node dist/src/cli.js test examples/registry/registry.ts
 ```
 
@@ -109,6 +109,7 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 | Token | `examples/token/token.ts` | 3,254 B | `3c279114d7189ff4786b2db5f093114e526450ccb664165ea64f1a1ea2952cca` | `CB6T7R5HPAFFLCHLOP7NRNVZUCAB5JMI4AQHI5YH4O25N7LX3QGBQJUK` |
 | Escrow | `examples/escrow/escrow.ts` | 3,899 B | `5e5ecb7164a5a9970fa5d5cc7909fbe13d1b2b014476d91af1336812b2d14d1d` | `CBJWN5UFVVZMEANW5LSPDS3SZRAXLYYPGTHSDS62R5ZP3E4SDRTVQ2JQ` |
 | Registry | `examples/registry/registry.ts` | 3,791 B | `fbf316a50b0953175d351c5801b1cb44fce39cc36b49c9659d586ab8fe371fe8` | `CCOIYFPXMIV2GOGTPO4TLUVZN4SGLWUEGCMCVCSDZNS3MZG34SS2FT3P` |
+| Order | `examples/order/order.ts` | 4,418 B | `de76728e39a99fedea838b0be30713859547d2c99f4eb95e62647adc17194c6a` | `CD57WQ7E2S7OIQRQK6X34AQ23NXTJH4FYNQCDGRNOAQAZR5IY4DZQXKU` |
 
 The on-chain wasm hash matches the local sha256 for every row
 (`stellar contract info hash --contract-id <id> --network testnet`).
@@ -127,8 +128,9 @@ Transactions from the verified runs:
 The flows exercised on testnet: `mint` → `balance` → `transfer` (with `Error(Contract, #2)` on
 insufficient balance and `Error(Auth, InvalidAction)` without the owner's signature), `fund` →
 `release` on the escrow (`#4 TooEarly` before the deadline and `#3 AlreadyReleased` on a second
-release), and `register` → `has` → `bump` (while loop, struct field reads, `@temporary` write) →
-`scoreOf` → `count` on the registry.
+release), `register` → `has` → `bump` (while loop, struct field reads, `@temporary` write) →
+`scoreOf` → `count` on the registry, and `addLine` → `pay` → `ship` on the order (`statusOf`
+returns `Created` → `Paid` → `Shipped`, `lineStatus` returns the enum stored in the map).
 
 ## Demo
 
@@ -204,6 +206,9 @@ Honest list of what a judge will not find in this repository:
 
 - **Subset limits.** No floating point, no `for` loops, no `try/catch`, no `switch`, no string
   literals, no generics beyond `Map<K, V>`, no async, no `?.` or ternaries.
+- **Enums are unit variants only.** `enum Status { Created, Paid }` compiles to a `#[contracttype]`
+  Rust enum with `Clone, Debug, Eq, PartialEq`; there are no payload variants and no explicit variant
+  values. Enum state has no default, so the constructor must set it.
 - **Structs are read-only values.** Fields can be read (`profile.score`) and literal values built,
   but there is no `profile.score = x` and no per-field storage: a change rewrites the whole struct
   through `Map.set` or a state assignment.
@@ -213,9 +218,9 @@ Honest list of what a judge will not find in this repository:
 - **Generated Rust tests are structural smoke tests.** `tsoroban test` emits
   `constructor_registers_the_contract`, `constructor_stores_state` (asserting the storage entries
   the constructor wrote) and one `try_<fn>` smoke call per exported function, then runs them with
-  `cargo test` on the host (23 tests across the four examples). They prove deployability, constructor
-  storage and typed-client wiring; behaviour is still covered by the compiler suite (245 tests,
-  golden Rust files) and the on-chain runs above.
+  `cargo test` on the host (32 tests across the five examples). They prove deployability,
+  constructor storage and typed-client wiring; behaviour is still covered by the compiler suite
+  (267 tests, golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
 - **No editor/LSP plugin.** `src/runtime/tsoroban.d.ts` gives editor types for the subset only.
 - **Not published to npm yet.** The package is installable from the repository (`npm install -g .`,
@@ -248,7 +253,7 @@ src/
     server.ts       MCP server with the seven tools, registers them on an McpServer
     stdio.ts        tsoroban-mcp entry point (stdio transport)
 examples/
-  counter/counter.ts   token/token.ts   escrow/escrow.ts   registry/registry.ts
+  counter/counter.ts   token/token.ts   escrow/escrow.ts   registry/registry.ts   order/order.ts
 demo/
   index.ts          typed-client demo: reads balances, releases the escrow
   clients/          bindings generated from the deployed contract specs
@@ -268,15 +273,15 @@ scripts/
   render-demo-gif.py   renders docs/demo.gif from the transcript
 tests/
   *.test.ts         node:test suites, compiled alongside src
-  expected/*.rs     golden Rust output for the four examples
+  expected/*.rs     golden Rust output for the five examples
   expected/registry-tests.rs   golden generated Rust test module
 ```
 
 ## Roadmap
 
-1. **v0.1** — `check`, `build`, `deploy`, typed-client demo, structs with field reads and literals,
-   four deployed examples (done).
-2. Enums end to end with an example, cross-contract client bindings.
+1. **v0.1** — `check`, `build`, `test`, `deploy`, typed-client demo, structs, user enums,
+   generated Rust tests, five deployed examples (done).
+2. Cross-contract client bindings.
 3. Agent tooling: MCP server (`tsoroban mcp`) and skill (`skills/tsoroban`) (done); publish the
    package to npm and expand the tools.
 

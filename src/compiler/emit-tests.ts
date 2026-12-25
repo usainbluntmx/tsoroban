@@ -1,5 +1,5 @@
 import type { Stmt } from "./ast.js";
-import type { ContractIR, IRFunction, IRStateField, IRStruct } from "./ir.js";
+import type { ContractIR, IREnum, IRFunction, IRStateField, IRStruct } from "./ir.js";
 import { isScalar, rustType, type TypeRef } from "./types.js";
 
 /**
@@ -26,6 +26,7 @@ function snakeCase(name: string): string {
 
 class TestsEmitter {
   private readonly structs = new Map<string, IRStruct>();
+  private readonly enums = new Map<string, IREnum>();
   private readonly constructorFn: IRFunction | undefined;
   private readonly constructorAssignments = new Map<
     string,
@@ -36,6 +37,7 @@ class TestsEmitter {
 
   constructor(private readonly ir: ContractIR) {
     for (const struct of ir.structs) this.structs.set(struct.name, struct);
+    for (const decl of ir.enums) this.enums.set(decl.name, decl);
     this.constructorFn = ir.functions.find((fn) => fn.isConstructor);
     if (this.constructorFn) {
       for (const stmt of this.constructorFn.body) {
@@ -187,9 +189,18 @@ class TestsEmitter {
       case "Symbol":
         return "soroban_sdk::Symbol";
       default:
-        if (this.structs.has(name)) return `crate::${name}`;
+        if (this.structs.has(name) || this.enums.has(name)) return `crate::${name}`;
         return name;
     }
+  }
+
+  private enumVariant(type: TypeRef, position: "first" | "last"): string {
+    const decl = this.enums.get(type.name);
+    if (!decl || decl.variants.length === 0) {
+      throw new Error(`cannot build a value for enum '${type.name}'`);
+    }
+    const index = position === "first" ? 0 : decl.variants.length - 1;
+    return `crate::${decl.name}::${decl.variants[index] as string}`;
   }
 
   private structLiteral(type: TypeRef, fields: (field: TypeRef) => string): string {
@@ -218,6 +229,7 @@ class TestsEmitter {
       case "string":
         return 'soroban_sdk::String::from_str(&env, "s")';
       default:
+        if (this.enums.has(type.name)) return this.enumVariant(type, "first");
         return this.structLiteral(type, (fieldType) => this.defaultValue(fieldType));
     }
   }
@@ -242,6 +254,7 @@ class TestsEmitter {
       case "string":
         return `soroban_sdk::String::from_str(&env, "arg${index}")`;
       default:
+        if (this.enums.has(type.name)) return this.enumVariant(type, "last");
         return this.structLiteral(type, (fieldType) => this.defaultValue(fieldType));
     }
   }

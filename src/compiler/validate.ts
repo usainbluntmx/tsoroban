@@ -10,6 +10,7 @@ import type {
   Stmt,
   StructDecl,
   SubsetAST,
+  UserEnumDecl,
   VarDecl,
 } from "./ast.js";
 import {
@@ -70,6 +71,7 @@ export function validate(ast: SubsetAST): Diagnostic[] {
 
 class Validator {
   readonly diagnostics: Diagnostic[] = [];
+  private readonly enums = new Map<string, UserEnumDecl>();
   private readonly structs = new Map<string, StructDecl>();
   private readonly events = new Map<string, EventDecl>();
   private readonly fields = new Map<string, StateField>();
@@ -100,6 +102,7 @@ class Validator {
 
   run(): void {
     this.validateErrorEnums();
+    this.validateEnums();
     this.validateStructs();
     this.validateEvents();
     if (!this.ast.contract) {
@@ -209,9 +212,40 @@ class Validator {
   private isValueType(type: TypeRef): boolean {
     if (isScalar(type)) return true;
     if (type.name === "void") return true;
+    if (this.enums.has(type.name)) return true;
     if (this.structs.has(type.name)) return true;
     if (this.events.has(type.name)) return true;
     return false;
+  }
+
+  private validateEnums(): void {
+    for (const decl of this.ast.enums) {
+      this.nameLength(decl.name, decl, "type");
+      if (RESERVED_TYPES.has(decl.name) || decl.name === "Error") {
+        this.error("TSB002", decl, `'${decl.name}' is a reserved type name`);
+        continue;
+      }
+      if (this.enums.has(decl.name)) {
+        this.error("TSB015", decl, `duplicate type '${decl.name}'`);
+        continue;
+      }
+      this.enums.set(decl.name, decl);
+    }
+    for (const decl of this.ast.enums) {
+      if (this.enums.get(decl.name) !== decl) continue;
+      if (decl.variants.length === 0) {
+        this.error("TSB018", decl, `enum '${decl.name}' needs at least one variant`);
+        continue;
+      }
+      const seen = new Set<string>();
+      for (const variant of decl.variants) {
+        this.nameLength(variant.name, variant, "enum variant");
+        if (seen.has(variant.name)) {
+          this.error("TSB015", variant, `duplicate variant '${variant.name}'`);
+        }
+        seen.add(variant.name);
+      }
+    }
   }
 
   private validateStructs(): void {
@@ -222,7 +256,7 @@ class Validator {
         this.error("TSB002", struct, `'${struct.name}' is a reserved type name`);
         continue;
       }
-      if (allNames.has(struct.name)) {
+      if (allNames.has(struct.name) || this.enums.has(struct.name)) {
         this.error("TSB015", struct, `duplicate type '${struct.name}'`);
         continue;
       }
@@ -293,7 +327,11 @@ class Validator {
         this.error("TSB002", event, `'${event.name}' is a reserved type name`);
         continue;
       }
-      if (this.structs.has(event.name) || seenEvents.has(event.name)) {
+      if (
+        this.structs.has(event.name) ||
+        this.enums.has(event.name) ||
+        seenEvents.has(event.name)
+      ) {
         this.error("TSB015", event, `duplicate type '${event.name}'`);
         continue;
       }
@@ -319,7 +357,11 @@ class Validator {
 
   private validateContract(contract: ContractDecl): void {
     this.nameLength(contract.name, contract, "contract");
-    if (this.structs.has(contract.name) || this.events.has(contract.name)) {
+    if (
+      this.structs.has(contract.name) ||
+      this.events.has(contract.name) ||
+      this.enums.has(contract.name)
+    ) {
       this.error("TSB015", contract, `duplicate type '${contract.name}'`);
     }
 
@@ -726,6 +768,18 @@ class Validator {
     expr: Extract<Expr, { kind: "prop" }>,
     state: FnState,
   ): TypeRef | undefined {
+    if (expr.object.kind === "ident" && !state.locals.has(expr.object.name)) {
+      const enumDecl = this.enums.get(expr.object.name);
+      if (enumDecl) {
+        const variant = enumDecl.variants.find((candidate) => candidate.name === expr.name);
+        if (!variant) {
+          this.error("TSB002", expr, `enum '${enumDecl.name}' has no variant '${expr.name}'`);
+          return undefined;
+        }
+        expr.enumOf = enumDecl.name;
+        return { name: enumDecl.name, args: [] };
+      }
+    }
     const objectType = this.infer(expr.object, undefined, state);
     if (!objectType) return undefined;
     if (isOption(objectType)) {
@@ -1144,7 +1198,7 @@ class Validator {
       return { name: "bool", args: [] };
     }
     if (isEquality) {
-      if (!isScalar(left)) {
+      if (!isScalar(left) && !this.enums.has(left.name)) {
         this.error("TSB003", expr, `'${op}' cannot compare ${describe(left)} values`);
         return undefined;
       }
