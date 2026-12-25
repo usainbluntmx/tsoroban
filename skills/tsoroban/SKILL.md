@@ -1,0 +1,134 @@
+---
+name: tsoroban
+description: Use when writing Soroban contracts in TypeScript. Compiles a typed TS subset to auditable Rust.
+---
+
+# tsoroban — Soroban contracts in TypeScript
+
+`tsoroban` compiles a small, explicitly typed subset of TypeScript into Rust for Stellar Soroban
+(`soroban-sdk 30.1.0`, target `wasm32v1-none`). The deployed contract is a normal Soroban contract:
+same spec, same auth model, same storage semantics.
+
+Use it when the user wants a Stellar/Soroban contract written in TypeScript, or wants a Rust
+contract they can audit that started as TypeScript.
+
+## Tools
+
+If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx tsoroban mcp`), use its tools:
+
+| Tool | Purpose |
+|---|---|
+| `tsoroban_language` | Read the accepted subset, emitted Rust and every `TSB###` diagnostic. **Call first.** |
+| `tsoroban_examples` | List examples (`counter`, `token`, `escrow`, `registry`) or get one source |
+| `tsoroban_check` | Validate `code` or `file`; returns `{ ok, diagnostics }` |
+| `tsoroban_build` | Emit Rust + `stellar contract build`; returns wasm path, size, sha256 |
+| `tsoroban_deploy` | Build + `stellar contract deploy`; returns the contract id |
+| `tsoroban_invoke` | Call a deployed function; simulated read by default, `send: true` to submit |
+
+Without MCP, run the CLI: `tsoroban check <file.ts>`, `tsoroban build <file.ts> --out out`,
+`tsoroban deploy <file.ts> --network testnet --source <identity> --alias <name> -- <ctor args>`,
+`tsoroban build <file.ts> --print-rust`.
+
+## Workflow
+
+1. `tsoroban_language` (or read `docs/language.md`) — do not guess the subset.
+2. Pick the closest example with `tsoroban_examples` (`counter`, `token`, `escrow`, `registry`).
+3. Write the contract to a `.ts` file, then `tsoroban_check` until `ok` is true. Fix every
+   diagnostic by its code; do not work around the validator.
+4. `tsoroban_build` — read the generated Rust if the user wants an auditable review
+   (`includeRust: true`).
+5. `tsoroban_deploy` on `testnet` with an identity the user already has in their Stellar CLI
+   keystore (e.g. `dev`). Constructor arguments go in `ctorArgs` as CLI pairs
+   (`["--admin", "G...", "--decimals", "7"]`).
+6. Verify with `tsoroban_invoke` (simulated read first, then `send: true` to submit).
+
+## Language cheat sheet
+
+```ts
+@error
+export enum Error { InvalidAmount = 1, InsufficientBalance = 2 }
+
+interface Profile { owner: Address; score: u32; active: bool }
+
+@event
+export interface Transferred { from: Address; to: Address; amount: i128 }
+
+@contract
+export class Vault {
+  @instance admin: Address;
+  @temporary draft: u32;
+  @persistent balances: Map<Address, i128>;
+  @persistent profiles: Map<Address, Profile>;
+
+  @constructor
+  init(admin: Address): void { this.admin = admin; }
+
+  deposit(from: Address, amount: i128): void {
+    from.requireAuth();
+    if (amount <= 0n) throw Error.InvalidAmount;
+    const current: i128 = this.balances.get(from) ?? 0n;
+    this.balances.set(from, current + amount);
+    emit(Transferred, { from: from, to: contractAddress(), amount: amount });
+  }
+
+  score(owner: Address): u32 {
+    const fallback: Profile = { owner: owner, score: 0, active: false };
+    const profile: Profile = this.profiles.get(owner) ?? fallback;
+    if (!profile.active) {
+      return 0;
+    }
+    return profile.score;
+  }
+}
+```
+
+- **Types:** `u32` (plain literals `42`), `u64`/`i64`/`i128` (bigint literals `42n`), `bool`,
+  `Address`, `Symbol`, `string`, `Map<K, V>` (only as `@persistent` state, scalar key), structs
+  (`interface`). No floating point, no string literals, no generics beyond `Map`.
+- **State:** `@instance`, `@persistent`, `@temporary` decorators on class fields. `Map` is read with
+  `.get(k)` (always unwrap with `?? default`), written with `.set(k, v)`, checked with `.has(k)`.
+- **Auth:** explicit `who.requireAuth()` (works on `Address` values and `contractAddress()`). The
+  compiler warns `TSB100` when a state-writing method takes an `Address` and never calls it.
+- **Errors:** one `@error enum` named `Error` with explicit values from 1; `throw Error.X;` turns
+  the method into `Result<T, ContractError>`.
+- **Events:** `emit(Event, { field: value })`; every event field is required.
+- **Structs:** read fields with `value.field` (read-only, cloned); build literals only where the
+  struct type is known (`let x: T = { ... }`, `return { ... }`, `Map.set(k, { ... })`, `??`
+  default). There is no `value.field = x`; build a new value and `set` it.
+- **Control flow:** `if`/`else`, `else if`, `while`, `return`, `throw`. No `for`, `try`, `switch`,
+  `?.`, ternaries, arrow functions, imports.
+- **Builtins:** `emit`, `tokenTransfer(token, from, to, amount)`, `contractAddress()`, `now()`.
+- **Returns:** a non-void method must `return`/`throw` on every path. Inside a method that throws,
+  `return x;` emits `return Ok(x);`.
+- **Names:** every type, field, method, parameter and variable is at most 30 characters.
+
+## Diagnostics
+
+`file:line:col TSB### message`. One case per code; the fix belongs in the source, not the emitter.
+
+- `TSB001` unsupported syntax / construct · `TSB002` unknown type, field, function or identifier
+- `TSB003` numeric rule, type mismatch (incl. struct literal fields), or missing return path
+- `TSB004` missing type annotation · `TSB005` name longer than 30 chars
+- `TSB006` throw problem · `TSB007` Map misuse · `TSB008` requireAuth on a non-Address
+- `TSB009` unsupported expression/method call, field access on a non-struct, untyped literal
+- `TSB010` missing/duplicate `@contract` · `TSB011` optional value without `??`
+- `TSB012` emit mismatch · `TSB013` throw/requireAuth in a `@constructor`
+- `TSB014` state read in a `@constructor` · `TSB015` duplicate name
+- `TSB016` invalid `@error` value · `TSB017` struct literal field missing/unknown/duplicate
+- `TSB100` warning: state-writing method with an Address never calls `requireAuth()`
+
+## Safety rules
+
+- Never ask for, print or store secret keys or seed phrases. Deploy and send-invoke take a Stellar
+  CLI **identity alias** (`dev`, `alice`, ...) resolved from the user's local keystore; `file` paths
+  are read on the server machine only.
+- Default to `testnet`. `mainnet` spends real funds: confirm with the user before deploying or
+  sending a transaction there.
+- Do not release or refund a live escrow, or transfer tokens, unless the user asked for it. Use a
+  simulated `tsoroban_invoke` (no `send`) to inspect state.
+- Report what actually happened: contract ids, hashes and diagnostics come from tool output.
+
+## Prerequisites
+
+Node >= 20, Rust stable with `rustup target add wasm32v1-none`, Stellar CLI 30.x on `PATH`, and a
+funded testnet identity (`stellar keys generate dev --network testnet --fund`).

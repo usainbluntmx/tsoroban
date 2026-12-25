@@ -17,7 +17,7 @@ Requirements: Node >= 20, Rust stable with the `wasm32v1-none` target, Stellar C
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 211 tests, no network needed
+npm test                         # tsc + node:test, 232 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 bash scripts/verify-examples.sh  # builds the four examples with stellar contract build
@@ -30,6 +30,15 @@ otherwise falls back to read-only balances. `npm run demo -- --read-only` never 
 
 Environment variables are optional and documented in the README (`TOKEN_ID`, `ESCROW_ID`,
 `DEMO_SELLER`, `DEMO_SOURCE`, `DEMO_SECRET`, `RPC_URL`, `CARGO_TARGET_DIR`).
+
+## Agent interface
+
+- MCP server over stdio: `tsoroban mcp` or the `tsoroban-mcp` bin. Tools: `tsoroban_language`,
+  `tsoroban_examples`, `tsoroban_check`, `tsoroban_build`, `tsoroban_deploy`, `tsoroban_invoke`.
+  Handlers live in `src/mcp/tools.ts` (pure, unit tested) and `src/mcp/server.ts` (registration).
+- Skill: `skills/tsoroban/SKILL.md` (workflow + language cheat sheet). Repository index: `llms.txt`.
+- stdout is the MCP protocol: never `console.log` in `src/mcp/*`; write diagnostics to stderr.
+- MCP deploy/invoke take a Stellar CLI identity alias, never a secret; tests inject a fake runner.
 
 ## Rules for agents working here
 

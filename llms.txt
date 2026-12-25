@@ -1,0 +1,30 @@
+# tsoroban
+
+> Write Soroban smart contracts in TypeScript, deploy auditable Rust. The compiler emits standard
+> `soroban-sdk 30.1.0` Rust and builds the wasm with the official Stellar CLI.
+
+## Start here
+
+- [Language reference](docs/language.md): accepted TypeScript subset, emitted Rust, `TSB###` diagnostics
+- [AGENTS.md](AGENTS.md): commands, rules and status for AI agents and judges
+- [README.md](README.md): what it is, who it is for, how to run, verified testnet deployments
+- [skills/tsoroban/SKILL.md](skills/tsoroban/SKILL.md): an agent skill that teaches the workflow
+
+## Examples
+
+- [counter](examples/counter/counter.ts): `@instance` state
+- [token](examples/token/token.ts): `@persistent` Map, `@error` enum, events, `requireAuth`
+- [escrow](examples/escrow/escrow.ts): cross-contract `tokenTransfer`, deadline, refund
+- [registry](examples/registry/registry.ts): structs in a Map, `Map.has`, `while`, `@temporary`
+
+## Agent interface
+
+- MCP server over stdio: `tsoroban-mcp` or `npx tsoroban mcp`
+- Tools: `tsoroban_language`, `tsoroban_examples`, `tsoroban_check`, `tsoroban_build`,
+  `tsoroban_deploy`, `tsoroban_invoke`
+- CLI: `tsoroban check|build|deploy|mcp`
+
+## Links
+
+- Repository: https://github.com/usainbluntmx/tsoroban
+- Issues: https://github.com/usainbluntmx/tsoroban/issues

@@ -203,6 +203,7 @@ tsoroban check <file.ts>                       # validate, print diagnostics, "o
 tsoroban build <file.ts> [--out dir]           # emit Rust, build the wasm, print wasm path/size/sha256
 tsoroban deploy <file.ts> --network <net> --source <identity> [--alias name] [-- <ctor args>]
 tsoroban build <file.ts> --print-rust          # also print the generated Rust
+tsoroban mcp                                   # run the MCP server over stdio for AI agents
 ```
 
 Exit codes: `0` success, `1` diagnostics or tool failure (message on stderr), `2` usage error.

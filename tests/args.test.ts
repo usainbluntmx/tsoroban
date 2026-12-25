@@ -33,6 +33,17 @@ describe("parseArgs", () => {
     assert.match(usageError(["frobnicate"]), /unknown command 'frobnicate'/);
   });
 
+  it("accepts 'mcp' with no arguments", () => {
+    const parsed = parseArgs(["mcp"]);
+    assert.equal(parsed.action, "mcp");
+    assert.equal(parsed.file, undefined);
+  });
+
+  it("rejects arguments after 'mcp'", () => {
+    assert.match(usageError(["mcp", "extra"]), /'mcp' takes no arguments/);
+    assert.match(usageError(["mcp", "--out", "x"]), /'mcp' takes no arguments/);
+  });
+
   it("requires a file argument", () => {
     assert.match(usageError(["check"]), /'check' needs a <file\.ts> argument/);
     assert.match(usageError(["build"]), /'build' needs a <file\.ts> argument/);

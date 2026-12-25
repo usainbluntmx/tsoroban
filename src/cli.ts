@@ -20,6 +20,7 @@ Commands:
                                   --network <testnet|mainnet|futurenet|localnet>
                                   --source <identity>
                                   --alias <name>
+  mcp                             Run the MCP server over stdio (tools for AI agents)
 
 Options:
   --print-rust                    Print the generated Rust before building
@@ -140,6 +141,17 @@ export function main(argv: string[]): number {
       return runBuild(parsed.file as string, parsed.flags);
     case "deploy":
       return runDeploy(parsed.file as string, parsed.flags, parsed.passthrough);
+    case "mcp": {
+      void import("./mcp/server.js")
+        .then((module) => module.startStdioServer())
+        .catch((error: unknown) => {
+          console.error(
+            `tsoroban: mcp server failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          process.exitCode = 1;
+        });
+      return 0;
+    }
     default:
       console.error(
         `tsoroban: the '${parsed.action}' command is not implemented yet (day 2-4 of the build schedule)`,

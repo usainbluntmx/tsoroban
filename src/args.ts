@@ -1,4 +1,4 @@
-export const COMMANDS = ["check", "build", "deploy"] as const;
+export const COMMANDS = ["check", "build", "deploy", "mcp"] as const;
 
 export type Command = (typeof COMMANDS)[number];
 
@@ -49,6 +49,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   if (!isCommand(first)) {
     throw new UsageError(`unknown command '${first}'`);
+  }
+  if (first === "mcp") {
+    if (argv.length > 1) {
+      throw new UsageError("'mcp' takes no arguments; configure it as a stdio MCP server");
+    }
+    return { action: "mcp", flags, passthrough };
   }
 
   const command: Command = first;

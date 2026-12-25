@@ -157,6 +157,42 @@ fresh. `npm run demo` releases that open escrow; use `--read-only` to look witho
 [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) for the 3-minute video script (the demo video is
 optional for the hackathon) and [`demo/README.md`](demo/README.md) for the demo details.
 
+## Agent tooling (MCP server and skill)
+
+Coding agents can write, check, build, deploy and call contracts through a Model Context Protocol
+server over stdio. It ships with the package as `tsoroban-mcp` (`tsoroban mcp` starts the same
+server):
+
+```json
+{
+  "mcpServers": {
+    "tsoroban": { "command": "tsoroban-mcp" }
+  }
+}
+```
+
+Install it with `npm install -g .` from a clone (or `npm link`); without a global install use
+`{"command": "node", "args": ["/abs/path/to/tsoroban/dist/src/cli.js", "mcp"]}`.
+
+| Tool | What it does |
+|---|---|
+| `tsoroban_language` | Returns `docs/language.md`: the accepted subset, emitted Rust and diagnostics |
+| `tsoroban_examples` | Lists the examples or returns one example's TypeScript source |
+| `tsoroban_check` | Validates `code` or `file` → `{ ok, diagnostics }` |
+| `tsoroban_build` | Emits Rust, runs `stellar contract build` → wasm path, size, sha256 (and the Rust with `includeRust`) |
+| `tsoroban_deploy` | Builds and runs `stellar contract deploy` → contract id |
+| `tsoroban_invoke` | Runs `stellar contract invoke`; simulated read by default, `send: true` to submit |
+
+The server never receives secrets: deploy and send-invoke take a Stellar CLI **identity alias**
+(`dev`, `alice`, …) resolved from the local keystore, and `mainnet` spends real funds. Errors come
+back as MCP `isError` results with the compiler diagnostics or the CLI output. The stdio server is
+covered by `tests/mcp.test.ts` (tools list, `check`, `language`, `examples` over a real stdio
+client); during development it also deployed the counter and ran `increment` / `value` on testnet.
+
+[`skills/tsoroban/SKILL.md`](skills/tsoroban/SKILL.md) is an agent skill (Claude Code, Codex,
+Cursor, Hermes) with the workflow and the language cheat sheet, and [`llms.txt`](llms.txt) indexes
+the repository for agents.
+
 ## What is not done yet
 
 Honest list of what a judge will not find in this repository:
@@ -173,7 +209,8 @@ Honest list of what a judge will not find in this repository:
   golden Rust files for the four examples) and by the on-chain runs listed above.
 - **No mainnet deployment.** Everything is on testnet.
 - **No editor/LSP plugin.** `src/runtime/tsoroban.d.ts` gives editor types for the subset only.
-- **Agent tooling is not built.** The skill and MCP server are on the roadmap, not in the repo.
+- **Not published to npm yet.** The package is installable from the repository (`npm install -g .`,
+  `npm pack`), not from the npm registry; the MCP config therefore points at the local install.
 - **The 3-minute video is not recorded** (optional for submission). The GIF and transcript are real
   runs.
 
@@ -195,11 +232,18 @@ src/
     deploy.ts       runs `stellar contract deploy` and parses the contract id
   runtime/
     tsoroban.d.ts   ambient types for your editor (Address, Map, i128, builtins)
+  mcp/
+    tools.ts        MCP tool handlers (check, build, deploy, invoke, reference)
+    server.ts       MCP server with the six tools, registers them on an McpServer
+    stdio.ts        tsoroban-mcp entry point (stdio transport)
 examples/
   counter/counter.ts   token/token.ts   escrow/escrow.ts   registry/registry.ts
 demo/
   index.ts          typed-client demo: reads balances, releases the escrow
   clients/          bindings generated from the deployed contract specs
+skills/
+  tsoroban/SKILL.md agent skill: workflow, language cheat sheet, diagnostics, safety rules
+llms.txt            agent index of the repository
 docs/
   language.md       the accepted TypeScript subset, the Rust mapping, diagnostics
   DEMO_SCRIPT.md    the 3-minute video script
@@ -220,8 +264,8 @@ tests/
 1. **v0.1** — `check`, `build`, `deploy`, typed-client demo, structs with field reads and literals,
    four deployed examples (done).
 2. Enums end to end with an example, cross-contract client bindings, generated Rust tests.
-3. Agent tooling: a skill and an MCP server so coding agents can write, check and deploy contracts
-   in TypeScript.
+3. Agent tooling: MCP server (`tsoroban mcp`) and skill (`skills/tsoroban`) (done); publish the
+   package to npm and expand the tools.
 
 ## License
 

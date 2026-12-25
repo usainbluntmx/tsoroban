@@ -5,13 +5,16 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "tsoroban": "dist/src/cli.js"
+    "tsoroban": "dist/src/cli.js",
+    "tsoroban-mcp": "dist/src/mcp/stdio.js"
   },
   "files": [
     "dist",
     "examples",
+    "skills",
     "docs/language.md",
     "AGENTS.md",
+    "llms.txt",
     "LICENSE",
     "README.md"
   ],
@@ -33,7 +36,9 @@
     "compiler"
   ],
   "dependencies": {
-    "typescript": "^5.9.0"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "typescript": "^5.9.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0"
