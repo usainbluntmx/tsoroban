@@ -35,7 +35,12 @@ describe("validate: clean contracts", () => {
     assert.deepEqual(codesOf(source), []);
   });
 
-  for (const example of ["counter/counter.ts", "token/token.ts", "escrow/escrow.ts"]) {
+  for (const example of [
+    "counter/counter.ts",
+    "token/token.ts",
+    "escrow/escrow.ts",
+    "registry/registry.ts",
+  ]) {
     it(`accepts examples/${example}`, () => {
       const source = readFileSync(examplePath(example), "utf8");
       assert.deepEqual(codesOf(source, example), []);

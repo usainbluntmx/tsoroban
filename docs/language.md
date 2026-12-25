@@ -48,7 +48,33 @@ export class Token {
 | `Address` | Accounts (`G...`) and contracts (`C...`). `addr.requireAuth()` is the only auth primitive. |
 | `string`, `Symbol` | Soroban `String` and `Symbol` |
 | `Map<K, V>` | Only as a `@persistent` state field. One ledger entry per key. `K` must be scalar. Methods: `get(k)` (must be unwrapped with `??`), `set(k, v)`, `has(k)`. |
-| `interface` | `#[contracttype]` struct: fields may be scalar, struct, or `Address`. No recursion, no `Map`. |
+| `interface` | `#[contracttype]` struct: fields may be scalar, struct, or `Address`. No recursion, no `Map`. Read fields with `value.field`; build values with a struct literal. |
+
+## Structs
+
+```ts
+interface Profile { owner: Address; score: u32; active: bool }
+
+@persistent profiles: Map<Address, Profile>;
+
+me(owner: Address): u32 {
+  const fallback: Profile = { owner: owner, score: 0, active: false };
+  const current: Profile = this.profiles.get(owner) ?? fallback;
+  if (!current.active) return 0;
+  return current.score;
+}
+```
+
+- **Field reads** `value.field` work on any struct value: a local, a parameter, a `Map.get(...) ?? default`
+  result, or a struct state field (`this.box.count`). The emitter clones the field
+  (`(current).score.clone()`), so reading never moves the struct. Nested structs (`a.b.c`) work.
+- **Struct literals** `{ field: value, ... }` need a known struct type: a variable annotation,
+  a return type, a `Map.set` value, or a `??` default. Every field is required; extra, missing or
+  duplicate fields are `TSB017`, a wrong field type is `TSB003`.
+- Fields are read-only: there is no `value.field = x`. Build a new value and `Map.set` (or assign)
+  the whole struct, as the examples do.
+- A contract can pass a struct parameter, store it, read it back, return it, and emit its fields in
+  an event. Structs are stored as a single `#[contracttype]` value; there is no per-field storage.
 
 ## State
 
@@ -72,21 +98,52 @@ returns still extend it. Persistent and temporary entries are extended only when
 - Return types are explicit; use `void` when nothing is returned.
 - `@constructor` maps to `__constructor` and may only assign state from its parameters.
 - A method containing `throw` compiles to `Result<T, ContractError>` and `throw Error.X;` compiles
-  to `return Err(ContractError::X);`. A `void` method that can throw ends with `Ok(())`.
+  to `return Err(ContractError::X);`. Explicit `return value;` inside such a method compiles to
+  `return Ok(value);`, and a `void` method that can throw ends with `Ok(())`.
+- A non-`void` method must leave through `return` or `throw` on every path (the last statement is a
+  `return`/`throw`, or an `if`/`else` whose branches both do); otherwise `TSB003`.
 - `requireAuth()` is never inferred: if a method must authenticate a caller, it calls
   `who.requireAuth()` itself. The compiler warns (`TSB100`) when a state-writing method that takes
   an `Address` never calls it.
 
+## Structs
+
+```ts
+interface Profile { owner: Address; score: u32; active: bool }
+
+@persistent profiles: Map<Address, Profile>;
+
+me(owner: Address): u32 {
+  const fallback: Profile = { owner: owner, score: 0, active: false };
+  const current: Profile = this.profiles.get(owner) ?? fallback;
+  if (!current.active) return 0;
+  return current.score;
+}
+```
+
+- **Field reads** `value.field` work on any struct value: a local, a parameter, a `Map.get(...) ?? default`
+  result, or a struct state field (`this.box.count`). The emitter clones the field
+  (`(current).score.clone()`), so reading never moves the struct. Nested structs (`a.b.c`) work.
+- **Struct literals** `{ field: value, ... }` need a known struct type: a variable annotation,
+  a return type, a `Map.set` value, or a `??` default. Every field is required; extra, missing or
+  duplicate fields are `TSB017`, a wrong field type is `TSB003`.
+- Fields are read-only: there is no `value.field = x`. Build a new value and `Map.set` (or assign)
+  the whole struct, as the examples do.
+- A contract can pass a struct parameter, store it, read it back, return it, and emit its fields in
+  an event. Structs are stored as a single `#[contracttype]` value; there is no per-field storage.
+
 ## Statements
 
-Supported: `const`/`let` with a type annotation, assignments to state fields or locals, `if`/`else`,
-`while`, `return`, `throw`, and expression statements (calls). Not supported: `for`, `try`/`catch`,
-`switch`, `do`, `async`, closures, classes, `new`, template literals, spread, `?.`, ternaries,
-object literals outside `emit`.
+Supported: `const`/`let` with a type annotation, assignments to state fields or locals, `if`/`else`
+(including `else if`), `while`, `return`, `throw`, and expression statements (calls). Not supported:
+`for`, `try`/`catch`, `switch`, `do`, `async`, closures, classes, `new`, template literals, spread,
+`?.`, ternaries. Object literals are allowed only as `emit(...)` payloads or as struct literals
+with a known struct type.
 
 ## Expressions
 
-Allowed: integer and boolean literals, identifiers, `this.<field>`, calls to the builtins below,
+Allowed: integer and boolean literals, identifiers, `this.<field>`, struct field reads
+`value.<field>`, struct literals with a known type, calls to the builtins below,
 `this.<map>.<get|set|has>`, `addr.requireAuth()`, arithmetic `+ - * / %`, comparisons
 `< <= > >= === !== == !=`, logical `&& ||`, unary `! -`, and `??` on `Map.get` results.
 
@@ -114,13 +171,13 @@ Format: `file:line:col TSB### message`.
 |---|---|
 | TSB001 | Unsupported syntax or construct |
 | TSB002 | Unknown type, field, function or identifier |
-| TSB003 | Numeric rule broken (floats, literal suffix/type mismatch, out of range, type mismatch) |
+| TSB003 | Numeric rule broken (floats, literal suffix/type mismatch, out of range), type mismatch (including struct literal fields), or a non-void method that can fall through |
 | TSB004 | Missing type annotation (parameter, method return, local) |
 | TSB005 | Identifier longer than 30 characters |
 | TSB006 | `throw` problem (unknown variant, missing `@error` enum, enum not named `Error`) |
 | TSB007 | `Map` misuse (wrong durability, non-scalar key, arity, Map in a parameter/struct/event) |
 | TSB008 | `requireAuth()` on a non-`Address` |
-| TSB009 | Unsupported statement/expression/method call |
+| TSB009 | Unsupported statement/expression/method call, field access on a non-struct, or an object literal with no known struct type |
 | TSB010 | Missing or duplicate `@contract` class |
 | TSB011 | Optional value used without `??` (or `??` applied to a non-optional) |
 | TSB012 | `emit` mismatch (unknown event, missing/extra/duplicate field, wrong field type) |
@@ -128,7 +185,16 @@ Format: `file:line:col TSB### message`.
 | TSB014 | State read inside a `@constructor` |
 | TSB015 | Duplicate name (type, field, method, parameter, local, variant) |
 | TSB016 | Invalid `@error` value (missing, zero, duplicate, non-integer) |
+| TSB017 | Struct literal problem (missing field, unknown field, duplicate field) |
 | TSB100 | Warning: state-writing method with an `Address` parameter never calls `requireAuth()` |
+
+## Examples
+
+- `examples/counter/counter.ts` — `@instance` state, one `increment`.
+- `examples/token/token.ts` — `@persistent` balances `Map`, an `@error` enum, `emit`, `requireAuth`.
+- `examples/escrow/escrow.ts` — `tokenTransfer` cross-contract call, deadline (`now()`), `refund`.
+- `examples/registry/registry.ts` — structs in a `Map` (field reads and literals), `Map.has`,
+  `while`, `else if`, `@temporary` state and events.
 
 ## CLI
 

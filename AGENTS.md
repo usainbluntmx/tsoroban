@@ -17,10 +17,10 @@ Requirements: Node >= 20, Rust stable with the `wasm32v1-none` target, Stellar C
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 188 tests, no network needed
+npm test                         # tsc + node:test, 211 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
-bash scripts/verify-examples.sh  # builds the three examples with stellar contract build
+bash scripts/verify-examples.sh  # builds the four examples with stellar contract build
 bash scripts/demo-fresh.sh       # self-contained: own keys, deploys, funds, releases (~40 s)
 ```
 
@@ -36,16 +36,18 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - Do not put secrets, seed phrases or secret keys in the repository or in command lines. The demo
   reads keys from the Stellar CLI keystore (`~/.config/stellar/identity/*.toml`) or `DEMO_SECRET`.
 - `src/compiler/ir.ts` is the boundary: the emitter reads the IR, never the TypeScript AST.
-- Diagnostics are part of the contract: codes `TSB001`–`TSB016` and `TSB100` have tests in
-  `tests/validate.test.ts`; do not reuse a code for a different meaning.
+- Diagnostics are part of the contract: codes `TSB001`–`TSB017` and `TSB100` have tests in
+  `tests/validate.test.ts` and `tests/structs.test.ts`; do not reuse a code for a different meaning.
 - Golden Rust output lives in `tests/expected/*.rs`; after an intentional emitter change, regenerate
-  it with `node -e` or by running the tests and updating the three files deliberately.
+  it with `node -e` or by running the tests and updating the four files deliberately.
 - New language features need: parser support, validator rules with a stable code, IR, emitter,
   at least one positive and one negative test, and an example that builds.
+- Struct literals carry their resolved type on the AST node (`ObjectExpr.structName`, set by the
+  validator, read by the emitter). Keep that boundary: the emitter never re-infers types.
 - `npm test` and `bash scripts/verify-examples.sh` must stay green before any commit.
 
 ## Status
 
-See "What is not done yet" in the README. In short: no floating point, no generics, no
-cross-contract client bindings, no generated Rust tests, no mainnet deployment, no agent tooling
-yet. Testnet only.
+See "What is not done yet" in the README. In short: no floating point, no generics, struct fields
+are read-only, no cross-contract client bindings, no generated Rust tests, no mainnet deployment,
+no agent tooling yet. Testnet only.

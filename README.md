@@ -102,28 +102,30 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 
 | Contract | Source | Wasm | sha256 | Contract ID |
 |---|---|---|---|---|
-| Counter | `examples/counter/counter.ts` | 974 B | `9cc55c85b19ad073ae45f00082e93c7509a92808dbc43b4f8d076f370b23318e` | `CC5NLOABNJ6WCMHQSYETIVZETG4JH5ZL42BSYF2N4DZ3FIL2C6FQH5RQ` |
-| Token | `examples/token/token.ts` | 3,254 B | `3c279114d7189ff4786b2db5f093114e526450ccb664165ea64f1a1ea2952cca` | `CDZYJBQ7GAFG4IQBCOE2GM2ETCL4KUA6FBWY4Z5GHUSZTQIKRXHSYLN2` |
-| Escrow | `examples/escrow/escrow.ts` | 3,899 B | `5e5ecb7164a5a9970fa5d5cc7909fbe13d1b2b014476d91af1336812b2d14d1d` | `CDAVEWWMH3ZRTP2T2Z4IOMS5NPNQ4EGHWICMLTNEV2K43ED43J726JRL` |
+| Counter | `examples/counter/counter.ts` | 974 B | `9cc55c85b19ad073ae45f00082e93c7509a92808dbc43b4f8d076f370b23318e` | `CD7OUES5TKGJLKR2FFZ7XRJH4NZOLSDJFP2LIJ5GSAHKB7HZCATUMT4E` |
+| Token | `examples/token/token.ts` | 3,254 B | `3c279114d7189ff4786b2db5f093114e526450ccb664165ea64f1a1ea2952cca` | `CB6T7R5HPAFFLCHLOP7NRNVZUCAB5JMI4AQHI5YH4O25N7LX3QGBQJUK` |
+| Escrow | `examples/escrow/escrow.ts` | 3,899 B | `5e5ecb7164a5a9970fa5d5cc7909fbe13d1b2b014476d91af1336812b2d14d1d` | `CBJWN5UFVVZMEANW5LSPDS3SZRAXLYYPGTHSDS62R5ZP3E4SDRTVQ2JQ` |
+| Registry | `examples/registry/registry.ts` | 3,791 B | `fbf316a50b0953175d351c5801b1cb44fce39cc36b49c9659d586ab8fe371fe8` | `CCOIYFPXMIV2GOGTPO4TLUVZN4SGLWUEGCMCVCSDZNS3MZG34SS2FT3P` |
 
 The on-chain wasm hash matches the local sha256 for every row
 (`stellar contract info hash --contract-id <id> --network testnet`).
 
 An open escrow funded with 250,000 TSO (token above) is left for inspection:
-`CB4MLJFCD2AWODP2VTYKP34XV2A2M4U54WD5GSQNZPP7UGBAXZWYRYBG` (alias `tso-escrow-open`, buyer `dev`,
-seller `alice`, deadline one week after deployment).
+`CCDHGCAQLVTZ42US6ZJBWCXCUVW3FQWWSFTIM73C6YBYSAXKB473VBQM` (alias `tso-escrow-open`, buyer `dev`,
+seller `alice`, deadline one week after deployment, funded with the token above).
 
 Transactions from the verified runs:
 
 - escrow release (demo run): `d4da5af90b7b1372801560c4b5f428402d9fd45a249da307520822bd813dc886`
-- escrow fund and release (deploy script run): events on `CDAVEWWMH3ZRTP2T2Z4IOMS5NPNQ4EGHWICMLTNEV2K43ED43J726JRL`
+- registry register/bump (deploy script run): tx `efc0fa77a07f3b9d31244fdc71fd05dbc76fad55e02c3213942a71e227bce488`
 - self-contained judge demo run: token `CAYPZOHUEPFIFAVFRPL3UEDBSWC6OD4GXRYI6JIY6GOWP4T5YLU2NH5X`, release tx
   `c2793bfc7bcea8890b6538c5d571b0cd5ee5c77691c6a9360c585bfb4506895f`
 
 The flows exercised on testnet: `mint` → `balance` → `transfer` (with `Error(Contract, #2)` on
-insufficient balance and `Error(Auth, InvalidAction)` without the owner's signature), plus `fund` →
+insufficient balance and `Error(Auth, InvalidAction)` without the owner's signature), `fund` →
 `release` on the escrow (`#4 TooEarly` before the deadline and `#3 AlreadyReleased` on a second
-release).
+release), and `register` → `has` → `bump` (while loop, struct field reads, `@temporary` write) →
+`scoreOf` → `count` on the registry.
 
 ## Demo
 
@@ -148,9 +150,10 @@ balances after:
   seller   1250000 -> 1500000
 ```
 
-The GIF and [`docs/demo-transcript.txt`](docs/demo-transcript.txt) come from a real run against
-testnet escrow `CBFO6CNN2UYNRFG4DESJ6GNX3FMSI6CM6MV2CKJH75K675K7WBMTCNZ5` (released by that run);
-the escrow left open for inspection above is a fresh one. See
+The GIF and [`docs/demo-transcript.txt`](docs/demo-transcript.txt) come from a real run against an
+earlier token and escrow instance (token `CDZYJBQ7…LN2`, escrow `CBFO6CNN…TNZ5`, released by that
+run); the deployments listed above are the current ones, and the escrow left open for inspection is
+fresh. `npm run demo` releases that open escrow; use `--read-only` to look without sending. See
 [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) for the 3-minute video script (the demo video is
 optional for the hackathon) and [`demo/README.md`](demo/README.md) for the demo details.
 
@@ -158,14 +161,16 @@ optional for the hackathon) and [`demo/README.md`](demo/README.md) for the demo 
 
 Honest list of what a judge will not find in this repository:
 
-- **Subset limits.** No floating point, no `for` loops, no `try/catch`, no string literals, no
-  generics beyond `Map<K, V>`, no async. Structs (`interface`) are supported by the compiler and the
-  emitter but no example deploys one yet.
+- **Subset limits.** No floating point, no `for` loops, no `try/catch`, no `switch`, no string
+  literals, no generics beyond `Map<K, V>`, no async, no `?.` or ternaries.
+- **Structs are read-only values.** Fields can be read (`profile.score`) and literal values built,
+  but there is no `profile.score = x` and no per-field storage: a change rewrites the whole struct
+  through `Map.set` or a state assignment.
 - **No cross-contract client bindings.** Contracts can call a SEP-41 token through
   `tokenTransfer(...)` (the escrow does), but there is no generic generated client for arbitrary
   contracts.
-- **No generated Rust unit tests.** Behaviour is verified by the compiler test suite (188 tests,
-  golden Rust files) and by the on-chain runs listed above.
+- **No generated Rust unit tests.** Behaviour is verified by the compiler test suite (211 tests,
+  golden Rust files for the four examples) and by the on-chain runs listed above.
 - **No mainnet deployment.** Everything is on testnet.
 - **No editor/LSP plugin.** `src/runtime/tsoroban.d.ts` gives editor types for the subset only.
 - **Agent tooling is not built.** The skill and MCP server are on the roadmap, not in the repo.
@@ -191,7 +196,7 @@ src/
   runtime/
     tsoroban.d.ts   ambient types for your editor (Address, Map, i128, builtins)
 examples/
-  counter/counter.ts   token/token.ts   escrow/escrow.ts
+  counter/counter.ts   token/token.ts   escrow/escrow.ts   registry/registry.ts
 demo/
   index.ts          typed-client demo: reads balances, releases the escrow
   clients/          bindings generated from the deployed contract specs
@@ -207,13 +212,14 @@ scripts/
   render-demo-gif.py   renders docs/demo.gif from the transcript
 tests/
   *.test.ts         node:test suites, compiled alongside src
-  expected/*.rs     golden Rust output for the three examples
+  expected/*.rs     golden Rust output for the four examples
 ```
 
 ## Roadmap
 
-1. **v0.1** — `check`, `build`, `deploy`, typed-client demo (done).
-2. Structs and enums end to end with examples, cross-contract client bindings, generated Rust tests.
+1. **v0.1** — `check`, `build`, `deploy`, typed-client demo, structs with field reads and literals,
+   four deployed examples (done).
+2. Enums end to end with an example, cross-contract client bindings, generated Rust tests.
 3. Agent tooling: a skill and an MCP server so coding agents can write, check and deploy contracts
    in TypeScript.
 

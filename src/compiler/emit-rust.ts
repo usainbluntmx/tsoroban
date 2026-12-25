@@ -339,9 +339,12 @@ class Emitter {
       }
       case "return": {
         if (stmt.value) {
-          this.push(`${pad}return ${this.emitExpr(stmt.value)};`);
+          const value = this.emitExpr(stmt.value);
+          this.push(
+            `${pad}return ${this.currentFn?.returnsResult ? `Ok(${value})` : value};`,
+          );
         } else {
-          this.push(`${pad}return;`);
+          this.push(`${pad}return${this.currentFn?.returnsResult ? " Ok(())" : ""};`);
         }
         return;
       }
@@ -380,10 +383,10 @@ class Emitter {
       case "this":
         throw new Error("the validator rejects bare 'this'");
       case "prop": {
-        if (expr.object.kind !== "this") {
-          throw new Error("only this.<field> property access is supported");
+        if (expr.object.kind === "this") {
+          return this.emitStateRead(this.field(expr.name));
         }
-        return this.emitStateRead(this.field(expr.name));
+        return `(${this.emitExpr(expr.object)}).${expr.name}.clone()`;
       }
       case "call":
         return this.emitCall(expr);
@@ -402,8 +405,15 @@ class Emitter {
         if (operand.kind === "number") return `(-${operand.raw})`;
         return `(-${this.emitExpr(operand)})`;
       }
-      case "object":
-        throw new Error("object literals are only emitted inside emit(...)");
+      case "object": {
+        if (!expr.structName) {
+          throw new Error("object literal was not validated as a struct literal");
+        }
+        const fields = expr.props
+          .map((prop) => `${prop.name}: ${this.emitExpr(prop.value)}`)
+          .join(", ");
+        return `${expr.structName} { ${fields} }`;
+      }
       case "errorRef":
         throw new Error("unexpected error reference");
     }

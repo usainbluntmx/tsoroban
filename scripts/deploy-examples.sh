@@ -70,4 +70,21 @@ ESCROW_BALANCE=$(invoke tso-token -- balance --owner "$ESCROW_ID" 2>/dev/null | 
 echo "escrow token balance after release: $ESCROW_BALANCE"
 test "$ESCROW_BALANCE" = "0"
 
-echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID"
+echo "== registry"
+REGISTRY_ID=$(deploy examples/registry/registry.ts tso-registry --capacity 10)
+echo "registry: $REGISTRY_ID"
+invoke tso-registry --send=yes -- register --owner "$DEPLOYER_ADDR" --score 5 >/dev/null
+HAS=$(invoke tso-registry -- has --owner "$DEPLOYER_ADDR" 2>/dev/null | tail -1 | tr -d '"')
+echo "registry has deployer: $HAS"
+test "$HAS" = "true"
+BUMPED=$(invoke tso-registry --send=yes -- bump --owner "$DEPLOYER_ADDR" --by 3 2>/dev/null | tail -1 | tr -d '"')
+echo "registry bump result: $BUMPED"
+test "$BUMPED" = "8"
+SCORE=$(invoke tso-registry -- scoreOf --owner "$DEPLOYER_ADDR" 2>/dev/null | tail -1 | tr -d '"')
+echo "registry score: $SCORE"
+test "$SCORE" = "8"
+TOTAL=$(invoke tso-registry -- count 2>/dev/null | tail -1 | tr -d '"')
+echo "registry count: $TOTAL"
+test "$TOTAL" = "1"
+
+echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID"

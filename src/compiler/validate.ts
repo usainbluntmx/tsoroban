@@ -32,6 +32,17 @@ function optionOf(inner: TypeRef): TypeRef {
   return { name: OPTION, args: [inner] };
 }
 
+/** True when the last statement of the block always leaves the function. */
+function alwaysReturns(stmts: Stmt[]): boolean {
+  const last = stmts[stmts.length - 1];
+  if (!last) return false;
+  if (last.kind === "return" || last.kind === "throw") return true;
+  if (last.kind === "if" && last.else) {
+    return alwaysReturns(last.then) && alwaysReturns(last.else);
+  }
+  return false;
+}
+
 function isOption(type: TypeRef): boolean {
   return type.name === OPTION;
 }
@@ -391,6 +402,14 @@ class Validator {
 
     this.validateStmts(method.body, state);
 
+    if (method.returnType.name !== "void" && !alwaysReturns(method.body)) {
+      this.error(
+        "TSB003",
+        method,
+        `'${method.name}' returns ${describe(method.returnType)} but does not end every path with return or throw`,
+      );
+    }
+
     if (
       !method.isConstructor &&
       state.writesState &&
@@ -595,8 +614,7 @@ class Validator {
         return undefined;
       case "prop": {
         if (expr.object.kind !== "this") {
-          this.error("TSB009", expr, "only this.<field> property access is supported");
-          return undefined;
+          return this.inferFieldAccess(expr, state);
         }
         const field = this.fields.get(expr.name);
         if (!field) {
@@ -666,12 +684,93 @@ class Validator {
         return inner;
       }
       case "object":
-        this.error("TSB009", expr, "object literals are only allowed as the second argument of emit(...)");
-        return undefined;
+        return this.inferStructLiteral(expr, expected, state);
       case "errorRef":
         this.error("TSB006", expr, "unexpected error reference");
         return undefined;
     }
+  }
+
+  /** Reads a field from a struct value (anything other than `this.<stateField>`). */
+  private inferFieldAccess(
+    expr: Extract<Expr, { kind: "prop" }>,
+    state: FnState,
+  ): TypeRef | undefined {
+    const objectType = this.infer(expr.object, undefined, state);
+    if (!objectType) return undefined;
+    if (isOption(objectType)) {
+      this.error(
+        "TSB011",
+        expr,
+        `Map.get(...) returns an optional value; unwrap it with '?? <default>' before reading '.${expr.name}'`,
+      );
+      return undefined;
+    }
+    const struct = this.structs.get(objectType.name);
+    if (!struct) {
+      this.error(
+        "TSB009",
+        expr,
+        `'.${expr.name}' can only be read from a struct value, got ${describe(objectType)}`,
+      );
+      return undefined;
+    }
+    const field = struct.fields.find((candidate) => candidate.name === expr.name);
+    if (!field) {
+      this.error("TSB002", expr, `struct '${struct.name}' has no field '${expr.name}'`);
+      return undefined;
+    }
+    return field.type;
+  }
+
+  private inferStructLiteral(
+    expr: Extract<Expr, { kind: "object" }>,
+    expected: TypeRef | undefined,
+    state: FnState,
+  ): TypeRef | undefined {
+    if (!expected || !this.structs.has(expected.name)) {
+      this.error(
+        "TSB009",
+        expr,
+        "struct literals need a known struct type: annotate the variable, parameter or return type (object literals are also allowed in emit(...))",
+      );
+      return undefined;
+    }
+    const struct = this.structs.get(expected.name) as StructDecl;
+    const byName = new Map(struct.fields.map((field) => [field.name, field]));
+    const seen = new Set<string>();
+    for (const prop of expr.props) {
+      if (seen.has(prop.name)) {
+        this.error("TSB017", prop.value, `struct '${struct.name}': duplicate field '${prop.name}'`);
+        continue;
+      }
+      seen.add(prop.name);
+      const field = byName.get(prop.name);
+      if (!field) {
+        this.error("TSB017", prop.value, `struct '${struct.name}' has no field '${prop.name}'`);
+        continue;
+      }
+      const actual = this.infer(prop.value, field.type, state);
+      if (actual && !sameType(actual, field.type)) {
+        this.error(
+          "TSB003",
+          prop.value,
+          `struct '${struct.name}': field '${prop.name}' expects ${describe(field.type)}, got ${describe(actual)}`,
+        );
+      }
+    }
+    const missing = struct.fields
+      .filter((field) => !seen.has(field.name))
+      .map((field) => field.name);
+    if (missing.length > 0) {
+      this.error(
+        "TSB017",
+        expr,
+        `struct '${struct.name}' literal is missing field(s): ${missing.join(", ")}`,
+      );
+    }
+    expr.structName = struct.name;
+    return expected;
   }
 
   private inferNumber(

@@ -61,6 +61,8 @@ export interface UnaryExpr extends Position {
 export interface ObjectExpr extends Position {
   kind: "object";
   props: { name: string; value: Expr }[];
+  /** Set by the validator when the literal is a struct value; read by the emitter. */
+  structName?: string;
 }
 
 export interface ErrorRef extends Position {
