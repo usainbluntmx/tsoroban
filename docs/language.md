@@ -362,8 +362,13 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
     this.owner) throw ...`); the signer has a stored balance that is checked and debited for the
     same address, on the same path and before the payout (`this.bal.get(who) ?? 0n` compared
     with the amount, then `this.bal.set(who, ...)`; a debit inside one branch of an `if`, on
-    another key, or after the transfer does not count); or the signer is in a state `Map`
-    whitelist the path checks (`Map.has` or `Map.get(...) ?? false`). That
+    another key, or after the transfer does not count, and writing the balance back unchanged or
+    increased is not a debit; comparing with a remainder (`r = b - x; if (r < 0n) throw ...`) is
+    the same check. Vacuous comparisons do not count: `b >= 0n`, `b >= -x`, or `Map.has` on a
+    numeric `Map`); or the signer is in a state `Map` whitelist the path checks (`Map.has` or
+    `Map.get(...) ?? false` on a `Map<Address, bool>`, a comparison stored in a boolean local, or
+    a whitelist search loop). A `@public` method that lets any caller overwrite a field other
+    methods trust for a payout gets an advisory `TSB101` (`// @allow TSB101: reason` opts out). That
     covers the normal vault/staking withdraw, an owner payout and a whitelisted claim. Everything
     else warns: signing a value that came from a parameter, a struct field, a `Vec` element or a
     `switch` binding; paying a parameter as the source; paying from a state field that holds
@@ -373,9 +378,12 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
     its first argument. `@public` does **not** silence it (like the `TSB100` own-funds case) and
     it blocks mainnet deploys and the MCP tools (`--allow-warnings` overrides).
   - `// @allow TSB103: reason` (or `TSB101`), alone on the line immediately above a method,
-    suppresses that warning for that method only; the reason is free text. Use it when a payout
-    is intentional and the heuristic cannot see the stored entitlement. `TSB100` cannot be
-    allowed this way and mentions inside other comments are ignored.
+    suppresses that warning for that method only; the reason is required (free text — it is what
+    an auditor reads). Use it when a payout is intentional and the heuristic cannot see the
+    stored entitlement. `TSB100` cannot be allowed this way. A comment that mentions `@allow`
+    without being a valid marker (missing reason, a blank line or another comment between it and
+    the method, `/* ... */`, a code other than `TSB101`/`TSB103`) is ignored and gets **TSB102**,
+    and so does an `@allow` whose method no longer has that warning.
   - `--deny-warnings` on `build`/`deploy` makes all warnings fatal; mainnet deploys and the MCP
     tools deny `TSB100`/`TSB103` by default (`deploy --allow-warnings` overrides).
 - **`switch` is not a JavaScript switch**: cases do not fall through, `break` is rejected
@@ -549,7 +557,7 @@ Format: `file:line:col TSB### message`.
 | TSB028 | `@view` method writes state, calls `tokenTransfer`, or calls a `@client` method not marked `// @view` |
 | TSB100 | Warning: missing or path-dependent `requireAuth()` (an early `return`, branch or loop can reach an effect without it; own funds include `@client` calls receiving `contractAddress()`/unknown origins) |
 | TSB101 | Warning (advisory): authorizes an `Address` parameter without a real guard against state and writes a scalar state field |
-| TSB102 | Warning: a `@client` method comment mentions `@view` but is not a valid marker (`// @view` / `// @view: ...` / `/** @view */` on the immediately preceding line); the method is a normal call |
+| TSB102 | Warning: a marker comment is not valid — a `@client` method comment mentions `@view` but is not a valid marker (`// @view` / `// @view: ...` / `/** @view */` on the immediately preceding line), or a contract method has an `// @allow TSB101|TSB103` that is misplaced, missing its reason, uses another code or is no longer needed; the comment is ignored |
 | TSB103 | Warning (security gate): sends the contract's own funds (`tokenTransfer`/non-view `@client` call from `contractAddress()`) after authorizing an address that no stored owner, guard, debited balance or whitelist vouched for on every path; not silenced by `@public` (a `// @allow TSB103: reason` above the method opts out), blocks mainnet and the MCP tools |
 
 ## Examples

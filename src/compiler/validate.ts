@@ -144,6 +144,8 @@ interface FlowContext {
   typeMayCarryAddress: (type: TypeRef) => boolean;
   /** True when `this.<field>` is a Map state field. */
   isMapField: (field: string) => boolean;
+  /** True when `this.<field>` is a Map whose values are numbers (balances, not a whitelist). */
+  isNumericMapField: (field: string) => boolean;
 }
 
 type ViolationReason = "before-auth" | "conditional";
@@ -169,6 +171,8 @@ interface FlowFlags {
   /** Own funds leave on an authorized path where no stored address vouched for the call. */
   payoutViolation: boolean;
   payoutParam?: string;
+  /** State fields written with caller data on a path where no stored address vouched for the call. */
+  openWrites: Set<string>;
   effectViolation: boolean;
   ownFundsViolation: boolean;
   ownTransfer: boolean;
@@ -190,6 +194,7 @@ const LOCAL_SAFE_METHODS = new Set(["requireAuth", "len", "isEmpty", "get", "pus
 
 function emptyFlags(): FlowFlags {
   return {
+    openWrites: new Set<string>(),
     payoutViolation: false,
     effectViolation: false,
     ownFundsViolation: false,
@@ -201,6 +206,7 @@ function emptyFlags(): FlowFlags {
 
 function addFlags(target: FlowFlags, ...sources: FlowFlags[]): void {
   for (const source of sources) {
+    for (const field of source.openWrites) target.openWrites.add(field);
     target.payoutViolation = target.payoutViolation || source.payoutViolation;
     if (target.payoutParam === undefined && source.payoutParam !== undefined) target.payoutParam = source.payoutParam;
     target.effectViolation = target.effectViolation || source.effectViolation;
@@ -225,6 +231,23 @@ function stateKey(state: FlowState): string {
   return `${state.authorized ? "1" : "0"}|c:${[...state.contractLocals].sort().join(",")}|m:${[...state.maybeLocals].sort().join(",")}|f:${[...state.facts].sort().join(",")}|d:${[...state.dirty].sort().join(",")}`;
 }
 
+/**
+ * Intersection, except for boolean flags: `when:ok=x` (ok being true proves x) also survives a path
+ * where ok is known to be false (`isfalse:ok`), because there it proves nothing wrong.
+ */
+function mergeFacts(a: Set<string>, b: Set<string>): Set<string> {
+  const merged = new Set<string>();
+  const keep = (from: Set<string>, other: Set<string>): void => {
+    for (const fact of from) {
+      if (other.has(fact)) merged.add(fact);
+      else if (fact.startsWith("when:") && other.has(`isfalse:${fact.slice(5, fact.indexOf("="))}`)) merged.add(fact);
+    }
+  };
+  keep(a, b);
+  keep(b, a);
+  return merged;
+}
+
 function mergeStates(...groups: FlowState[][]): FlowState[] {
   // At most two states: authorized and unauthorized, each with the union of contractAddress
   // locals reachable under that authorization. This keeps the analysis linear in method size
@@ -239,7 +262,7 @@ function mergeStates(...groups: FlowState[][]): FlowState[] {
         for (const name of state.contractLocals) existing.contractLocals.add(name);
         for (const name of state.maybeLocals) existing.maybeLocals.add(name);
         for (const name of state.dirty) existing.dirty.add(name);
-        for (const fact of [...existing.facts]) if (!state.facts.has(fact)) existing.facts.delete(fact);
+        existing.facts = mergeFacts(existing.facts, state.facts);
       }
     }
   }
@@ -471,6 +494,19 @@ function entitlementOf(expr: Expr, state: FlowState, ctx: FlowContext): Entitlem
   return { owner, map: callee.object.name, balance: expr.right.kind === "number" };
 }
 
+/** `balance - amount`, or a local holding it: what is left of a stored balance. */
+function remainderOf(expr: Expr, state: FlowState, ctx: FlowContext): Entitlement | undefined {
+  if (expr.kind === "ident") {
+    const name = expr.rustName ?? expr.name;
+    const owner = factValue(state, `rem:${name}=`);
+    const map = factValue(state, `remmap:${name}=`);
+    return owner === undefined || map === undefined ? undefined : { owner, map, balance: true };
+  }
+  if (expr.kind !== "binary" || expr.op !== "-") return undefined;
+  const entitlement = entitlementOf(expr.left, state, ctx);
+  return entitlement?.balance === true ? entitlement : undefined;
+}
+
 /** `ok:x` for a state comparison or a whitelist; `okbal:x=map` for a balance check (needs a debit). */
 function entitlementFact(entitlement: Entitlement): string {
   return entitlement.balance ? `okbal:${entitlement.owner}=${entitlement.map}` : `ok:${entitlement.owner}`;
@@ -496,16 +532,30 @@ function provenBy(test: Expr, outcome: boolean, state: FlowState, ctx: FlowConte
     }
     // balance >= amount (or the rejected balance < amount) entitles the owner of the balance.
     const op = outcome ? test.op : ({ "<": ">=", "<=": ">", ">": "<=", ">=": "<" } as Record<string, string>)[test.op];
-    const balance = op === ">=" || op === ">" ? test.left : op === "<=" || op === "<" ? test.right : undefined;
-    const entitlement = balance ? entitlementOf(balance, state, ctx) : undefined;
+    const onLeft = op === ">=" || op === ">";
+    const balance = onLeft ? test.left : op === "<=" || op === "<" ? test.right : undefined;
+    const limit = onLeft ? test.right : test.left;
+    const strict = op === ">" || op === "<";
+    const zero = limit.kind === "number" && Number(limit.raw) === 0;
+    // `balance >= 0` and `balance >= -x` hold for an empty balance: they prove nothing.
+    const vacuous = (zero && !strict) || (limit.kind === "unary" && limit.op === "-");
+    let entitlement = balance && !vacuous ? entitlementOf(balance, state, ctx) : undefined;
+    // `balance - amount >= 0`, directly or through a local, is the same check as `balance >= amount`.
+    if (entitlement === undefined && balance && zero) entitlement = remainderOf(balance, state, ctx);
     return entitlement === undefined ? none : new Set([entitlementFact(entitlement)]);
+  }
+  if (outcome && test.kind === "ident") {
+    const prefix = `when:${test.rustName ?? test.name}=`;
+    const proven = [...state.facts].filter((fact) => fact.startsWith(prefix)).map((fact) => `ok:${fact.slice(prefix.length)}`);
+    if (proven.length > 0) return new Set(proven);
   }
   if (outcome) {
     const entitlement = entitlementOf(test, state, ctx);
     if (entitlement !== undefined) return new Set([entitlementFact(entitlement)]);
     if (test.kind === "call" && test.callee.kind === "prop" && test.callee.name === "has" && test.callee.object.kind === "prop" && test.callee.object.object.kind === "this" && !state.dirty.has(test.callee.object.name)) {
       const key = test.args[0] ? factName(test.args[0], state) : undefined;
-      if (key !== undefined) return new Set([`ok:${key}`]);
+      // An entry in a Map of balances only says the address has one: it still needs the check and the debit.
+      if (key !== undefined && !ctx.isNumericMapField(test.callee.object.name)) return new Set([`ok:${key}`]);
     }
   }
   return none;
@@ -554,6 +604,19 @@ function bindLocal(next: FlowState, name: string, value: Expr | undefined, befor
     next.facts.add(`ent:${name}=${entitlement.owner}`);
     next.facts.add(`${entitlement.balance ? "entmap" : "entwl"}:${name}=${entitlement.map}`);
   }
+  const remainder = entitlement === undefined ? remainderOf(value, before, ctx) : undefined;
+  if (remainder !== undefined && !mentions(remainder.owner)) {
+    next.facts.add(`rem:${name}=${remainder.owner}`);
+    next.facts.add(`remmap:${name}=${remainder.map}`);
+  }
+  if (value.kind === "bool" && !value.value) next.facts.add(`isfalse:${name}`);
+  else {
+    // `ok = true` proves what this path already proved; `ok = who == this.owner` proves the comparison.
+    const proven = value.kind === "bool" ? before.facts : provenBy(value, true, before, ctx);
+    for (const fact of proven) {
+      if (fact.startsWith("ok:") && !mentions(fact.slice(3))) next.facts.add(`when:${name}=${fact.slice(3)}`);
+    }
+  }
   if (value.kind === "object") {
     for (const property of value.props) {
       const inner = factName(property.value, before);
@@ -588,10 +651,31 @@ function stateDebits(expr: Expr, state: FlowState, ctx: FlowContext): string[] {
       if (target.kind !== "prop" || target.object.kind !== "this" || !ctx.isMapField(target.name)) return;
       const key = node.args[0];
       const name = key ? factName(key, state) : undefined;
+      const value = node.args[1];
+      const sameBalance = (part: Expr): boolean => {
+        const entitlement = entitlementOf(part, state, ctx);
+        return entitlement !== undefined && entitlement.map === target.name && entitlement.owner === name;
+      };
+      // Writing the balance back unchanged, or increased, is not a debit.
+      if (value && (sameBalance(value) || (value.kind === "binary" && value.op === "+" && (sameBalance(value.left) || sameBalance(value.right))))) return;
       if (name !== undefined) debits.push(`debit:${target.name}=${name}`);
     },
   });
   return debits;
+}
+
+/** `v.push(x)` / `v.set(i, x)` on a local Vec: it no longer holds only stored values. */
+function dropMutatedLocals(expr: Expr, state: FlowState, before: FlowState): void {
+  walkExpr(expr, {
+    onExpr: (node) => {
+      if (node.kind !== "call" || node.callee.kind !== "prop" || node.callee.object.kind !== "ident") return;
+      if (node.callee.name !== "push" && node.callee.name !== "set") return;
+      const value = node.args[node.args.length - 1];
+      if (value && !comesFromState(value, before)) {
+        state.facts.delete(`state:${node.callee.object.rustName ?? node.callee.object.name}`);
+      }
+    },
+  });
 }
 
 function applyAuthFacts(expr: Expr, state: FlowState): void {
@@ -682,7 +766,11 @@ function applyExprEffects(
   const written = stateFieldsWritten(expr, ctx);
   const next = states.map((before) => {
     const state = cloneState(before);
-    for (const field of written) state.dirty.add(field);
+    for (const field of written) {
+      state.dirty.add(field);
+      if (!before.facts.has("trusted")) flags.openWrites.add(field);
+    }
+    dropMutatedLocals(expr, state, before);
     for (const debit of stateDebits(expr, before, ctx)) state.facts.add(debit);
     settleTrust(state);
     if (!auth) return state;
@@ -763,6 +851,7 @@ function loopResult(
           ownFundsViolation: bodyStates.ownFundsViolation || update.ownFundsViolation,
           ownTransfer: bodyStates.ownTransfer || update.ownTransfer,
           payoutViolation: bodyStates.payoutViolation || update.payoutViolation,
+          openWrites: new Set([...bodyStates.openWrites, ...update.openWrites]),
           reasons: new Set([...bodyStates.reasons, ...update.reasons]),
           fall: update.fall,
           breaks: bodyStates.breaks,
@@ -829,7 +918,10 @@ function analyzeStatement(
         const written = value.states.map((state) => {
           const next = cloneState(state);
           if (comesFromState(stmt.value, state)) next.dirty.delete(field);
-          else next.dirty.add(field);
+          else {
+            next.dirty.add(field);
+            if (!state.facts.has("trusted")) flags.openWrites.add(field);
+          }
           return next;
         });
         return { ...flags, fall: written, breaks: [], continues: [] };
@@ -1932,6 +2024,7 @@ class Validator {
     for (const method of contract.methods) {
       this.validateMethod(method);
     }
+    this.checkOpenVouchers();
   }
 
   /** True when the last statement of the block always leaves the function. */
@@ -2068,8 +2161,10 @@ class Validator {
           );
         }
       }
+      this.flows.push({ method, flow });
       const finding = authParamFinding(method, this.fields, flowCtx);
       const allows = (code: string): boolean => method.allowedWarnings?.includes(code) === true;
+      if (flow.payoutViolation && allows("TSB103")) this.noteAllowedWarning(method, "TSB103");
       if (flow.payoutViolation && !allows("TSB103")) {
         // Moving the contract's own funds after authorizing a caller-chosen address: like the TSB100
         // own-funds case, @public does not silence it and the mainnet/MCP gate blocks it.
@@ -2078,17 +2173,88 @@ class Validator {
           method,
           `'${method.name}' sends the contract's own funds to an address chosen by the caller: it authorizes ${flow.payoutParam ? `parameter '${flow.payoutParam}'` : "an address"} without comparing it with state on every path (anyone can pass their own address; compare it with a stored owner/admin address, e.g. if (${flow.payoutParam ?? "who"} != this.owner) throw ..., check and debit a balance stored for it, or authorize the stored address directly)`,
         );
-      } else if (finding && !finding.funds && method.isPublic !== true && !allows("TSB101")) {
-        this.warn(
-          "TSB101",
-          method,
-          `'${method.name}' writes global state after authorizing parameter '${finding.param}'; anyone can pass their own address (compare it with state or mark the method @public)`,
-        );
+      } else if (finding && !finding.funds && method.isPublic !== true) {
+        if (allows("TSB101")) this.noteAllowedWarning(method, "TSB101");
+        else {
+          this.warn(
+            "TSB101",
+            method,
+            `'${method.name}' writes global state after authorizing parameter '${finding.param}'; anyone can pass their own address (compare it with state or mark the method @public)`,
+          );
+        }
       }
     }
     if (!method.isConstructor && flowFlags !== undefined) {
       method.authRequired = state.hasRequireAuth && !flowFlags.unauthorizedExit;
     }
+  }
+
+  private readonly flows: { method: MethodDecl; flow: FlowFlags }[] = [];
+
+  /**
+   * A payout can trust `this.owner` only if nobody can overwrite it. Advisory (TSB101), also on
+   * @public methods: `@public setOwner(o) { o.requireAuth(); this.owner = o; }` hands the funds over.
+   */
+  private checkOpenVouchers(): void {
+    const vouchers = new Map<string, string>();
+    for (const { method, flow } of this.flows) {
+      if (!flow.ownTransfer) continue;
+      const collect = (expr: Expr | undefined): void => {
+        if (!expr) return;
+        walkExpr(expr, {
+          onExpr: (node) => {
+            if (node.kind !== "prop" || node.object.kind !== "this") return;
+            const field = this.fields.get(node.name);
+            if (field && !isMap(field.type) && !vouchers.has(node.name)) vouchers.set(node.name, method.name);
+          },
+        });
+      };
+      walkStatements(method.body, {
+        onStmt: (stmt) => {
+          if (stmt.kind === "var") collect(stmt.init);
+        },
+        onExpr: (expr) => {
+          if (expr.kind === "call" && expr.callee.kind === "prop" && expr.callee.name === "requireAuth") collect(expr.callee.object);
+          if (expr.kind === "binary" && ["==", "===", "!=", "!=="].includes(expr.op)) {
+            collect(expr.left);
+            collect(expr.right);
+          }
+        },
+      });
+    }
+    for (const { method, flow } of this.flows) {
+      const ctx = this.flowContext(method);
+      const open = [...flow.openWrites].find((name) => {
+        const field = this.fields.get(name);
+        return vouchers.has(name) && field !== undefined && ctx.typeMayCarryAddress(field.type);
+      });
+      if (open === undefined) continue;
+      if (method.allowedWarnings?.includes("TSB101")) {
+        this.noteAllowedWarning(method, "TSB101");
+        continue;
+      }
+      this.warn(
+        "TSB101",
+        method,
+        `'${method.name}' lets any caller overwrite 'this.${open}', and '${vouchers.get(open)}' pays the contract's own funds trusting it (authorize the stored address first, or put // @allow TSB101: reason above the method)`,
+      );
+    }
+    for (const { method } of this.flows) {
+      for (const code of method.allowedWarnings ?? []) {
+        if (this.allowedWarningUsed.has(`${method.name}:${code}`)) continue;
+        this.warn(
+          "TSB102",
+          method,
+          `// @allow ${code} above '${method.name}' is not needed: this method has no ${code} warning; remove it`,
+        );
+      }
+    }
+  }
+
+  private readonly allowedWarningUsed = new Set<string>();
+
+  private noteAllowedWarning(method: MethodDecl, code: string): void {
+    this.allowedWarningUsed.add(`${method.name}:${code}`);
   }
 
   private flowContext(method: MethodDecl): FlowContext {
@@ -2159,6 +2325,10 @@ class Validator {
       isMapField: (fieldName) => {
         const field = this.fields.get(fieldName);
         return field !== undefined && isMap(field.type);
+      },
+      isNumericMapField: (fieldName) => {
+        const field = this.fields.get(fieldName);
+        return field !== undefined && isMap(field.type) && ["u32", "i32", "u64", "i64", "u128", "i128"].includes(field.type.args[1]?.name ?? "");
       },
     };
   }

@@ -983,17 +983,42 @@ export function parse(source: string, file: string): ParseResult {
           continue;
         }
         // `// @allow TSB103: reason` (or TSB101) alone on the line immediately above the method
-        // suppresses that warning for this method only.
+        // suppresses that warning for this method only. The reason is required; a comment that
+        // mentions @allow without being a valid marker gets TSB102 instead of being ignored silently.
         const allowedWarnings: string[] = [];
         const methodLine0 = sourceFile.getLineAndCharacterOfPosition(member.getStart(sourceFile)).line;
         for (const range of ts.getLeadingCommentRanges(source, member.getFullStart()) ?? []) {
           const raw = source.slice(range.pos, range.end).trim();
-          const match = /^\/\/\s*@allow\s+(TSB10[13])(?::\s*\S.*)?$/.exec(raw);
-          if (!match) continue;
+          if (!/@allow\b/.test(raw)) continue;
           const endLine0 = sourceFile.getLineAndCharacterOfPosition(range.end).line;
           const lineStart = source.lastIndexOf("\n", range.pos - 1) + 1;
           const ownLine = source.slice(lineStart, range.pos).trim() === "";
-          if (ownLine && endLine0 === methodLine0 - 1) allowedWarnings.push(match[1] as string);
+          const match = /^\/\/\s*@allow\s+(TSB\d{3})(?::\s*(.*))?$/.exec(raw);
+          const code = match?.[1];
+          const reason = match?.[2]?.trim() ?? "";
+          if (code === "TSB101" || code === "TSB103") {
+            if (ownLine && endLine0 === methodLine0 - 1 && reason !== "") {
+              allowedWarnings.push(code);
+            } else if (!ownLine || endLine0 !== methodLine0 - 1) {
+              warn(
+                "TSB102",
+                memberAt,
+                `// @allow ${code} on '${member.name.text}' is ignored: put it alone on the line immediately above the method`,
+              );
+            } else {
+              warn(
+                "TSB102",
+                memberAt,
+                `// @allow ${code} on '${member.name.text}' is ignored: add the reason (// @allow ${code}: reason)`,
+              );
+            }
+          } else {
+            warn(
+              "TSB102",
+              memberAt,
+              `// @allow on '${member.name.text}' is ignored: use // @allow TSB101: reason or // @allow TSB103: reason (TSB100 cannot be allowed)`,
+            );
+          }
         }
         methods.push({
           name: member.name.text,

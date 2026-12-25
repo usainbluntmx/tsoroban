@@ -57,16 +57,34 @@ and what a reviewer still has to check. Read this before deploying, especially o
   address before the payout (`get(...) ?? 0` compared with the amount, then `Map.set(who, ...)`
   with the signer or an alias of it; the debit is tracked per path as a `debit:map=key` fact,
   so a debit inside one branch, on another key or after the transfer does not count), or when the
-  signer is in a state `Map` whitelist checked on the path (`has` or `get(...) ?? false`). Paths are merged by intersection of the facts they proved, so a
-  voucher that only holds on one branch does not count (`if (flag) { owner.requireAuth(); } else
-  { who.requireAuth(); }` warns). Signers reached through parameters, struct fields, `Vec`
-  elements, `switch` bindings or locals that alias them are tracked as the same name; locals that
-  hold `contractAddress()` lose the mark when reassigned to something else. The analysis does not
-  compare the amount sent with the amount checked and does not follow a state field that stores
-  the contract's own address. `TSB103` is not silenced by `@public`, ships in the same security
-  gate as `TSB100` (`denyAuthWarnings`: mainnet deploys and the MCP tools refuse it), and a single
-  method can opt out with `// @allow TSB103: reason` on the line immediately above it. Any new
-  warning must be classified explicitly in `build.ts` (`denyAuthWarnings` vs `denyWarnings`).
+  signer is in a state `Map` whitelist checked on the path (`has` or `get(...) ?? false`). Paths
+  are merged by intersection of the facts they proved, so a voucher that only holds on one branch
+  does not count (`if (flag) { owner.requireAuth(); } else { who.requireAuth(); }` warns). Signers
+  reached through parameters, struct fields, `Vec` elements, `switch` bindings or locals that
+  alias them are tracked as the same name; locals that hold `contractAddress()` lose the mark
+  when reassigned to something else, and a local `Vec` read from state loses the state mark when
+  `push`/`set` stores a value that does not come from state. Vacuous balance checks do not vouch:
+  `Map.has` on a numeric `Map` (it only says the address has an entry), `balance >= 0`,
+  `balance >= -x`, and writing the balance back unchanged or increased are not debits; comparing
+  with a remainder (`r = b - x; if (r < 0) throw`) is the same check as `b >= x`. A comparison
+  stored in a boolean local (`ok = who == this.owner; if (!ok) throw`) and a whitelist search loop
+  (`for (a of this.list) if (a == who) ok = true`) also vouch. `TSB103` is not silenced by
+  `@public`, ships in the same security gate as `TSB100` (`denyAuthWarnings`: mainnet deploys and
+  the MCP tools refuse it), and a single method can opt out with `// @allow TSB103: reason` on
+  the line immediately above it. Any new warning must be classified explicitly in `build.ts`
+  (`denyAuthWarnings` vs `denyWarnings`).
+- **TSB101 also warns about open vouchers.** If a method lets any caller overwrite a state field
+  (or the `Map` whitelist field) that another method trusts to authorize a payout — for example
+  `@public setOwner(o) { o.requireAuth(); this.owner = o; }` next to a payout that calls
+  `this.owner.requireAuth()` — the overwriting method gets an advisory `TSB101` even when it is
+  `@public`: `'g' lets any caller overwrite 'this.owner', and 'f' pays the contract's own funds
+  trusting it`. It does not block mainnet; opt out with `// @allow TSB101: reason`.
+- **Limits of the payout analysis.** It does not compare the amount sent with the amount checked
+  (`if (b < x)` then paying `y`), it does not count how many payouts run after a single debit (one
+  debit inside a loop that pays once per iteration still passes), and it cannot tell an
+  intentional open registry (`Map<Address, bool>` that any caller may add itself to) from a bug:
+  a `@public register()` that writes the caller into a whitelist used by a payout behaves like
+  `setOwner`. Review those flows by hand.
 - **TSB100 covers paths, not timing.** An effect that runs before `requireAuth()` on a path that
   later authenticates still warns, but `require_auth()` failing reverts the whole invocation; the
   warning is about mistakes (an early `return` that skips auth, or auth after the effect) and is
@@ -143,7 +161,7 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (639 tests, no network) |
+| Subset + typing diagnostics | `npm test` (658 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
@@ -155,7 +173,7 @@ and what a reviewer still has to check. Read this before deploying, especially o
 | Static behavior expectations are conservative | `npm test` (`tests/review-round7.test.ts`, `tests/review-round10.test.ts`) and `node scripts/behavior-fixtures-check.mjs` (CI, 12 host-abort/growing-loop/V5 fixtures) |
 | `??` fallback only runs when the value is missing | `npm test` (`tests/review-round10.test.ts`) and the differential fuzzer (non-leaf `??` fallbacks) |
 | Own funds paid without a stored voucher (TSB103) block the gate | `npm test` (`tests/review-round10.test.ts`, `tests/review-round12.test.ts`: 19 drain variants must warn, 8 legitimate payouts must stay clean, the vault withdraw passes the mainnet gate; `tests/review-round13.test.ts`: balance vouchers need a same-path debit for the signer before the payout) |
-| A per-method `// @allow TSB103: reason` opts one method out | `npm test` (`tests/review-round12.test.ts`) |
+| A per-method `// @allow TSB103: reason` opts one method out | `npm test` (`tests/review-round12.test.ts`, `tests/review-round14.test.ts`: the reason is required and an invalid or unused `@allow` gets TSB102) |
 | Generated auth tests catch removed auth | `node scripts/auth-mutation-check.mjs` (CI: strips `require_auth()` on a throwing and a no-throw contract, test must fail) |
 | On-chain hash == local sha256 | `stellar contract info hash --contract-id <id> --network testnet` |
 | Secrets scan | `gitleaks detect --no-banner --redact` |

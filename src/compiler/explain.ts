@@ -266,12 +266,13 @@ const CATALOG: DiagnosticHelp[] = [
   },
   {
     code: "TSB102",
-    title: "Warning: @view mentioned in a comment that is not a valid marker",
+    title: "Warning: a marker comment that is not valid",
     meaning:
-      "A @client interface method had a leading comment that mentions @view but is not a valid marker, so it is treated as a normal (non-view) client call. If the method is a read, put // @view or // @view: ... (or a single-line /** @view */) alone on the line immediately before it; otherwise remove the mention.",
+      "A marker comment was ignored. A @client interface method with a leading comment that mentions @view but is not a valid marker is treated as a normal (non-view) client call: if the method is a read, put // @view or // @view: ... (or a single-line /** @view */) alone on the line immediately before it. A contract method with // @allow TSB101|TSB103 that is misplaced (not alone on the line immediately above the method), missing its reason, names another code (TSB100 cannot be allowed), or is no longer needed (the method has no such warning) is also reported here and ignored.",
     hints: [
       "Put // @view (optionally followed by a description) on its own line directly above the client method.",
-      "A comment such as '// NOTE: transfer is NOT @view' does not mark the method; it is a normal call.",
+      "Write // @allow TSB101: reason or // @allow TSB103: reason alone on the line immediately above the method; the reason is required.",
+      "If the method no longer has that warning, delete the @allow comment.",
     ],
   },
   {
