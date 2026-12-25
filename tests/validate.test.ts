@@ -440,7 +440,7 @@ describe("validate: TSB100 warning", () => {
   it("warns when requireAuth only runs inside a branch", () => {
     const diagnostics = diagnosticsOf(
       contract(
-        "  @instance x: u32;\n  f(a: Address, bypass: bool): void { if (bypass) { this.x = 1; } else { a.requireAuth(); this.x = 1; } }",
+        "  @persistent m: Map<Address, u32>;\n  f(a: Address, bypass: bool): void { if (bypass) { this.m.set(a, 1); } else { a.requireAuth(); this.m.set(a, 1); } }",
       ),
     );
     assert.deepEqual(
@@ -454,7 +454,7 @@ describe("validate: TSB100 warning", () => {
     assert.deepEqual(
       diagnosticsOf(
         contract(
-          "  @instance x: u32;\n  f(a: Address, b: Address, early: bool): void { if (early) { a.requireAuth(); } else { b.requireAuth(); } this.x = 1; }",
+          "  @persistent m: Map<Address, u32>;\n  f(a: Address, b: Address, early: bool): void { if (early) { a.requireAuth(); } else { b.requireAuth(); } this.m.set(a, 1); }",
         ),
       ),
       [],
@@ -464,7 +464,7 @@ describe("validate: TSB100 warning", () => {
   it("does not warn when the method calls requireAuth at the top level", () => {
     assert.deepEqual(
       diagnosticsOf(
-        contract("  @instance x: u32;\n  f(a: Address): void { a.requireAuth(); this.x = 1; }"),
+        contract("  @persistent m: Map<Address, u32>;\n  f(a: Address): void { a.requireAuth(); this.m.set(a, 1); }"),
       ),
       [],
     );

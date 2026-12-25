@@ -864,7 +864,7 @@ export function parse(source: string, file: string): ParseResult {
         const decorators = decoratorsOf(member);
         const seenDecorators = new Set<string>();
         for (const name of decorators.names) {
-          if (name !== "constructor" && name !== "public") {
+          if (name !== "constructor" && name !== "public" && name !== "view") {
             err("TSB001", memberAt, `unsupported method decorator '@${name}'`);
             continue;
           }
@@ -875,6 +875,12 @@ export function parse(source: string, file: string): ParseResult {
         }
         if (decorators.names.includes("public") && decorators.names.includes("constructor")) {
           err("TSB001", memberAt, "@public cannot be combined with @constructor");
+        }
+        if (decorators.names.includes("view") && decorators.names.includes("constructor")) {
+          err("TSB001", memberAt, "@view cannot be combined with @constructor");
+        }
+        if (decorators.names.includes("view") && decorators.names.includes("public")) {
+          err("TSB001", memberAt, "@view and @public are mutually exclusive");
         }
         const badModifiers = modifierKinds(member).filter(
           (kind) => kind !== ts.SyntaxKind.PublicKeyword,
@@ -940,6 +946,7 @@ export function parse(source: string, file: string): ParseResult {
           name: member.name.text,
           isConstructor,
           ...(decorators.names.includes("public") ? { isPublic: true } : {}),
+          ...(decorators.names.includes("view") ? { isView: true } : {}),
           params,
           returnType,
           body: parseBlock(member.body),

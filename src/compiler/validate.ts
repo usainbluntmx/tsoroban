@@ -11,11 +11,12 @@ import type {
   Stmt,
   StructDecl,
   SubsetAST,
+  SwitchCase,
   UserEnumDecl,
   VarDecl,
 } from "./ast.js";
 import { pascalCase } from "./ir.js";
-import { walkExpr } from "./walk.js";
+import { walkExpr, walkStatements } from "./walk.js";
 import {
   describe,
   isInteger,
@@ -44,6 +45,13 @@ const RESERVED_TYPES = new Set([
   "DataKey",
   "ContractError",
   "Env",
+  "String",
+  "Symbol",
+  "Address",
+  "Vec",
+  "TokenClient",
+  "IntoVal",
+  "Val",
 ]);
 const RUST_KEYWORDS = new Set([
   "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
@@ -52,7 +60,16 @@ const RUST_KEYWORDS = new Set([
   "use", "where", "while", "abstract", "become", "box", "do", "final", "macro", "override",
   "priv", "typeof", "unsized", "virtual", "yield", "try", "gen",
 ]);
-const RESERVED_IDENTIFIERS = new Set(["env", "DataKey", "ContractError", "Env"]);
+const RESERVED_IDENTIFIERS = new Set([
+  "env",
+  "DataKey",
+  "ContractError",
+  "Env",
+  "None",
+  "Some",
+  "Ok",
+  "Err",
+]);
 const RUST_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SYMBOL_LITERAL = /^[A-Za-z0-9_]{1,32}$/;
 
@@ -82,39 +99,12 @@ function containsRequireAuth(expr: Expr): boolean {
   return found;
 }
 
-/**
- * True when every path through the block calls requireAuth() before falling through:
- * a top-level call, or an if/else (or exhaustive switch with default) whose branches all do.
- */
-function guaranteesRequireAuth(stmts: Stmt[]): boolean {
-  for (const stmt of stmts) {
-    if (stmt.kind === "expr" && containsRequireAuth(stmt.expr)) return true;
-    if (
-      stmt.kind === "if" &&
-      stmt.else &&
-      guaranteesRequireAuth(stmt.then) &&
-      guaranteesRequireAuth(stmt.else)
-    ) {
-      return true;
-    }
-    if (stmt.kind === "switch") {
-      const casesOk = stmt.cases.every((item) => guaranteesRequireAuth(item.body));
-      if (casesOk) {
-        if (stmt.defaultBody) {
-          if (guaranteesRequireAuth(stmt.defaultBody)) return true;
-        } else if (stmt.exhaustive === true) {
-          return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
 interface Local {
   type: TypeRef;
   isConst: boolean;
   isParam?: boolean;
+  /** Unique Rust identifier for this declaration (scope-safe, never collides). */
+  rustName: string;
 }
 
 interface FnState {
@@ -132,11 +122,258 @@ interface FnState {
   movesOwnFunds: boolean;
   /** Locals that currently hold contractAddress() (or a copy of it). */
   contractAddressLocals: Set<string>;
+  /** Rust local names already allocated in this method (for disambiguation). */
+  usedRustNames: Set<string>;
   hasAddressParam: boolean;
   /** Nesting depth inside if/while/for/forOf/switch bodies (not conditions). */
   branchDepth: number;
   loopDepth: number;
   switchCaseDepth: number;
+}
+
+interface FlowContext {
+  /** True when `this.<field>.<method>(...)` writes contract state. */
+  isStateWrite: (field: string, method: string) => boolean;
+  clientHandles: Set<string>;
+}
+
+interface FlowResult {
+  /** Authorization states of paths that can continue after this block. */
+  fall: Set<boolean>;
+  violation: boolean;
+}
+
+const LOCAL_SAFE_METHODS = new Set(["requireAuth", "len", "isEmpty", "get", "push", "set"]);
+
+function unionStates(...sets: Set<boolean>[]): Set<boolean> {
+  const out = new Set<boolean>();
+  for (const set of sets) for (const value of set) out.add(value);
+  return out;
+}
+
+/** True when the expression performs a state write, moves funds or calls another contract. */
+function containsEffect(expr: Expr, ctx: FlowContext): boolean {
+  let found = false;
+  walkExpr(expr, {
+    onExpr: (node) => {
+      if (found || node.kind !== "call") return;
+      const callee = node.callee;
+      if (callee.kind === "ident") {
+        if (callee.name === "tokenTransfer" || callee.name === "tryCall" || callee.name === "unwrapCall") {
+          found = true;
+        }
+        return;
+      }
+      if (callee.kind !== "prop") return;
+      if (callee.object.kind === "prop" && callee.object.object.kind === "this") {
+        if (ctx.isStateWrite(callee.object.name, callee.name)) found = true;
+        return;
+      }
+      if (callee.object.kind === "ident") {
+        if (ctx.clientHandles.has(callee.object.name)) {
+          found = true;
+        } else if (!LOCAL_SAFE_METHODS.has(callee.name)) {
+          found = true;
+        }
+      }
+    },
+  });
+  return found;
+}
+
+function containsTokenTransfer(expr: Expr): boolean {
+  let found = false;
+  walkExpr(expr, {
+    onExpr: (node) => {
+      if (node.kind === "call" && node.callee.kind === "ident" && node.callee.name === "tokenTransfer") {
+        found = true;
+      }
+    },
+  });
+  return found;
+}
+
+function bodyCallsTokenTransfer(stmts: Stmt[]): boolean {
+  let found = false;
+  walkStatements(stmts, {
+    onExpr: (expr) => {
+      if (expr.kind === "call" && expr.callee.kind === "ident" && expr.callee.name === "tokenTransfer") {
+        found = true;
+      }
+    },
+  });
+  return found;
+}
+
+function analyzeBlock(stmts: Stmt[], incoming: Set<boolean>, ctx: FlowContext): FlowResult {
+  let fall = new Set(incoming);
+  let violation = false;
+  for (const stmt of stmts) {
+    if (fall.size === 0) break;
+    const result = analyzeStatement(stmt, fall, ctx);
+    violation = violation || result.violation;
+    fall = result.fall;
+  }
+  return { fall, violation };
+}
+
+function analyzeStatement(stmt: Stmt, incoming: Set<boolean>, ctx: FlowContext): FlowResult {
+  switch (stmt.kind) {
+    case "var": {
+      const effect = containsEffect(stmt.init, ctx);
+      return { fall: new Set(incoming), violation: effect && incoming.has(false) };
+    }
+    case "expr": {
+      const effect = containsEffect(stmt.expr, ctx);
+      const auth = containsRequireAuth(stmt.expr);
+      const violation = effect && !auth && incoming.has(false);
+      const fall = auth && incoming.size > 0 ? new Set<boolean>([true]) : new Set(incoming);
+      return { fall, violation };
+    }
+    case "assign": {
+      const effect =
+        stmt.target.kind === "state" || containsEffect(stmt.value, ctx);
+      return { fall: new Set(incoming), violation: effect && incoming.has(false) };
+    }
+    case "return": {
+      const effect = stmt.value ? containsEffect(stmt.value, ctx) : false;
+      return { fall: new Set<boolean>(), violation: effect && incoming.has(false) };
+    }
+    case "throw":
+      return { fall: new Set<boolean>(), violation: false };
+    case "if": {
+      let violation = containsEffect(stmt.test, ctx) && incoming.has(false);
+      const thenResult = analyzeBlock(stmt.then, incoming, ctx);
+      const elseResult = stmt.else
+        ? analyzeBlock(stmt.else, incoming, ctx)
+        : { fall: new Set(incoming), violation: false };
+      violation = violation || thenResult.violation || elseResult.violation;
+      return { fall: unionStates(thenResult.fall, elseResult.fall), violation };
+    }
+    case "while": {
+      let violation = containsEffect(stmt.test, ctx) && incoming.has(false);
+      const body = analyzeBlock(stmt.body, incoming, ctx);
+      violation = violation || body.violation;
+      if (containsEffect(stmt.test, ctx) && body.fall.has(false)) violation = true;
+      return { fall: unionStates(incoming, body.fall), violation };
+    }
+    case "for": {
+      let violation = false;
+      let states = new Set(incoming);
+      if (stmt.init) {
+        const init = analyzeStatement(stmt.init, states, ctx);
+        violation = violation || init.violation;
+        states = init.fall;
+      }
+      const testEffect = containsEffect(stmt.test, ctx);
+      if (testEffect && states.has(false)) violation = true;
+      const body = analyzeBlock(stmt.body, states, ctx);
+      violation = violation || body.violation;
+      let updated = body.fall;
+      if (stmt.update && updated.size > 0) {
+        const update = analyzeStatement(stmt.update, updated, ctx);
+        violation = violation || update.violation;
+        updated = update.fall;
+      }
+      if (testEffect && updated.has(false)) violation = true;
+      return { fall: unionStates(states, updated), violation };
+    }
+    case "forOf": {
+      const violation =
+        containsEffect(stmt.iterable, ctx) && incoming.has(false);
+      const body = analyzeBlock(stmt.body, incoming, ctx);
+      return {
+        fall: unionStates(incoming, body.fall),
+        violation: violation || body.violation,
+      };
+    }
+    case "switch": {
+      let violation = containsEffect(stmt.selector, ctx) && incoming.has(false);
+      const falls: Set<boolean>[] = [];
+      for (const item of stmt.cases) {
+        const arm = analyzeBlock(item.body, incoming, ctx);
+        violation = violation || arm.violation;
+        falls.push(arm.fall);
+      }
+      if (stmt.defaultBody) {
+        const arm = analyzeBlock(stmt.defaultBody, incoming, ctx);
+        violation = violation || arm.violation;
+        falls.push(arm.fall);
+      }
+      return { fall: unionStates(...falls), violation };
+    }
+    default:
+      return { fall: new Set<boolean>(), violation: false };
+  }
+}
+
+/** True when some path reaches an effect without a prior requireAuth() (or returns after one). */
+function authViolation(method: MethodDecl, ctx: FlowContext): boolean {
+  return analyzeBlock(method.body, new Set<boolean>([false]), ctx).violation;
+}
+
+/** R3 heuristic: authorizing a caller-chosen parameter before writing a global scalar. */
+interface AuthParamFinding {
+  param: string;
+}
+
+function authParamFinding(method: MethodDecl, fields: Map<string, StateField>): AuthParamFinding | undefined {
+  const addressParams = method.params.filter((param) => param.type.name === "Address");
+  if (addressParams.length === 0) return undefined;
+  const authorized = new Set<string>();
+  let writesScalarState = false;
+  let mapKeyedByParam = false;
+  let comparedWithState = false;
+  const paramNames = new Set(addressParams.map((param) => param.name));
+  const isThisProp = (expr: Expr): expr is Extract<Expr, { kind: "prop" }> =>
+    expr.kind === "prop" && !expr.enumOf && expr.object.kind === "this";
+  const mentionsParam = (expr: Expr): string | undefined => {
+    let name: string | undefined;
+    walkExpr(expr, {
+      onExpr: (node) => {
+        if (name === undefined && node.kind === "ident" && paramNames.has(node.name)) name = node.name;
+      },
+    });
+    return name;
+  };
+  walkStatements(method.body, {
+    onStmt: (stmt) => {
+      if (stmt.kind === "assign" && stmt.target.kind === "state") {
+        const field = fields.get(stmt.target.name);
+        if (field && !isMap(field.type) && !isVec(field.type)) writesScalarState = true;
+      }
+    },
+    onExpr: (expr) => {
+      if (expr.kind === "call" && expr.callee.kind === "prop") {
+        const callee = expr.callee;
+        if (callee.name === "requireAuth" && callee.object.kind === "ident" && paramNames.has(callee.object.name)) {
+          authorized.add(callee.object.name);
+        }
+        if (
+          callee.object.kind === "prop" &&
+          callee.object.object.kind === "this" &&
+          callee.name === "set"
+        ) {
+          const field = fields.get(callee.object.name);
+          if (field && isMap(field.type)) {
+            const key = expr.args[0];
+            const keyParam = key ? mentionsParam(key) : undefined;
+            if (keyParam !== undefined && paramNames.has(keyParam)) mapKeyedByParam = true;
+          }
+        }
+      }
+      if (
+        (expr.kind === "binary" && (expr.op === "==" || expr.op === "!=" || expr.op === "===" || expr.op === "!==")) &&
+        ((isThisProp(expr.left) && mentionsParam(expr.right) !== undefined) ||
+          (isThisProp(expr.right) && mentionsParam(expr.left) !== undefined))
+      ) {
+        comparedWithState = true;
+      }
+    },
+  });
+  if (authorized.size === 0) return undefined;
+  if (!writesScalarState || mapKeyedByParam || comparedWithState) return undefined;
+  return { param: [...authorized][0] as string };
 }
 
 export function validate(ast: SubsetAST): Diagnostic[] {
@@ -147,6 +384,7 @@ export function validate(ast: SubsetAST): Diagnostic[] {
 
 class Validator {
   readonly diagnostics: Diagnostic[] = [];
+  private contractName: string | undefined;
   private readonly enums = new Map<string, UserEnumDecl>();
   private readonly clients = new Map<string, ClientDecl>();
   private readonly structs = new Map<string, StructDecl>();
@@ -223,6 +461,46 @@ class Validator {
         at,
         `${what} '${name}' is reserved: names starting with '__' are generated by the compiler`,
       );
+    }
+  }
+
+  /** A value identifier must not collide with the contract name or any declared type. */
+  private valueName(name: string, at: Position, what: string): void {
+    this.nameLength(name, at, what);
+    if (this.contractName && name === this.contractName) {
+      this.error("TSB026", at, `${what} '${name}' conflicts with the contract name`);
+      return;
+    }
+    if (
+      this.structs.has(name) ||
+      this.enums.has(name) ||
+      this.clients.has(name) ||
+      this.events.has(name)
+    ) {
+      this.error("TSB026", at, `${what} '${name}' conflicts with the type '${name}'`);
+    }
+  }
+
+  /** Allocates a Rust local name unique within the method (q, q_2, q_3, ...). */
+  private allocateRustName(state: FnState, base: string): string {
+    let candidate = base;
+    let suffix = 2;
+    while (state.usedRustNames.has(candidate)) {
+      candidate = `${base}_${suffix}`;
+      suffix += 1;
+    }
+    state.usedRustNames.add(candidate);
+    return candidate;
+  }
+
+  /** Runs `body` in a fresh local scope: declarations inside never leak out. */
+  private withScope(state: FnState, body: () => void): void {
+    const saved = state.locals;
+    state.locals = new Map(saved);
+    try {
+      body();
+    } finally {
+      state.locals = saved;
     }
   }
 
@@ -664,6 +942,8 @@ class Validator {
       this.error("TSB015", contract, `duplicate type '${contract.name}'`);
     }
 
+    this.contractName = contract.name;
+
     // fields
     for (const field of contract.fields) {
       if (field.name.length > MAX_NAME) {
@@ -799,7 +1079,7 @@ class Validator {
 
     const seenParams = new Set<string>();
     for (const param of method.params) {
-      this.nameLength(param.name, param, "parameter");
+      this.valueName(param.name, param, "parameter");
       if (seenParams.has(param.name)) {
         this.error("TSB015", param, `duplicate parameter '${param.name}'`);
       }
@@ -816,13 +1096,12 @@ class Validator {
     }
 
     const locals = new Map<string, Local>();
-    for (const param of method.params) {
-      locals.set(param.name, { type: param.type, isConst: false, isParam: true });
-    }
+    const usedRustNames = new Set<string>();
     const state: FnState = {
       method,
       inConstructor: method.isConstructor,
       locals,
+      usedRustNames,
       hasThrow: false,
       hasRequireAuth: false,
       hasTopLevelRequireAuth: false,
@@ -835,6 +1114,10 @@ class Validator {
       loopDepth: 0,
       switchCaseDepth: 0,
     };
+    for (const param of method.params) {
+      const rustName = this.allocateRustName(state, param.name);
+      locals.set(param.name, { type: param.type, isConst: false, isParam: true, rustName });
+    }
 
     this.validateStmts(method.body, state);
 
@@ -846,35 +1129,75 @@ class Validator {
       );
     }
 
-    if (!method.isConstructor && method.isPublic !== true) {
-      if (state.hasRequireAuth && !guaranteesRequireAuth(method.body)) {
-        this.warn(
-          "TSB100",
+    if (method.isView === true || method.isConstructor) {
+      if (method.isView === true && (state.writesState || bodyCallsTokenTransfer(method.body))) {
+        this.error(
+          "TSB028",
           method,
-          `'${method.name}' only calls requireAuth() inside a branch; authorization can be skipped`,
+          `@view method '${method.name}' must not write state or call tokenTransfer`,
         );
-      } else if (!state.hasRequireAuth) {
-        if (state.movesOwnFunds) {
+      }
+    } else {
+      const violation = authViolation(method, this.flowContext(method));
+      if (violation && (method.isPublic !== true || state.movesOwnFunds)) {
+        if (!state.hasRequireAuth || state.movesOwnFunds) {
+          if (state.movesOwnFunds) {
+            this.warn(
+              "TSB100",
+              method,
+              `'${method.name}' moves the contract's own funds through tokenTransfer but never calls requireAuth() on every path`,
+            );
+          } else if (state.writesState) {
+            this.warn(
+              "TSB100",
+              method,
+              `'${method.name}' writes state but never calls requireAuth()`,
+            );
+          } else {
+            this.warn(
+              "TSB100",
+              method,
+              `'${method.name}' calls another contract but never calls requireAuth()`,
+            );
+          }
+        } else {
           this.warn(
             "TSB100",
             method,
-            `'${method.name}' moves the contract's own funds through tokenTransfer but never calls requireAuth()`,
+            `'${method.name}' only calls requireAuth() inside a branch or after an early return; some path runs an effect without it`,
           );
-        } else if (state.writesState) {
+        }
+      }
+      if (method.isPublic !== true) {
+        const finding = authParamFinding(method, this.fields);
+        if (finding) {
           this.warn(
-            "TSB100",
+            "TSB101",
             method,
-            `'${method.name}' writes state but never calls requireAuth()`,
-          );
-        } else if (state.hasExternal) {
-          this.warn(
-            "TSB100",
-            method,
-            `'${method.name}' calls another contract but never calls requireAuth()`,
+            `'${method.name}' writes global state after authorizing parameter '${finding.param}'; anyone can pass their own address (compare it with state or mark the method @public)`,
           );
         }
       }
     }
+  }
+
+  private flowContext(method: MethodDecl): FlowContext {
+    const handles = new Set<string>();
+    walkStatements(method.body, {
+      onStmt: (stmt) => {
+        if (stmt.kind === "var" && this.clients.has(stmt.type.name)) handles.add(stmt.name);
+      },
+    });
+    return {
+      clientHandles: handles,
+      isStateWrite: (fieldName, methodName) => {
+        const field = this.fields.get(fieldName);
+        if (!field) return false;
+        if (isMap(field.type)) return methodName === "set";
+        if (isVec(field.type)) return methodName === "set" || methodName === "push";
+        return false;
+      },
+    };
   }
 
   // ---------- statements ----------
@@ -903,8 +1226,9 @@ class Validator {
           );
         }
         state.branchDepth += 1;
-        this.validateStmts(stmt.then, state);
-        if (stmt.else) this.validateStmts(stmt.else, state);
+        this.withScope(state, () => this.validateStmts(stmt.then, state));
+        const alternate = stmt.else;
+        if (alternate) this.withScope(state, () => this.validateStmts(alternate, state));
         state.branchDepth -= 1;
         return;
       }
@@ -915,23 +1239,25 @@ class Validator {
         }
         state.loopDepth += 1;
         state.branchDepth += 1;
-        this.validateStmts(stmt.body, state);
+        this.withScope(state, () => this.validateStmts(stmt.body, state));
         state.branchDepth -= 1;
         state.loopDepth -= 1;
         return;
       }
       case "for": {
-        if (stmt.init) this.validateStmt(stmt.init, state);
-        const type = this.infer(stmt.test, undefined, state);
-        if (type && type.name !== "bool") {
-          this.error("TSB003", stmt.test, `for condition must be bool, got ${describe(type)}`);
-        }
-        if (stmt.update) this.validateStmt(stmt.update, state);
-        state.loopDepth += 1;
-        state.branchDepth += 1;
-        this.validateStmts(stmt.body, state);
-        state.branchDepth -= 1;
-        state.loopDepth -= 1;
+        this.withScope(state, () => {
+          if (stmt.init) this.validateStmt(stmt.init, state);
+          const type = this.infer(stmt.test, undefined, state);
+          if (type && type.name !== "bool") {
+            this.error("TSB003", stmt.test, `for condition must be bool, got ${describe(type)}`);
+          }
+          if (stmt.update) this.validateStmt(stmt.update, state);
+          state.loopDepth += 1;
+          state.branchDepth += 1;
+          this.validateStmts(stmt.body, state);
+          state.branchDepth -= 1;
+          state.loopDepth -= 1;
+        });
         return;
       }
       case "forOf": {
@@ -945,20 +1271,23 @@ class Validator {
           );
           return;
         }
-        this.nameLength(stmt.name, stmt, "binding");
+        this.valueName(stmt.name, stmt, "binding");
         if (state.locals.has(stmt.name)) {
           this.error("TSB015", stmt, `binding '${stmt.name}' reuses an existing name`);
           return;
         }
         const element = iterableType.args[0] as TypeRef;
         stmt.elementType = element;
-        state.locals.set(stmt.name, { type: element, isConst: stmt.isConst });
-        state.loopDepth += 1;
-        state.branchDepth += 1;
-        this.validateStmts(stmt.body, state);
-        state.branchDepth -= 1;
-        state.loopDepth -= 1;
-        state.locals.delete(stmt.name);
+        const rustName = this.allocateRustName(state, stmt.name);
+        stmt.rustName = rustName;
+        this.withScope(state, () => {
+          state.locals.set(stmt.name, { type: element, isConst: stmt.isConst, rustName });
+          state.loopDepth += 1;
+          state.branchDepth += 1;
+          this.validateStmts(stmt.body, state);
+          state.branchDepth -= 1;
+          state.loopDepth -= 1;
+        });
         return;
       }
       case "break":
@@ -1074,10 +1403,12 @@ class Validator {
       body: Stmt[],
       bindings: { name: string; type: TypeRef }[],
       at: Position,
+      caseItem?: SwitchCase,
     ): void => {
       const names = new Set<string>();
       for (const binding of bindings) {
         if (binding.name === "_") continue;
+        this.valueName(binding.name, at, "binding");
         if (names.has(binding.name)) {
           this.error("TSB015", at, `duplicate binding '${binding.name}'`);
         }
@@ -1086,21 +1417,28 @@ class Validator {
           this.error("TSB015", at, `binding '${binding.name}' reuses an existing name`);
         }
       }
-      const added = bindings
-        .filter((binding) => binding.name !== "_")
-        .filter((binding) => !state.locals.has(binding.name))
-        .filter((binding, index) => bindings.findIndex((b) => b.name === binding.name) === index);
-      for (const binding of added) {
-        state.locals.set(binding.name, { type: binding.type, isConst: false });
-      }
-      state.loopDepth = 0;
-      state.switchCaseDepth += 1;
-      state.branchDepth += 1;
-      this.validateStmts(body, state);
-      state.branchDepth -= 1;
-      state.switchCaseDepth -= 1;
-      state.loopDepth = savedLoopDepth;
-      for (const binding of added) state.locals.delete(binding.name);
+      this.withScope(state, () => {
+        const bindingNames: string[] = [];
+        for (const binding of bindings) {
+          if (binding.name === "_") {
+            bindingNames.push("_");
+            continue;
+          }
+          const rustName = this.allocateRustName(state, binding.name);
+          bindingNames.push(rustName);
+          state.locals.set(binding.name, { type: binding.type, isConst: false, rustName });
+        }
+        if (caseItem && bindingNames.length === caseItem.bindings.length) {
+          caseItem.bindingNames = bindingNames;
+        }
+        state.loopDepth = 0;
+        state.switchCaseDepth += 1;
+        state.branchDepth += 1;
+        this.validateStmts(body, state);
+        state.branchDepth -= 1;
+        state.switchCaseDepth -= 1;
+        state.loopDepth = savedLoopDepth;
+      });
     };
 
     const seenVariants = new Set<string>();
@@ -1143,7 +1481,7 @@ class Validator {
             }))
           : [];
       item.bindingTypes = bindings.map((binding) => binding.type);
-      validateBody(item.body, bindings, item);
+      validateBody(item.body, bindings, item, item);
     }
 
     if (stmt.defaultBody) {
@@ -1172,11 +1510,13 @@ class Validator {
   }
 
   private validateVar(stmt: VarDecl, state: FnState): void {
-    this.nameLength(stmt.name, stmt, "variable");
+    this.valueName(stmt.name, stmt, "variable");
     if (state.locals.has(stmt.name)) {
       this.error("TSB015", stmt, `duplicate variable '${stmt.name}'`);
       return;
     }
+    const rustName = this.allocateRustName(state, stmt.name);
+    stmt.rustName = rustName;
     if (this.isClientType(stmt.type)) {
       this.validateClientHandle(stmt, state);
       return;
@@ -1199,12 +1539,12 @@ class Validator {
         const actual = this.infer(stmt.init, stmt.type, state);
         this.expectType(actual, stmt.type, stmt, "TSB003", `initializer of '${stmt.name}'`);
       }
-      state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst });
+      state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst, rustName });
       return;
     }
     if (stmt.type.name === "InvokeError") {
       this.error("TSB023", stmt, "InvokeError values only come from 'case Result.Err(err)'");
-      state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst });
+      state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst, rustName });
       return;
     }
     if (isMap(stmt.type)) {
@@ -1218,7 +1558,7 @@ class Validator {
     this.validateTypeRef(stmt.type, stmt, `variable '${stmt.name}'`);
     const actual = this.infer(stmt.init, stmt.type, state);
     this.expectType(actual, stmt.type, stmt, "TSB003", `initializer of '${stmt.name}'`);
-    state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst });
+    state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst, rustName });
   }
 
   private validateResultType(type: TypeRef, at: Position): void {
@@ -1241,7 +1581,11 @@ class Validator {
 
   private validateClientHandle(stmt: VarDecl, state: FnState): void {
     const register = (): void => {
-      state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst });
+      state.locals.set(stmt.name, {
+        type: stmt.type,
+        isConst: stmt.isConst,
+        rustName: stmt.rustName as string,
+      });
     };
     const init = stmt.init;
     if (init.kind !== "call" || init.callee.kind !== "ident" || init.callee.name !== "clientAt") {
@@ -1297,6 +1641,7 @@ class Validator {
       this.error("TSB002", stmt, `unknown variable '${stmt.target.name}'`);
       return;
     }
+    stmt.target.rustName = local.rustName;
     if (this.isClientType(local.type)) {
       this.error("TSB019", stmt, `client handle '${stmt.target.name}' cannot be reassigned`);
       return;
@@ -1311,7 +1656,11 @@ class Validator {
     }
     const actual = this.infer(stmt.value, local.type, state);
     this.expectType(actual, local.type, stmt, "TSB003", `assignment to '${stmt.target.name}'`);
-    state.locals.set(stmt.target.name, { type: local.type, isConst: false });
+    state.locals.set(stmt.target.name, {
+      type: local.type,
+      isConst: false,
+      rustName: local.rustName,
+    });
     if (this.isContractAddressValue(stmt.value, state)) {
       state.contractAddressLocals.add(stmt.target.name);
     } else {
@@ -1394,7 +1743,10 @@ class Validator {
       }
       case "ident": {
         const local = state.locals.get(expr.name);
-        if (local) return local.type;
+        if (local) {
+          expr.rustName = local.rustName;
+          return local.type;
+        }
         this.error("TSB002", expr, `unknown identifier '${expr.name}'`);
         return undefined;
       }
@@ -1759,6 +2111,7 @@ class Validator {
             this.error("TSB021", inner, "tryCall expects a call on a client handle created with clientAt(...)");
             return undefined;
           }
+          handle.rustName = local.rustName;
           const result = this.inferClientCall(inner, inner.callee.name, local.type.name, state);
           if (!result) return undefined;
           return { name: "Result", args: [result] };
@@ -1864,6 +2217,7 @@ class Validator {
       if (callee.object.kind === "ident") {
         const local = state.locals.get(callee.object.name);
         if (local && this.isClientType(local.type)) {
+          callee.object.rustName = local.rustName;
           return this.inferClientCall(expr, callee.name, local.type.name, state);
         }
       }

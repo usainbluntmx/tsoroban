@@ -43,4 +43,5 @@ jobs:
       - run: npm ci
       - run: bash scripts/verify-examples.sh
       - run: bash scripts/warnings-check.sh
+      - run: node scripts/property-check.mjs
       - run: bash scripts/rust-tests.sh

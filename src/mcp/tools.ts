@@ -122,7 +122,7 @@ export function runBuildTool(input: BuildToolInput): BuildToolResult {
   const outcome = buildContract(source, file, {
     outRoot: input.out ?? "out",
     ...(input.compile === false ? { runStellar: false } : {}),
-    ...(input.allowWarnings === true ? {} : { denyWarnings: true }),
+    ...(input.allowWarnings === true ? {} : { denyAuthWarnings: true }),
   });
   return {
     ok: outcome.ok,
@@ -164,7 +164,7 @@ export function runDeployTool(input: DeployToolInput, deps: ToolDeps = {}): Depl
     ctorArgs: input.ctorArgs ?? [],
     ...(deps.runner ? { runner: deps.runner } : {}),
     ...(deps.buildRunner ? { buildRunner: deps.buildRunner } : {}),
-    ...(input.allowWarnings === true ? {} : { denyWarnings: true }),
+    ...(input.allowWarnings === true ? {} : { denyAuthWarnings: true }),
   });
   return {
     ok: outcome.ok,

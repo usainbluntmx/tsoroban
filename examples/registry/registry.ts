@@ -50,15 +50,19 @@ export class Registry {
     if (this.total >= this.capacity) {
       throw Error.Full;
     }
-    const profile: Profile = { owner: owner, score: score, active: true };
+    let capped: u32 = score;
+    if (capped > 100) {
+      capped = 100;
+    }
+    const profile: Profile = { owner: owner, score: capped, active: true };
     this.profiles.set(owner, profile);
     this.total = this.total + 1;
-    this.lastScore = score;
-    emit(Registered, { owner: owner, score: score });
+    this.lastScore = capped;
+    emit(Registered, { owner: owner, score: capped });
   }
 
   // Raises the score one step at a time (while loop), caps it at 100 and keeps the
-  // result in @temporary storage for the rest of the transaction.
+  // result in @temporary storage until its TTL expires (the entry survives the transaction).
   bump(owner: Address, by: u32): u32 {
     owner.requireAuth();
     const fallback: Profile = { owner: owner, score: 0, active: false };

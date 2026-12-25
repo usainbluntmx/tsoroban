@@ -22,8 +22,10 @@ export interface DeployOptions {
   runner?: StellarRunner;
   /** Rebuild the wasm even when the generated Rust is unchanged. */
   force?: boolean;
-  /** Refuse to deploy when validation produced warnings. */
+  /** Refuse to deploy on any validation warning. */
   denyWarnings?: boolean;
+  /** Refuse to deploy on security warnings (TSB100). */
+  denyAuthWarnings?: boolean;
   /** Injectable for tests; defaults to the real buildContract. */
   buildRunner?: (source: string, file: string, options: BuildOptions) => BuildOutcome;
 }
@@ -92,6 +94,7 @@ export function deployContract(
     ...(options.runStellar === undefined ? {} : { runStellar: options.runStellar }),
     ...(options.force === true ? { force: true } : {}),
     ...(options.denyWarnings === true ? { denyWarnings: true } : {}),
+    ...(options.denyAuthWarnings === true ? { denyAuthWarnings: true } : {}),
   });
   if (!build.ok || !build.wasmPath || !build.wasmSize || !build.wasmHash) {
     return build;

@@ -11,7 +11,7 @@ builds the wasm with the official Stellar toolchain. The deployed contract is a 
 - Language reference: [`docs/language.md`](docs/language.md)
 - Security model (trust boundaries, storage/auth/TTL, keys, residual risk): [`docs/security.md`](docs/security.md)
 - Performance notes (measured optimizations, declined CSE with data): [`docs/performance.md`](docs/performance.md)
-- Language reference and diagnostics list (`TSB001`-`TSB027` + `TSB100`): [`docs/language.md`](docs/language.md)
+- Language reference and diagnostics list (`TSB001`-`TSB028` + `TSB100`/`TSB101`): [`docs/language.md`](docs/language.md)
 - Public README (what, who for, how to run): [`README.md`](README.md)
 
 ## How to run
@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 460 tests, no network needed
+npm test                         # tsc + node:test, 494 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -123,6 +123,24 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - The generated crate has exactly three `#![allow(...)]` lines (non_snake_case,
   unused_assignments, unused_variables); do not add more — fix the emission instead, and keep
   `scripts/warnings-check.sh` green.
+- Locals are block-scoped (`withScope` in validate.ts copies `state.locals` and restores it).
+  Every declaration gets a unique Rust name from `allocateRustName` stored on `Local.rustName`
+  and annotated on AST nodes (`VarDecl.rustName`, `ForOfStmt.rustName`, `SwitchCase.bindingNames`,
+  `Ident.rustName`, `AssignTarget.rustName`); the emitter must always prefer the annotation over
+  the TS name so sibling blocks (`q` / `q_2`) stay independent for `UseTracker`/`declLoopDepth`.
+- TSB100 is path-sensitive (`containsEffect` + `analyzeStatement` returning fall states and a
+  violation flag; `return` ends a path, `throw` reverts without violation, early bare `return` is
+  fine; `@view` rejects state writes/tokenTransfer with TSB028, `@public` still warns on own funds).
+  TSB101 (`authParamFinding`) is advisory: mainnet/MCP deny only TSB100 (`denyAuthWarnings`);
+  `--deny-warnings` denies all warnings.
+- Reserved names: `None`/`Some`/`Ok`/`Err`, contract name and declared type names (via `valueName`),
+  and `String`/`Symbol`/`Address`/`Vec`/`TokenClient`/`IntoVal`/`Val` as types. The emitter calls
+  `soroban_sdk::token::TokenClient` fully qualified (no `token::TokenClient` import) so a `@client
+  interface Token` does not collide with the SDK import.
+- `scripts/property-check.mjs` (CI, examples job) compiles `src/compiler/property-corpus.ts` with
+  `cargo check`: every accepted corpus contract must compile; `tests/property.test.ts` asserts the
+  same corpus passes `check` with zero errors. Add tricky accepted cases to the corpus when fixing
+  generics of the emitter.
 - Compiler temporary names (`__k`, `__o`, `__v`) are covered by reserving the whole `__` prefix in
   `nameLength` (`TSB026`, also applied to state fields); never emit a temporary outside that prefix
   and never drop the reservation.

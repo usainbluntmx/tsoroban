@@ -157,16 +157,16 @@ export class Notes {
     }
   }
 
-  // @public: read-only view over the token client.
-  @public
+  // @view: read-only view over the token client.
+  @view
   balanceOf(owner: Address): i128 {
     const token: Token = clientAt(Token, this.token);
     return token.balance(owner);
   }
 
   // unwrapCall is the short form when every failure maps to one error.
-  // @public: read-only view over the token client.
-  @public
+  // @view: read-only view over the token client.
+  @view
   trustedBalance(owner: Address): i128 {
     const token: Token = clientAt(Token, this.token);
     const res: Result<i128> = tryCall(token.balance(owner));
@@ -174,8 +174,8 @@ export class Notes {
   }
 
   // A Result<T> with a value: Ok(amount) carries the token balance.
-  // @public: read-only view over the token client.
-  @public
+  // @view: read-only view over the token client.
+  @view
   reportedBalance(owner: Address): i128 {
     const token: Token = clientAt(Token, this.token);
     const res: Result<i128> = tryCall(token.balance(owner));

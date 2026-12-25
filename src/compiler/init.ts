@@ -50,6 +50,7 @@ function basicTemplate(pascal: string, file: string): string {
 @error
 export enum Error {
   ZeroAmount = 1,
+  NotOwner = 2,
 }
 
 @event
@@ -70,6 +71,9 @@ export class ${pascal} {
 
   increment(by: Address, amount: u32): u32 {
     by.requireAuth();
+    if (by != this.owner) {
+      throw Error.NotOwner;
+    }
     if (amount == 0) {
       throw Error.ZeroAmount;
     }

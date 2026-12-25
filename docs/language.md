@@ -318,18 +318,28 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
   `return`/`throw`, an `if`/`else` whose branches both do, or an exhaustive `switch` (or one with
   `default`) whose cases all do); otherwise `TSB003`.
 - `requireAuth()` is never inferred: if a method must authenticate a caller, it calls
-  `who.requireAuth()` itself. `TSB100` warns when a non-constructor method writes state, sends funds
-  (`tokenTransfer`) or calls another contract without a `requireAuth()` that runs on every path
-  (a top-level call, or an `if`/`else`/exhaustive `switch` whose every branch calls it). `@public`
-  on a method silences the warning for methods that are intentionally open. `--deny-warnings` on
-  `build`/`deploy` makes warnings fatal; mainnet deploys and the MCP tools deny warnings by default
-  (`deploy --allow-warnings` overrides).
+  `who.requireAuth()` itself. `TSB100` is path-sensitive: it warns when a path that completes
+  normally (an early `return` or the end of the method) reaches a state write, `Map.set`/`Vec`
+  push, `tokenTransfer`, client call or `tryCall` before `requireAuth()` ran on that path; a
+  `throw` path reverts and an early `return` without effects is fine.
+  - `@view` marks a read-only method: writing state or calling `tokenTransfer` is the `TSB028`
+    **error**; client calls are allowed (the promise covers this contract's local state and funds).
+  - `@public` marks an intentionally open method and silences `TSB100`/`TSB101`, **except** that
+    moving the contract's own funds (`tokenTransfer` from `contractAddress()`) still warns.
+  - `TSB101` is an advisory warning: an `Address` parameter is authorized without being compared
+    with state and a scalar state field is written (without also keying a `Map` write by it);
+    it never blocks mainnet or the MCP gate.
+  - `--deny-warnings` on `build`/`deploy` makes all warnings fatal; mainnet deploys and the MCP
+    tools deny `TSB100` by default (`deploy --allow-warnings` overrides).
 - **`switch` is not a JavaScript switch**: cases do not fall through, `break` is rejected
   (`TSB020`), bindings are fresh per case and the match must be exhaustive (`TSB022`). The same
   source would mean something different to `tsc`/Node; read it as a match expression.
 
 ## Statements
 
+Variables are block-scoped: a `const`/`let` declared inside an `if`/`while`/`for`/`for...of` or a
+`switch` arm is not visible after it, sibling blocks may declare the same name (each gets a
+distinct Rust local, `q`, `q_2`, ...), and shadowing an outer name is rejected (`TSB015`).
 Supported: `const`/`let` with a type annotation, assignments to state fields or locals, `if`/`else`
 (including `else if`), `while`, `for (init; test; update)`, `for...of` over a `Vec`, `break`,
 `continue`, `switch` on enums (match semantics, see above), `return`, `throw`, and expression
@@ -419,7 +429,7 @@ Format: `file:line:col TSB### message`.
 | Code | Meaning |
 |---|---|
 | TSB001 | Unsupported syntax or construct |
-| TSB002 | Unknown type, field, variant, function or identifier, a reserved enum name, or a recursive struct/union cycle |
+| TSB002 | Unknown type, field, variant, function or identifier, a reserved enum or type name (`String`, `Symbol`, `Address`, `Vec`, `TokenClient`, `IntoVal`, `Val`, ...), or a recursive struct/union cycle |
 | TSB003 | Numeric rule broken (floats, literal suffix/type mismatch, out of range), type mismatch (including struct literal fields), or a non-void method that can fall through |
 | TSB004 | Missing type annotation (parameter, method return, local) |
 | TSB005 | Identifier longer than 30 characters |
@@ -443,9 +453,11 @@ Format: `file:line:col TSB### message`.
 | TSB023 | `Result` problem (`Result<T>` outside a local produced by `tryCall`, malformed `Result`/`InvokeError` use, non-`tryCall` initializer, `Result`/`InvokeError` stored in data) |
 | TSB024 | `unwrapCall` problem (wrong arity, first argument not a `Result<T>`, second argument not `Error.Variant`) |
 | TSB025 | TypeScript syntax error (`TS1005`, `TS1128`, ...) — the file is not valid TypeScript |
-| TSB026 | Reserved or conflicting name (not a Rust identifier, a Rust keyword, a name starting with `__` such as the compiler's `__k`/`__o`/`__v` temporaries, `env`/`DataKey`/`ContractError`/`Env`, or a generated `<Client>Client` struct) |
+| TSB026 | Reserved or conflicting name (not a Rust identifier, a Rust keyword, a name starting with `__` such as the compiler's `__k`/`__o`/`__v` temporaries, `None`/`Some`/`Ok`/`Err`, `env`/`DataKey`/`ContractError`/`Env`, a name equal to the contract or to a declared type, or a generated `<Client>Client` struct) |
 | TSB027 | Invalid `Symbol` literal (not 1-32 characters from `a-z`, `A-Z`, `0-9`, `_`) |
-| TSB100 | Warning: missing or conditional `requireAuth()` (state write, `tokenTransfer`, or external call without it) |
+| TSB028 | `@view` method writes state or calls `tokenTransfer` |
+| TSB100 | Warning: missing or path-dependent `requireAuth()` (an early `return`, branch or loop can reach an effect without it) |
+| TSB101 | Warning (advisory): authorizes an `Address` parameter without comparing it with state and writes a scalar state field |
 
 ## Examples
 
@@ -455,7 +467,8 @@ Format: `file:line:col TSB### message`.
   (seller before the deadline, buyer from the deadline on), `InvalidAmount` on a non-positive
   amount, and instance fields read once into locals.
 - `examples/registry/registry.ts` — structs in a `Map` (field reads and literals), `Map.has`,
-  `deactivate`/re-`register`, score cap at 100, `while`, `else if`, `@temporary` state and events.
+  `register` and `bump` both clamp the score at 100, `deactivate`/re-`register`, `while`, `else if`,
+  `@temporary` state and events.
 - `examples/order/order.ts` — a user `enum Status` as state, struct field, event field and return
   type; `==`/`!=` on enums driving the state machine.
 - `examples/vault/vault.ts` — a `@client interface Token` compiled into `TokenClient`;
@@ -476,9 +489,9 @@ Format: `file:line:col TSB### message`.
 ```bash
 tsoroban check <file.ts>                       # validate, print diagnostics, "ok"
 tsoroban build <file.ts> [--out dir]           # emit Rust, build the wasm, print wasm path/size/sha256
-tsoroban build <file.ts> --out dir --deny-warnings   # fail on TSB100 or other warnings (also for deploy)
+tsoroban build <file.ts> --out dir --deny-warnings   # fail on any warning, TSB101 included (also for deploy)
 tsoroban build <file.ts> --print-rust          # also print the generated Rust
-tsoroban deploy ... --allow-warnings           # mainnet denies warnings by default; this overrides
+tsoroban deploy ... --allow-warnings           # mainnet denies TSB100 by default; this overrides
 tsoroban test <file.ts> [--out dir]            # generate the host tests and run cargo test
 tsoroban fmt <file.ts> [--check]               # print the emitted Rust formatted with rustfmt (--check exits 1 if it differs)
 tsoroban deploy <file.ts> --network <net> --source <identity> [--alias name] [-- <ctor args>]
@@ -507,4 +520,4 @@ constructor arguments go after `--`, exactly like `stellar contract deploy`.
 - `lsp` (or the `tsoroban-lsp` bin) is a minimal Language Server Protocol server over stdio for
   editors: `initialize` (full-text document sync), `textDocument/didOpen` / `didChange` / `didClose`
   and `textDocument/publishDiagnostics` carrying the same `TSB###` diagnostics as `check` (errors
-  and the `TSB100` warning).
+  and the `TSB100`/`TSB101` warnings).

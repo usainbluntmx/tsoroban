@@ -32,7 +32,8 @@
   `tsoroban_build`, `tsoroban_test`, `tsoroban_deploy`, `tsoroban_invoke`
 - CLI: `tsoroban check|build|test|fmt|deploy|init|doctor|explain|mcp|lsp` (`build`/`deploy` accept
   `--deny-warnings`; mainnet and the MCP tools deny warnings by default)
-- Open methods: mark intentionally unauthenticated methods `@public` to silence `TSB100`
+- Read-only methods: `@view` (error if it writes state or calls `tokenTransfer`); intentionally open
+  methods `@public` silence `TSB100` (still warns when moving the contract's own funds)
 - LSP server over stdio: `tsoroban-lsp` (editor diagnostics)
 
 ## Links

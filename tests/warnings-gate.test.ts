@@ -92,9 +92,12 @@ describe("warning gate: build and deploy", () => {
       buildRunner,
     };
     deployContract(WARNING_SOURCE, "c.ts", { ...base, denyWarnings: true });
+    deployContract(WARNING_SOURCE, "c.ts", { ...base, denyAuthWarnings: true });
     deployContract(WARNING_SOURCE, "c.ts", base);
     assert.equal(captured[0]?.denyWarnings, true);
-    assert.equal(captured[1]?.denyWarnings, undefined);
+    assert.equal(captured[1]?.denyAuthWarnings, true);
+    assert.equal(captured[2]?.denyWarnings, undefined);
+    assert.equal(captured[2]?.denyAuthWarnings, undefined);
   });
 
   it("CLI build --deny-warnings fails on TSB100 without calling the Stellar CLI", () => {
@@ -135,7 +138,7 @@ describe("warning gate: MCP tools deny warnings by default", () => {
     };
     runDeployTool({ code: WARNING_SOURCE, network: "testnet", identity: "dev" }, deps);
     runDeployTool({ code: WARNING_SOURCE, network: "testnet", identity: "dev", allowWarnings: true }, deps);
-    assert.equal(captured[0]?.denyWarnings, true);
-    assert.equal(captured[1]?.denyWarnings, undefined);
+    assert.equal(captured[0]?.denyAuthWarnings, true);
+    assert.equal(captured[1]?.denyAuthWarnings, undefined);
   });
 });

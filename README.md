@@ -77,6 +77,7 @@ npm run demo                  # releases the open escrow below with the local `d
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
 bash scripts/verify-examples.sh   # compiles the eight examples and checks the wasm artifacts
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
+node scripts/property-check.mjs   # compile 11 accepted corpus contracts with cargo check (CI)
 bash scripts/deploy-examples.sh   # deploys the eight examples to testnet and smoke tests them
 bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the eight examples
 node dist/src/cli.js test examples/registry/registry.ts
@@ -123,9 +124,9 @@ node dist/src/cli.js deploy examples/token/token.ts --out out --network testnet 
 ```
 
 `build` and `deploy` reuse the previous wasm when the emitted Rust is byte-identical and the wasm
-still matches its recorded sha256 (`--force` rebuilds unconditionally). `--deny-warnings` turns
-`TSB100` (and any other warning) into a failure; mainnet deploys and the MCP tools deny warnings
-by default (`deploy --allow-warnings` overrides).
+still matches its recorded sha256 (`--force` rebuilds unconditionally). `--deny-warnings` turns any
+warning into a failure; mainnet deploys and the MCP tools deny **TSB100** by default (`deploy
+--allow-warnings` overrides); the advisory `TSB101` never blocks them.
 
 See [docs/language.md](docs/language.md) for the accepted TypeScript subset, the Rust mapping and
 the `TSB###` diagnostics, [`docs/security.md`](docs/security.md) for the trust model and
@@ -142,7 +143,7 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 | Counter | `examples/counter/counter.ts` | 974 B | `9cc55c85b19ad073ae45f00082e93c7509a92808dbc43b4f8d076f370b23318e` | `CD7OUES5TKGJLKR2FFZ7XRJH4NZOLSDJFP2LIJ5GSAHKB7HZCATUMT4E` |
 | Token | `examples/token/token.ts` | 3,254 B | `3c279114d7189ff4786b2db5f093114e526450ccb664165ea64f1a1ea2952cca` | `CB6T7R5HPAFFLCHLOP7NRNVZUCAB5JMI4AQHI5YH4O25N7LX3QGBQJUK` |
 | Escrow | `examples/escrow/escrow.ts` | 3,769 B | `13abffb755d410fc0b8f46b88d3218b3550bd10f461391ac18592c0d1d9ea9a5` | `CBYOX4XHUEDU5X2GZAZIHLY2LJBG7IMGJGU5PLBI7F4LZIEGU44SQTTC` |
-| Registry | `examples/registry/registry.ts` | 3,822 B | `543317013642a235ae42aa3509e1b24ab440f595092546e04aa94ac0666e5913` | `CBZXHRN445EPNHS7C2BLOA75ECLN2EGVZPFH2A4XWIDSGKTFPABQQVTJ` |
+| Registry | `examples/registry/registry.ts` | 3,834 B | `5c06cdd94ad7a0aac552640a10308286baa248088506d7f7336cb61982332230` | `CBWHAYIJFTMBOEMQ5QNVRX75E4BL4SNAEOHMTWIL2NTTZGD5MP7LE3P7` |
 | Order | `examples/order/order.ts` | 4,418 B | `de76728e39a99fedea838b0be30713859547d2c99f4eb95e62647adc17194c6a` | `CD57WQ7E2S7OIQRQK6X34AQ23NXTJH4FYNQCDGRNOAQAZR5IY4DZQXKU` |
 | Vault | `examples/vault/vault.ts` | 3,240 B | `1f60f9bfcf8e6d4277e191ca13b5d48a23aa7e1a5270d62546bd0bf402d5dd70` | `CDWRK6AQTYYUGHE66ODJZL4WXJCSH6NXKE3NGSCUEVHFUWHRSMZS7EBK` |
 | Notes | `examples/notes/notes.ts` | 6,718 B | `5fe938eff01843182a83a6d1099b9e7083043c463b5be09cdcde90d72753087d` | `CCRLHUEU4NR4P5ZTH3LN7IPHBT66S63OTHZYKJQ5KJRIECB42L32VJPK` |
@@ -176,11 +177,15 @@ Transactions from the verified runs:
   `tso-registry`: `register` → `has` true → `bump` 3 → 8 → `scoreOf` 8 → `count` 1
 - current `tso-escrow` funded (250,000 TSO): tx `ba23a1c9c888a2571fd92b0704b6f75f510203c32da26644010df94541f5079e`;
   a zero-amount escrow is rejected in `fund` with `Error(Contract, #4)` (InvalidAmount)
-- current `tso-registry` (capacity 10): `register` tx
+- previous `tso-registry` `CBZXHRN4…` (capacity 10, before the `register` cap): `register` tx
   `b941c1ed3c1987a4c4e78a0955934c31274821a021f26980d55bb7794f3b80f7`, `bump` by 100 caps at 100,
   `deactivate` tx `b7c8646683d9068865d990ef617da42671fbe50a5f72eb20a0704cd6672e4613` (has → false,
   count → 0), re-`register` tx `397fecb4ef743c0c0d42e4d6115c2b9b099eb436c8f8672e5b3a29a0c7ebd8ef`
   (has → true, count → 1, score 7)
+- current `tso-registry` `CBWHAYIJ…` (capacity 10): `register(dev, 500)` tx
+  `556a4d02da2e4bc0918607267fcf7940ac37de8506931c52fe6aeaf55f7d5bdc` → `has` true, `scoreOf` **100**
+  and `count` 1 (register clamps above 100), `bump(dev, 100)` tx
+  `b6377aa00c5e3e42c62faba70247a2c89d23af7eb82d9499d61067cf3149b3fa` → still 100
 - current `tso-notes`: `add` tx `66b1f43e914e9bca2126955e30eb64afc720c32f6adb94001810c0c2373b0306`; `hasNote(0)`
   → true with `pinnedCount` still 0 (pure view); `pin(0)` tx
   `b02598c6f61486e7cacba30eaab0dd0b0f428e7a2ca449fa4e31cfd7a2007ce9` → `pinnedCount` 1; `pin(5)`
@@ -191,8 +196,8 @@ insufficient balance and `Error(Auth, InvalidAction)` without the owner's signat
 `release` (buyer) and `refund` on the escrow — before the deadline `refund` requires the seller's
 signature, from the deadline on it requires the buyer's, a second `release`/`refund` returns
 `#3 AlreadyReleased`, and `fund` rejects a non-positive amount with `#4 InvalidAmount` —,
-`register` → `has` → `bump` (while loop, struct field reads, `@temporary` write, cap at 100) →
-`deactivate` (`has` false, `total` 0) → `register` again reusing the slot →
+`register` (clamps above 100) → `has` → `bump` (while loop, struct field reads, `@temporary` write,
+cap at 100) → `deactivate` (`has` false, `total` 0) → `register` again reusing the slot →
 `scoreOf` → `count` on the registry, `addLine` → `pay` → `ship` on the order (`statusOf` returns
 `Created` → `Paid` → `Shipped`, `lineStatus` returns the enum stored in the map), and `deposit` →
 `withdraw` on the vault (which calls the token contract through its generated `TokenClient`:
@@ -313,7 +318,7 @@ Honest list of what a judge will not find in this repository:
   `cargo test` on the host (62 tests across the eight examples). They prove deployability,
   constructor storage and typed-client wiring; they do not assert business logic or auth outcomes
   yet (behaviour is covered on testnet); the compiler suite
-  (460 tests, golden Rust files) and the on-chain runs above.
+  (494 tests, golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`

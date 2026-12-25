@@ -5,7 +5,7 @@
 // TypeScript requires locals to be initialized and does not reject unused names.
 #![allow(unused_assignments)]
 #![allow(unused_variables)]
-use soroban_sdk::{contract, contracterror, contractevent, contractimpl, contracttype, Address, Env, token::TokenClient};
+use soroban_sdk::{contract, contracterror, contractevent, contractimpl, contracttype, Address, Env};
 
 const DAY_IN_LEDGERS: u32 = 17_280;
 const INSTANCE_BUMP_AMOUNT: u32 = 7 * DAY_IN_LEDGERS;
@@ -101,7 +101,7 @@ impl Escrow {
         // L58
         buyer.require_auth();
         // L59
-        TokenClient::new(&env, &token).transfer(&buyer, &env.current_contract_address(), &amount);
+        soroban_sdk::token::TokenClient::new(&env, &token).transfer(&buyer, &env.current_contract_address(), &amount);
         // L60
         env.storage().instance().set(&DataKey::Funded, &true);
         // L61
@@ -132,7 +132,7 @@ impl Escrow {
         // L71
         env.storage().instance().set(&DataKey::Released, &true);
         // L72
-        TokenClient::new(&env, &token).transfer(&env.current_contract_address(), &seller, &amount);
+        soroban_sdk::token::TokenClient::new(&env, &token).transfer(&env.current_contract_address(), &seller, &amount);
         // L73
         Released { to: seller, amount: amount }.publish(&env);
         Ok(())
@@ -169,7 +169,7 @@ impl Escrow {
         // L90
         env.storage().instance().set(&DataKey::Released, &true);
         // L91
-        TokenClient::new(&env, &token).transfer(&env.current_contract_address(), &buyer, &amount);
+        soroban_sdk::token::TokenClient::new(&env, &token).transfer(&env.current_contract_address(), &buyer, &amount);
         // L92
         Refunded { to: buyer, amount: amount }.publish(&env);
         Ok(())

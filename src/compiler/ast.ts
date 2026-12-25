@@ -33,6 +33,8 @@ export interface ArrayLiteral extends Position {
 export interface Ident extends Position {
   kind: "ident";
   name: string;
+  /** Unique Rust local name for this binding, set by the validator (scope-safe). */
+  rustName?: string;
 }
 
 export interface ThisExpr extends Position {
@@ -110,6 +112,8 @@ export type Expr =
 export interface VarDecl extends Position {
   kind: "var";
   name: string;
+  /** Unique Rust local name for this declaration, set by the validator. */
+  rustName?: string;
   isConst: boolean;
   type: TypeRef;
   init: Expr;
@@ -117,7 +121,7 @@ export interface VarDecl extends Position {
 
 export type AssignTarget =
   | { kind: "state"; name: string }
-  | { kind: "local"; name: string };
+  | { kind: "local"; name: string; rustName?: string };
 
 export interface AssignStmt extends Position {
   kind: "assign";
@@ -149,6 +153,8 @@ export interface ForStmt extends Position {
 export interface ForOfStmt extends Position {
   kind: "forOf";
   name: string;
+  /** Unique Rust name of the loop binding, set by the validator. */
+  rustName?: string;
   isConst: boolean;
   iterable: Expr;
   /** Element type of the iterated Vec, set by the validator. */
@@ -170,6 +176,8 @@ export interface SwitchCase extends Position {
   bindings: string[];
   /** Payload types of the bindings, set by the validator. */
   bindingTypes?: TypeRef[];
+  /** Unique Rust names of the bindings ('_' for wildcards), set by the validator. */
+  bindingNames?: string[];
   body: Stmt[];
 }
 
@@ -283,6 +291,8 @@ export interface MethodDecl extends Position {
   isConstructor: boolean;
   /** @public marks a method as intentionally callable without requireAuth(); silence TSB100. */
   isPublic?: boolean;
+  /** @view promises the method does not write state and never calls tokenTransfer. */
+  isView?: boolean;
   params: Param[];
   returnType: TypeRef;
   body: Stmt[];

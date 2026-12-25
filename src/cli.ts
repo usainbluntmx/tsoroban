@@ -22,8 +22,8 @@ Commands:
                                   --network <testnet|mainnet|futurenet|localnet>
                                   --source <identity>
                                   --alias <name>
-                                  --deny-warnings fails on warnings (default on mainnet)
-                                  --allow-warnings skips the mainnet warning gate
+                                  --deny-warnings fails on any warning
+                                  --allow-warnings skips the mainnet TSB100 gate
   test <file.ts> [--out dir]      Generate and run the Rust unit tests with cargo test
   fmt <file.ts> [--check]         Print the generated Rust formatted with rustfmt
                                   --check exits 1 when the emitted Rust is not clean
@@ -121,7 +121,8 @@ export async function runDeploy(
   const outRoot = typeof flags["out"] === "string" ? flags["out"] : "out";
   const alias = typeof flags["alias"] === "string" ? flags["alias"] : undefined;
   const allowWarnings = flags["allow-warnings"] === true;
-  const denyWarnings = flags["deny-warnings"] === true || (network === "mainnet" && !allowWarnings);
+  const denyWarnings = flags["deny-warnings"] === true;
+  const denyAuthWarnings = network === "mainnet" && !allowWarnings;
   const outcome = deployContract(sourceCode, file, {
     outRoot,
     network,
@@ -129,6 +130,7 @@ export async function runDeploy(
     ...(alias ? { alias } : {}),
     ...(flags["force"] === true ? { force: true } : {}),
     ...(denyWarnings ? { denyWarnings: true } : {}),
+    ...(denyAuthWarnings ? { denyAuthWarnings: true } : {}),
     ctorArgs: passthrough,
   });
   for (const diagnostic of outcome.diagnostics) {

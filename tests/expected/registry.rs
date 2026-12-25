@@ -86,112 +86,119 @@ impl Registry {
             return Err(ContractError::Full);
         }
         // L53
-        let profile: Profile = Profile { owner: owner.clone(), score: score, active: true };
+        let mut capped: u32 = score;
         // L54
-        { let __k = DataKey::Profiles(owner.clone()); env.storage().persistent().set(&__k, &profile); env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); };
-        // L55
-        env.storage().instance().set(&DataKey::Total, &(env.storage().instance().get::<DataKey, u32>(&DataKey::Total).unwrap_or(0) + 1));
-        // L56
-        env.storage().instance().set(&DataKey::LastScore, &score);
+        if capped > 100 {
+            // L55
+            capped = 100;
+        }
         // L57
-        Registered { owner: owner, score: score }.publish(&env);
+        let profile: Profile = Profile { owner: owner.clone(), score: capped, active: true };
+        // L58
+        { let __k = DataKey::Profiles(owner.clone()); env.storage().persistent().set(&__k, &profile); env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); };
+        // L59
+        env.storage().instance().set(&DataKey::Total, &(env.storage().instance().get::<DataKey, u32>(&DataKey::Total).unwrap_or(0) + 1));
+        // L60
+        env.storage().instance().set(&DataKey::LastScore, &capped);
+        // L61
+        Registered { owner: owner, score: capped }.publish(&env);
         Ok(())
     }
 
     pub fn bump(env: Env, owner: Address, by: u32) -> Result<u32, ContractError> {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L63
+        // L67
         owner.require_auth();
-        // L64
+        // L68
         let fallback: Profile = Profile { owner: owner.clone(), score: 0, active: false };
-        // L65
+        // L69
         let current: Profile = { let __k = DataKey::Profiles(owner.clone()); let __o: Option<Profile> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(fallback) };
-        // L66
+        // L70
         if !current.active {
-            // L67
+            // L71
             return Err(ContractError::NotRegistered);
         }
-        // L69
+        // L73
         let mut next: u32 = current.score;
-        // L70
+        // L74
         let mut i: u32 = 0;
-        // L71
+        // L75
         while i < by {
-            // L72
+            // L76
             next = next + 1;
-            // L73
+            // L77
             i = i + 1;
         }
-        // L75
+        // L79
         if next > 100 {
-            // L76
+            // L80
             next = 100;
         }
-        // L78
+        // L82
         { let __k = DataKey::Profiles(owner.clone()); env.storage().persistent().set(&__k, &(Profile { owner: current.owner.clone(), score: next, active: true })); env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); };
-        // L79
+        // L83
         env.storage().instance().set(&DataKey::LastScore, &next);
-        // L80
+        // L84
         env.storage().temporary().set(&DataKey::Draft, &next);
         env.storage().temporary().extend_ttl(&DataKey::Draft, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT);
-        // L81
+        // L85
         Bumped { owner: owner, score: next }.publish(&env);
-        // L82
+        // L86
         return Ok({ let __k = DataKey::Draft; let __o: Option<u32> = env.storage().temporary().get(&__k); __o.unwrap_or(0) });
     }
 
     pub fn deactivate(env: Env, owner: Address) -> Result<(), ContractError> {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L88
+        // L92
         owner.require_auth();
-        // L89
+        // L93
         let fallback: Profile = Profile { owner: owner.clone(), score: 0, active: false };
-        // L90
+        // L94
         let current: Profile = { let __k = DataKey::Profiles(owner.clone()); let __o: Option<Profile> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(fallback) };
-        // L91
+        // L95
         if !current.active {
-            // L92
+            // L96
             return Err(ContractError::NotRegistered);
         }
-        // L94
+        // L98
         { let __k = DataKey::Profiles(owner); env.storage().persistent().set(&__k, &(Profile { owner: current.owner.clone(), score: current.score, active: false })); env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); };
-        // L99
+        // L103
         env.storage().instance().set(&DataKey::Total, &(env.storage().instance().get::<DataKey, u32>(&DataKey::Total).unwrap_or(0) - 1));
         Ok(())
     }
 
     pub fn scoreOf(env: Env, owner: Address) -> u32 {
-        // L103
+        // L107
         let fallback: Profile = Profile { owner: owner.clone(), score: 0, active: false };
-        // L104
+        // L108
         let current: Profile = { let __k = DataKey::Profiles(owner); let __o: Option<Profile> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(fallback) };
-        // L105
+        // L109
         if !current.active {
-            // L106
+            // L110
             return 0;
         }
-        // L108
+        // L112
         return current.score;
     }
 
     pub fn has(env: Env, owner: Address) -> bool {
-        // L112
+        // L116
         let fallback: Profile = Profile { owner: owner.clone(), score: 0, active: false };
-        // L113
+        // L117
         let current: Profile = { let __k = DataKey::Profiles(owner); let __o: Option<Profile> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(fallback) };
-        // L114
+        // L118
         return current.active;
     }
 
     pub fn count(env: Env) -> u32 {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L118
+        // L122
         return env.storage().instance().get::<DataKey, u32>(&DataKey::Total).unwrap_or(0);
     }
 
     pub fn last(env: Env) -> u32 {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L122
+        // L126
         return env.storage().instance().get::<DataKey, u32>(&DataKey::LastScore).unwrap_or(0);
     }
 }

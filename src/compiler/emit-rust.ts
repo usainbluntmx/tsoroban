@@ -108,7 +108,6 @@ class Emitter {
       items.add("IntoVal");
       items.add("Symbol");
     }
-    if (this.ir.features.usesTokenTransfer) items.add("token::TokenClient");
     if (this.ir.functions.length > 0) items.add("Env");
 
     const types = new Set<string>();
@@ -351,31 +350,34 @@ class Emitter {
       onStmt: (stmt) => {
         if (stmt.kind === "var") {
           const isClient = this.ir.clients.some((client) => client.name === stmt.type.name);
-          if (isClient) this.clientHandles.add(stmt.name);
-          if (!isCopy(stmt.type) && !isClient) tracked.set(stmt.name, stmt.type);
+          const rustName = stmt.rustName ?? stmt.name;
+          if (isClient) this.clientHandles.add(rustName);
+          if (!isCopy(stmt.type) && !isClient) tracked.set(rustName, stmt.type);
         } else if (stmt.kind === "for") {
           if (stmt.init && stmt.init.kind === "var" && !isCopy(stmt.init.type)) {
-            tracked.set(stmt.init.name, stmt.init.type);
+            tracked.set(stmt.init.rustName ?? stmt.init.name, stmt.init.type);
           }
         } else if (stmt.kind === "forOf") {
           if (stmt.elementType && !isCopy(stmt.elementType)) {
-            tracked.set(stmt.name, stmt.elementType);
+            tracked.set(stmt.rustName ?? stmt.name, stmt.elementType);
           }
         } else if (stmt.kind === "switch") {
           for (const item of stmt.cases) {
+            const names = item.bindingNames ?? item.bindings;
             if (item.bindingTypes) {
-              item.bindings.forEach((binding, index) => {
+              item.bindings.forEach((_binding, index) => {
                 const bindingType = item.bindingTypes?.[index];
-                if (bindingType && !isCopy(bindingType)) tracked.set(binding, bindingType);
+                const name = names[index];
+                if (bindingType && name && !isCopy(bindingType)) tracked.set(name, bindingType);
               });
             } else {
               const decl = this.ir.enums.find((candidate) => candidate.name === item.caseEnum);
               const variant = decl?.variants.find((candidate) => candidate.name === item.variant);
               if (variant) {
                 variant.fields.forEach((field, index) => {
-                  const binding = item.bindings[index];
-                  if (binding !== undefined && !isCopy(field.type)) {
-                    tracked.set(binding, field.type);
+                  const name = names[index];
+                  if (name !== undefined && !isCopy(field.type)) {
+                    tracked.set(name, field.type);
                   }
                 });
               }
@@ -468,15 +470,17 @@ class Emitter {
             throw new Error("client handle initializer is not a clientAt call");
           }
           const address = stmt.init.args[1] as Expr;
-          this.clientHandles.add(stmt.name);
+          const handleName = stmt.rustName ?? stmt.name;
+          this.clientHandles.add(handleName);
           this.push(
-            `${pad}let ${stmt.name} = ${client.name}Client::new(&env, &${this.emitBorrowed(address)});`,
+            `${pad}let ${handleName} = ${client.name}Client::new(&env, &${this.emitBorrowed(address)});`,
           );
           return;
         }
-        const mut = this.uses?.isReassigned(stmt.name) ? "mut " : "";
-        this.declLoopDepth.set(stmt.name, this.loopDepth);
-        this.push(`${pad}let ${mut}${stmt.name}: ${rustType(stmt.type)} = ${this.emitExpr(stmt.init)};`);
+        const rustName = stmt.rustName ?? stmt.name;
+        const mut = this.uses?.isReassigned(rustName) ? "mut " : "";
+        this.declLoopDepth.set(rustName, this.loopDepth);
+        this.push(`${pad}let ${mut}${rustName}: ${rustType(stmt.type)} = ${this.emitExpr(stmt.init)};`);
         return;
       }
       case "assign": {
@@ -493,7 +497,7 @@ class Emitter {
           }
           return;
         }
-        this.push(`${pad}${stmt.target.name} = ${this.emitExpr(stmt.value)};`);
+        this.push(`${pad}${stmt.target.rustName ?? stmt.target.name} = ${this.emitExpr(stmt.value)};`);
         return;
       }
       case "if": {
@@ -548,15 +552,16 @@ class Emitter {
       }
       case "forOf": {
         const hasBreak = loopControl(stmt.body, "break");
-        const needsMut = !stmt.isConst && assignsLocal(stmt.body, stmt.name);
+        const bindingName = stmt.rustName ?? stmt.name;
+        const needsMut = !stmt.isConst && assignsLocal(stmt.body, stmt.name, bindingName);
         this.loopCounter += 1;
         const label = hasBreak ? `tsoroban_for_${this.loopCounter}` : undefined;
         const iterable = this.emitBorrowed(stmt.iterable);
         this.push(
-          `${pad}${label ? `'${label}: ` : ""}for ${needsMut ? "mut " : ""}${stmt.name} in ${iterable}.iter() {`,
+          `${pad}${label ? `'${label}: ` : ""}for ${needsMut ? "mut " : ""}${bindingName} in ${iterable}.iter() {`,
         );
         this.loopDepth += 1;
-        this.declLoopDepth.set(stmt.name, this.loopDepth);
+        this.declLoopDepth.set(bindingName, this.loopDepth);
         this.loopStack.push({ kind: "forOf", label });
         for (const inner of stmt.body) this.emitStmt(inner, indent + 4);
         this.loopStack.pop();
@@ -584,29 +589,32 @@ class Emitter {
       }
       case "switch": {
         for (const item of stmt.cases) {
-          for (const binding of item.bindings) this.declLoopDepth.set(binding, this.loopDepth);
+          for (const binding of item.bindingNames ?? item.bindings) {
+            this.declLoopDepth.set(binding, this.loopDepth);
+          }
         }
         this.push(`${pad}match ${this.emitExpr(stmt.selector)} {`);
         const isResult = stmt.enumName === "Result";
         const isInvokeError = stmt.enumName === "InvokeError";
         for (const item of stmt.cases) {
+          const names = item.bindingNames ?? item.bindings;
           let pattern: string;
           if (isResult) {
             pattern =
               item.variant === "Ok"
-                ? item.bindings.length > 0
-                  ? `Ok(${item.bindings[0]})`
+                ? names.length > 0
+                  ? `Ok(${names[0]})`
                   : "Ok(_)"
-                : `Err(${item.bindings[0] ?? "_"})`;
+                : `Err(${names[0] ?? "_"})`;
           } else if (isInvokeError) {
             pattern =
               item.variant === "Contract"
-                ? `soroban_sdk::InvokeError::Contract(${item.bindings[0] ?? "_"})`
+                ? `soroban_sdk::InvokeError::Contract(${names[0] ?? "_"})`
                 : "soroban_sdk::InvokeError::Abort";
           } else {
             pattern =
-              item.bindings.length > 0
-                ? `${item.caseEnum}::${item.variant}(${item.bindings.join(", ")})`
+              names.length > 0
+                ? `${item.caseEnum}::${item.variant}(${names.join(", ")})`
                 : `${item.caseEnum}::${item.variant}`;
           }
           this.push(`${pad}    ${pattern} => {`);
@@ -667,7 +675,7 @@ class Emitter {
         text = expr.value ? "true" : "false";
         break;
       case "ident":
-        text = this.emitIdent(expr.name);
+        text = this.emitIdent(expr.rustName ?? expr.name);
         break;
       case "this":
         throw new Error("the validator rejects bare 'this'");
@@ -762,7 +770,7 @@ class Emitter {
 
   /** A place expression rooted at a local or a state read, with no clones. */
   private emitPlace(expr: Expr): string | undefined {
-    if (expr.kind === "ident") return expr.name;
+    if (expr.kind === "ident") return expr.rustName ?? expr.name;
     if (expr.kind !== "prop" || expr.enumOf) return undefined;
     if (expr.object.kind === "this") return this.emitStateRead(this.field(expr.name));
     const base = this.emitPlace(expr.object);
@@ -778,7 +786,7 @@ class Emitter {
   private borrowRoot(expr: Expr): void {
     let current: Expr = expr;
     while (current.kind === "prop" && !current.enumOf) current = current.object;
-    if (current.kind === "ident") this.uses?.borrow(current.name);
+    if (current.kind === "ident") this.uses?.borrow(current.rustName ?? current.name);
   }
 
   /** Emits an expression in a borrowed position (method receiver, &arg, store by reference). */
@@ -869,7 +877,7 @@ class Emitter {
         }
         case "tokenTransfer": {
           const [token, from, to, amount] = expr.args as Expr[];
-          return `TokenClient::new(&env, &${this.emitBorrowed(token as Expr)}).transfer(&${this.emitBorrowed(from as Expr)}, &${this.emitBorrowed(to as Expr)}, &${this.emitBorrowed(amount as Expr)})`;
+          return `soroban_sdk::token::TokenClient::new(&env, &${this.emitBorrowed(token as Expr)}).transfer(&${this.emitBorrowed(from as Expr)}, &${this.emitBorrowed(to as Expr)}, &${this.emitBorrowed(amount as Expr)})`;
         }
         case "contractAddress":
           return "env.current_contract_address()";
@@ -880,7 +888,7 @@ class Emitter {
           const innerCallee = inner.callee as Extract<Expr, { kind: "prop" }>;
           const handle = innerCallee.object as Extract<Expr, { kind: "ident" }>;
           const args = inner.args.map((arg) => `&${this.emitBorrowed(arg)}`).join(", ");
-          return `${handle.name}.try_${innerCallee.name}(${args})`;
+          return `${handle.rustName ?? handle.name}.try_${innerCallee.name}(${args})`;
         }
         case "unwrapCall": {
           const resultArg = expr.args[0] as Expr;
@@ -896,9 +904,12 @@ class Emitter {
     }
 
     if (callee.kind === "prop") {
-      if (callee.object.kind === "ident" && this.clientHandles.has(callee.object.name)) {
-        const args = expr.args.map((arg) => `&${this.emitBorrowed(arg)}`).join(", ");
-        return `${callee.object.name}.${callee.name}(${args})`;
+      if (callee.object.kind === "ident") {
+        const handleName = callee.object.rustName ?? callee.object.name;
+        if (this.clientHandles.has(handleName)) {
+          const args = expr.args.map((arg) => `&${this.emitBorrowed(arg)}`).join(", ");
+          return `${handleName}.${callee.name}(${args})`;
+        }
       }
       if (callee.name === "requireAuth") {
         return `${this.emitBorrowed(callee.object)}.require_auth()`;
@@ -1021,24 +1032,30 @@ function defaultFor(type: TypeRef): string {
 }
 
 /** True when the statements assign to the given local name somewhere in their tree. */
-function assignsLocal(stmts: Stmt[], name: string): boolean {
+function assignsLocal(stmts: Stmt[], name: string, rustName = name): boolean {
   for (const stmt of stmts) {
     switch (stmt.kind) {
       case "assign":
-        if (stmt.target.kind === "local" && stmt.target.name === name) return true;
+        if (stmt.target.kind === "local" && (stmt.target.rustName ?? stmt.target.name) === rustName) {
+          return true;
+        }
         break;
       case "if":
-        if (assignsLocal(stmt.then, name)) return true;
-        if (stmt.else && assignsLocal(stmt.else, name)) return true;
+        if (assignsLocal(stmt.then, name, rustName)) return true;
+        if (stmt.else && assignsLocal(stmt.else, name, rustName)) return true;
         break;
       case "while":
       case "for":
       case "forOf":
-        if (assignsLocal(stmt.body, name)) return true;
+        if (stmt.kind === "for") {
+          if (stmt.init && assignsLocal([stmt.init], name, rustName)) return true;
+          if (stmt.update && assignsLocal([stmt.update], name, rustName)) return true;
+        }
+        if (assignsLocal(stmt.body, name, rustName)) return true;
         break;
       case "switch":
-        if (stmt.cases.some((item) => assignsLocal(item.body, name))) return true;
-        if (stmt.defaultBody && assignsLocal(stmt.defaultBody, name)) return true;
+        if (stmt.cases.some((item) => assignsLocal(item.body, name, rustName))) return true;
+        if (stmt.defaultBody && assignsLocal(stmt.defaultBody, name, rustName)) return true;
         break;
       default:
         break;
@@ -1111,19 +1128,19 @@ class UseTracker {
     walkStatements(body, {
       onStmt: (stmt) => {
         if (stmt.kind === "assign" && stmt.target.kind === "local") {
-          this.reassigned.add(stmt.target.name);
+          this.reassigned.add(stmt.target.rustName ?? stmt.target.name);
         }
       },
       onExpr: (expr) => {
         if (expr.kind === "ident") {
-          this.countIdent(expr.name);
+          this.countIdent(expr.rustName ?? expr.name);
         } else if (
           expr.kind === "call" &&
           expr.callee.kind === "prop" &&
           expr.callee.object.kind === "ident" &&
           (expr.callee.name === "push" || expr.callee.name === "set")
         ) {
-          this.reassigned.add(expr.callee.object.name);
+          this.reassigned.add(expr.callee.object.rustName ?? expr.callee.object.name);
         }
       },
     });

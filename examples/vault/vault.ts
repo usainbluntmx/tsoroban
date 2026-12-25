@@ -59,8 +59,8 @@ export class Vault {
     return this.shares.get(who) ?? 0n;
   }
 
-  // @public: read-only view over the token client.
-  @public
+  // @view: read-only view over the token client.
+  @view
   tokenBalance(): i128 {
     const token: Token = clientAt(Token, this.token);
     return token.balance(contractAddress());
