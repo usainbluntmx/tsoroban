@@ -2,17 +2,28 @@ import type { Expr, Stmt } from "./ast.js";
 import type { ContractIR, IRFunction, IRStateField, IRStruct } from "./ir.js";
 import { isVec, type TypeRef } from "./types.js";
 
-/** A deterministic behavior expectation derived from the AST with default arguments. */
+/** One parameter replaced by a non-default value in a behavior case. */
+export interface BehaviorOverride {
+  index: number;
+  value: StaticValue;
+}
+
+/** A deterministic behavior expectation derived from the AST for one argument vector. */
 export interface BehaviorPlan {
   fn: IRFunction;
   kind: "error" | "value";
   /** Error variant for kind === "error". */
   variant?: string;
-  /** Rust expression for the expected return value for kind === "value". */
+  /** Rust expression for the expected return value for kind === "value". Undefined for a void success. */
   rustValue?: string;
+  /** True for the all-default argument vector (keeps the historical test names). */
+  isDefault: boolean;
+  /** Parameters that differ from the generated defaults, in parameter order. */
+  overrides: BehaviorOverride[];
 }
 
-type StaticValue =
+/** A concrete value produced by the static evaluator. */
+export type StaticValue =
   | { t: "int"; v: bigint }
   | { t: "bool"; v: boolean }
   | { t: "str"; v: string }
@@ -79,10 +90,12 @@ function cloneEnv(env: SimEnv): SimEnv {
 }
 
 /**
- * Evaluates methods with the generated default arguments and the state produced by the default
- * constructor. When the path is fully deterministic it yields a plan: a concrete contract error
- * or a concrete return value. Anything unknown (external calls, unknown branches, loops that
- * could run) aborts that method's plan, so the generated assertions never guess.
+ * Evaluates every method against the state produced by the default constructor, once with the
+ * generated default arguments and then once per parameter replaced by a non-default value.
+ * When a path is fully deterministic it yields a plan: a concrete contract error, a concrete
+ * return value (including a success for methods that return Result) or a void success.
+ * Anything unknown (external calls, unknown branches, loops that could run) or able to trap on
+ * the host aborts that case, so the generated assertions never guess.
  */
 export function planBehaviorAssertions(ir: ContractIR): BehaviorPlan[] {
   const simulator = new Simulator(ir);
@@ -91,23 +104,141 @@ export function planBehaviorAssertions(ir: ContractIR): BehaviorPlan[] {
   const plans: BehaviorPlan[] = [];
   for (const fn of ir.functions) {
     if (fn.isConstructor) continue;
-    const env: SimEnv = { state: cloneState(initial), locals: new Map() };
-    for (const param of fn.params) {
-      env.locals.set(param.name, simulator.defaultStatic(param.type));
-    }
-    simulator.reset();
-    const outcome = simulator.execBlock(fn.body, env);
-    if (simulator.mayTrap) continue;
-    if (outcome.flow === "error") {
-      plans.push({ fn, kind: "error", variant: outcome.variant });
-      continue;
-    }
-    if (outcome.flow === "return" && outcome.hasValue && !fn.returnsResult) {
-      const rustValue = simulator.formatValue(outcome.value, fn.returnType);
-      if (rustValue !== undefined) plans.push({ fn, kind: "value", rustValue });
+    for (const vector of argumentVectors(ir, simulator, fn)) {
+      const plan = simulateCall(ir, simulator, fn, initial, vector);
+      if (plan) plans.push(plan);
     }
   }
   return plans;
+}
+
+interface ArgumentVector {
+  values: (StaticValue | undefined)[];
+  overrides: BehaviorOverride[];
+  isDefault: boolean;
+}
+
+/** Default arguments, plus one vector per parameter that has a renderable non-default value. */
+function argumentVectors(ir: ContractIR, simulator: Simulator, fn: IRFunction): ArgumentVector[] {
+  const defaults = fn.params.map((param) => simulator.defaultStatic(param.type));
+  const vectors: ArgumentVector[] = [{ values: defaults, overrides: [], isDefault: true }];
+  const seen = new Set<string>([vectorKey(defaults)]);
+  fn.params.forEach((param, index) => {
+    const alternate = simulator.alternateStatic(param.type);
+    if (alternate === undefined) return;
+    if (formatStaticArg(ir, alternate, param.type) === undefined) return;
+    const values = defaults.slice();
+    values[index] = alternate;
+    const key = vectorKey(values);
+    if (seen.has(key)) return;
+    seen.add(key);
+    vectors.push({ values, overrides: [{ index, value: alternate }], isDefault: false });
+  });
+  return vectors;
+}
+
+function vectorKey(values: (StaticValue | undefined)[]): string {
+  return values.map((value) => staticKey(value)).join("|");
+}
+
+function staticKey(value: StaticValue | undefined): string {
+  if (value === undefined) return "?";
+  switch (value.t) {
+    case "int":
+      return `i${value.v}`;
+    case "bool":
+      return value.v ? "b1" : "b0";
+    case "str":
+      return `s${JSON.stringify(value.v)}`;
+    case "enum":
+      return `e${value.v}`;
+    case "missing":
+      return "m";
+    case "vec":
+      return `v[${value.items.map((item) => staticKey(item)).join(",")}]`;
+    case "struct":
+      return `{${[...value.fields].map(([name, field]) => `${name}:${staticKey(field)}`).join(",")}}`;
+    case "map":
+      return `m{${[...value.entries].map(([key, entry]) => `${key}:${staticKey(entry)}`).join(",")}}`;
+  }
+}
+
+function simulateCall(
+  ir: ContractIR,
+  simulator: Simulator,
+  fn: IRFunction,
+  initial: Map<string, StaticValue | undefined>,
+  vector: ArgumentVector,
+): BehaviorPlan | undefined {
+  const env: SimEnv = { state: cloneState(initial), locals: new Map() };
+  fn.params.forEach((param, index) => {
+    env.locals.set(param.name, cloneValue(vector.values[index]));
+  });
+  simulator.reset();
+  const outcome = simulator.execBlock(fn.body, env);
+  if (simulator.mayTrap) return undefined;
+  const base = { fn, isDefault: vector.isDefault, overrides: vector.overrides };
+  if (outcome.flow === "error") {
+    return { ...base, kind: "error", variant: outcome.variant };
+  }
+  if (outcome.flow === "return" && outcome.hasValue) {
+    const rustValue = formatStaticArg(ir, outcome.value, fn.returnType);
+    return rustValue === undefined ? undefined : { ...base, kind: "value", rustValue };
+  }
+  // A void method that throws returns Ok(()) when it falls through or hits a bare return.
+  if (fn.returnsResult && fn.returnType.name === "void") {
+    if (outcome.flow === "return" || outcome.flow === "continue") {
+      return { ...base, kind: "value" };
+    }
+  }
+  return undefined;
+}
+
+/** Renders a simulated value as a Rust expression for the generated tests. */
+export function formatStaticArg(
+  ir: ContractIR,
+  value: StaticValue | undefined,
+  type: TypeRef,
+): string | undefined {
+  if (value === undefined) return undefined;
+  if (value.t === "int") {
+    const limits: Record<string, [bigint, bigint]> = {
+      u32: [0n, 4_294_967_295n],
+      u64: [0n, 18_446_744_073_709_551_615n],
+      i64: [-9_223_372_036_854_775_808n, 9_223_372_036_854_775_807n],
+      i128: [
+        -170_141_183_460_469_231_731_687_303_715_884_105_728n,
+        170_141_183_460_469_231_731_687_303_715_884_105_727n,
+      ],
+    };
+    const range = limits[type.name];
+    if (!range || value.v < range[0] || value.v > range[1]) return undefined;
+    return `${value.v}${type.name}`;
+  }
+  if (value.t === "bool") return value.v ? "true" : "false";
+  if (value.t === "str" && type.name === "string") {
+    return `soroban_sdk::String::from_str(&env, "${value.v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}")`;
+  }
+  if (value.t === "enum") {
+    const decl = ir.enums.find((candidate) => candidate.name === type.name);
+    const variant = decl?.variants.find(
+      (candidate) => candidate.name === value.v && candidate.fields.length === 0,
+    );
+    if (!decl || !variant) return undefined;
+    return `crate::${decl.name}::${variant.name}`;
+  }
+  if (value.t === "struct") {
+    const struct = ir.structs.find((candidate) => candidate.name === type.name);
+    if (!struct) return undefined;
+    const parts: string[] = [];
+    for (const field of struct.fields) {
+      const rendered = formatStaticArg(ir, value.fields.get(field.name), field.type);
+      if (rendered === undefined) return undefined;
+      parts.push(`${field.name}: ${rendered}`);
+    }
+    return `crate::${struct.name} { ${parts.join(", ")} }`;
+  }
+  return undefined;
 }
 
 function cloneState(state: Map<string, StaticValue | undefined>): Map<string, StaticValue | undefined> {
@@ -222,27 +353,43 @@ class Simulator {
     return state;
   }
 
-  formatValue(value: StaticValue | undefined, type: TypeRef): string | undefined {
-    if (value === undefined) return undefined;
-    if (value.t === "int") {
-      const limits: Record<string, [bigint, bigint]> = {
-        u32: [0n, 4_294_967_295n],
-        u64: [0n, 18_446_744_073_709_551_615n],
-        i64: [-9_223_372_036_854_775_808n, 9_223_372_036_854_775_807n],
-        i128: [
-          -170_141_183_460_469_231_731_687_303_715_884_105_728n,
-          170_141_183_460_469_231_731_687_303_715_884_105_727n,
-        ],
-      };
-      const range = limits[type.name];
-      if (!range || value.v < range[0] || value.v > range[1]) return undefined;
-      return `${value.v}${type.name}`;
+  /** A non-default value for a parameter type, when one can be rendered for the tests. */
+  alternateStatic(type: TypeRef): StaticValue | undefined {
+    switch (type.name) {
+      case "u32":
+      case "u64":
+      case "i64":
+      case "i128":
+        return { t: "int", v: 1n };
+      case "bool":
+        return { t: "bool", v: true };
+      case "string":
+        return { t: "str", v: "t" };
+      case "Symbol":
+      case "Address":
+        return undefined;
+      default: {
+        if (isVec(type)) return undefined;
+        const enumDecl = this.ir.enums.find((candidate) => candidate.name === type.name);
+        if (enumDecl) {
+          const variant = enumDecl.variants.find(
+            (candidate) => candidate.fields.length === 0 && candidate.name !== enumDecl.variants[0]?.name,
+          );
+          return variant ? { t: "enum", v: variant.name } : undefined;
+        }
+        const struct = this.structs.get(type.name);
+        if (struct) {
+          const fields = new Map<string, StaticValue | undefined>();
+          for (const field of struct.fields) {
+            const alternate = this.alternateStatic(field.type);
+            if (alternate === undefined) return undefined;
+            fields.set(field.name, alternate);
+          }
+          return { t: "struct", fields };
+        }
+        return undefined;
+      }
     }
-    if (value.t === "bool") return value.v ? "true" : "false";
-    if (value.t === "str" && type.name === "string") {
-      return `soroban_sdk::String::from_str(&env, "${value.v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}")`;
-    }
-    return undefined;
   }
 
   execBlock(stmts: Stmt[], env: SimEnv): Exec {
@@ -385,7 +532,13 @@ class Simulator {
         return cloneValue(env.locals.get(name));
       }
       case "prop": {
-        if (expr.enumOf) return undefined;
+        if (expr.enumOf) {
+          const decl = this.ir.enums.find((candidate) => candidate.name === expr.enumOf);
+          const variant = decl?.variants.find(
+            (candidate) => candidate.fields.length === 0 && candidate.name === expr.name,
+          );
+          return variant ? { t: "enum", v: variant.name } : undefined;
+        }
         if (expr.object.kind === "this") {
           if (!env.state.has(expr.name)) return undefined;
           const field = this.ir.state.find((candidate) => candidate.name === expr.name);

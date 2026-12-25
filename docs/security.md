@@ -59,7 +59,9 @@ and what a reviewer still has to check. Read this before deploying, especially o
   `@client` call carrying `contractAddress()` inside a struct/Vec literal (or a local holding one)
   counts as own funds. Guard with `if (from == contractAddress()) ...` / `if (from !=
   contractAddress()) { ... }` (both directions and `continue` branches are recognized) or require
-  authorization. The state merge keeps at most two states per point
+  authorization. A local alias of a guarded local (`const alias = from;`) keeps its unknown
+  provenance, so using the alias after guarding `from` still warns; that false positive is
+  accepted (it is never a missing warning). The state merge keeps at most two states per point
   so the analysis stays linear.
 - **Storage is explicit and bounded by construction.** State lives in one instance `DataKey`
   variant per field or one persistent entry per key for `Map<K, V>`. There is no hidden storage.
@@ -119,13 +121,13 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (556 tests, no network) |
+| Subset + typing diagnostics | `npm test` (564 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
-| Generated Rust host tests (`cargo test`, 108 tests incl. missing-auth rejections and deterministic error/value assertions) | `bash scripts/rust-tests.sh` |
+| Generated Rust host tests (`cargo test`, 133 tests incl. missing-auth rejections and deterministic error/value assertions for default and generated argument cases) | `bash scripts/rust-tests.sh` |
 | Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
-| Semantics match a JS reference model on random contracts | `node scripts/differential-fuzz.mjs` (CI, 180 functions / 540 host calls: 280 traps + 260 values, 0 differences; seed configurable) |
+| Semantics match a JS reference model on random contracts | `node scripts/differential-fuzz.mjs` (CI, 240 functions / 720 host calls across u32, i64, i128 and Address contracts: 227 traps + 493 values, 0 differences; seed configurable) |
 | Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 14 contracts) |
 | Literal state writes and Vec get ?? roundtrip on the host | `node scripts/literal-state-check.mjs` (CI) |
 | Static behavior expectations are conservative | `npm test` (`tests/review-round7.test.ts`) and `node scripts/behavior-fixtures-check.mjs` (CI, 8 host-abort/growing-loop fixtures) |

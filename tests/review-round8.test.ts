@@ -13,7 +13,7 @@ function warningsOf(source: string): { code: string; message: string }[] {
     .map((d) => ({ code: d.code, message: d.message }));
 }
 
-function plans(source: string): { name: string; kind: string; detail: string }[] {
+function plans(source: string): { name: string; kind: string; detail: string; isDefault: boolean }[] {
   const outcome = checkSource(source, "fixture.ts");
   assert.deepEqual(outcome.diagnostics.filter((d) => d.severity === "error"), []);
   assert.ok(outcome.ir);
@@ -21,6 +21,7 @@ function plans(source: string): { name: string; kind: string; detail: string }[]
     name: plan.fn.name,
     kind: plan.kind,
     detail: plan.variant ?? plan.rustValue ?? "",
+    isDefault: plan.isDefault,
   }));
 }
 
@@ -46,7 +47,7 @@ export class Crece {
     const started = Date.now();
     const result = plans(source);
     assert.ok(Date.now() - started < 2000);
-    assert.deepEqual(result, [{ name: "f", kind: "value", detail: "2u32" }]);
+    assert.deepEqual(result, [{ name: "f", kind: "value", detail: "2u32", isDefault: true }]);
     const outcome = checkSource(source, "crece.ts");
     assert.ok(outcome.ir);
     const tests = emitTests(outcome.ir);
@@ -98,8 +99,10 @@ export class C {
 `,
   };
   for (const [name, source] of Object.entries(abortCases)) {
-    it(`emits no behavior test for ${name}`, () => {
-      assert.deepEqual(plans(source), []);
+    it(`emits no default-argument behavior test for ${name}`, () => {
+      // A non-default argument can still take a path that does not trap; what must never be
+      // predicted is the default call, which aborts on the host.
+      assert.deepEqual(plans(source).filter((plan) => plan.isDefault), []);
       const outcome = checkSource(source, `${name}.ts`);
       assert.ok(outcome.ir);
       const tests = emitTests(outcome.ir);
@@ -114,7 +117,7 @@ export class C {
   f(): u32 { let v: Vec<u32> = this.list; v.push(1); return this.list.len(); }
 }
 `;
-    assert.deepEqual(plans(source), [{ name: "f", kind: "value", detail: "0u32" }]);
+    assert.deepEqual(plans(source), [{ name: "f", kind: "value", detail: "0u32", isDefault: true }]);
     const outcome = checkSource(source, "copy.ts");
     assert.ok(outcome.ir);
     assert.match(emitTests(outcome.ir), /assert_eq!\(value, 0u32, "f return value/);

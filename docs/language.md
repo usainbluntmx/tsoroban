@@ -445,17 +445,24 @@ module, all behind `#[cfg(test)]` so the wasm is unchanged:
   a specific contract error (for example a zero-amount guard). It asserts
   `matches!(result, Err(Ok(crate::ContractError::Variant)))`; the pass aborts on unknown
   branches, loops, switches, external calls or unknown origins, so it never guesses.
-- `<fn>_returns_default_value` — for non-throwing methods whose default call is provably a scalar
-  or string constant (state defaults, constructor literals, default parameters). It calls the
-  client method and asserts equality (`assert_eq!`). Result-returning methods and struct/enum/
-  Address returns are not asserted yet. The simulator clones values like the language does
-  (local `Vec` copies) and aborts the plan when the simulated path could trap on the host
+- `<fn>_returns_default_value` — when the default call is provably a concrete value or a
+  success: scalars, strings, unit enum variants and structs (`assert_eq!` through the client
+  method), `Ok(Ok(value))` matched for methods that throw (they return `Result`), and
+  `Ok(Ok(()))` for a void method that throws and falls through. `Vec` and `Address` returns are
+  not asserted yet. The simulator clones values like the language does
+  (local `Vec` copies) and drops a case when its simulated path could trap on the host
   (overflow/underflow, division by zero, `Vec.set` out of range, reading an unset non-default
   state field, `requireAuth()` twice in one call), so it never emits an assertion for an aborting
   path. Arithmetic overflow/underflow and division/modulo by zero trap at runtime (the release
   profile keeps `overflow-checks = true`), including constant-folded expressions such as
   `3 - 8` or `5 % 0`; the emitted crate allows rustc's constant-overflow and unconditional-panic
   lints so those compile and trap instead of failing the build.
+- `<fn>_rejects_arguments_<n>` and `<fn>_returns_value_<n>` — for each parameter that accepts a
+  non-default value (1 for integers, `true` for booleans, `"t"` for strings, the next unit enum
+  variant, every struct field bumped), the method is simulated again with only that parameter
+  changed and the rest at their defaults. Each case is independent: a default call that traps
+  drops only the default case (`return x - 1` still gets `x = 1` → `0u32`). Test names are
+  numbered per method and the assertion message lists the arguments.
 - `<fn>_without_auth_is_rejected` — only when every path that returns, throws or falls through
   calls `requireAuth()` before exiting (computed by the flow analysis, not just the first
   statement). It registers the contract, does **not** call `mock_all_auths()`, invokes `try_<fn>`

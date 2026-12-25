@@ -2,14 +2,27 @@
 // integer arithmetic, lists, maps, loops, break/continue and repeated local names, renders them
 // as valid tsoroban TypeScript, and evaluates the same AST with a JavaScript reference model.
 // scripts/differential-fuzz.mjs compiles the contracts and compares host results with this model.
+// Address contracts live in fuzz-addr.ts and are combined into the same corpus.
 
-const U32_MAX = 4_294_967_295n;
+import { generateAddressContract } from "./fuzz-addr.js";
+
+export type FuzzIntType = "u32" | "i64" | "i128";
+
+/** What a contract exercises: integer arithmetic (generated per int type) or Address semantics. */
+export type FuzzContractKind = "int" | "address";
+
+export type FuzzValueType = FuzzIntType | "bool" | "address";
 
 export class TrapError extends Error {}
 
 export interface FuzzCase {
+  /**
+   * Three arguments. For int contracts they are the values of (x, y, z); for address contracts
+   * (a, b) are small address ids (0, 1, 2 are generated accounts, 3 is the contract address) and
+   * the third argument is the u32 `n`.
+   */
   args: [number, number, number];
-  outcome: { kind: "value"; value: number } | { kind: "trap" };
+  outcome: { kind: "value"; value: number; valueType: FuzzValueType } | { kind: "trap" };
 }
 
 export interface FuzzFunction {
@@ -19,32 +32,35 @@ export interface FuzzFunction {
 
 export interface FuzzContract {
   name: string;
+  kind: FuzzContractKind;
+  /** Integer type of an int contract. */
+  intType?: FuzzIntType;
   source: string;
   functions: FuzzFunction[];
-  initial: { a: number; b: number; list: number[] };
+  initial?: { a: number; b: number; list: number[] };
 }
 
 export interface FuzzCorpus {
   contracts: FuzzContract[];
-  stats: { functions: number; cases: number; traps: number };
+  stats: { functions: number; cases: number; traps: number; contracts: number; kinds: Record<string, number> };
 }
 
 type VecRef = { kind: "state" } | { kind: "local"; name: string };
 
-type ScalarType = "u32" | "bool";
+type ScalarType = FuzzIntType | "bool";
 
 type Expr =
-  | { kind: "num"; ty: "u32"; value: number }
+  | { kind: "num"; ty: FuzzIntType; value: number }
   | { kind: "bool"; ty: "bool"; value: boolean }
-  | { kind: "arg"; ty: "u32"; name: "x" | "y" | "z" }
+  | { kind: "arg"; ty: FuzzIntType; name: "x" | "y" | "z" }
   | { kind: "local"; ty: ScalarType; name: string }
-  | { kind: "state"; ty: "u32"; name: "a" | "b" }
+  | { kind: "state"; ty: FuzzIntType; name: "a" | "b" }
   | { kind: "bin"; ty: ScalarType; op: string; left: Expr; right: Expr }
   | { kind: "not"; ty: "bool"; operand: Expr }
-  | { kind: "mapget"; ty: "u32"; key: Expr; fallback: Expr }
+  | { kind: "mapget"; ty: FuzzIntType; key: Expr; fallback: Expr }
   | { kind: "maphas"; ty: "bool"; key: Expr }
-  | { kind: "vecget"; ty: "u32"; vec: VecRef; index: Expr; fallback: Expr }
-  | { kind: "veclen"; ty: "u32"; vec: VecRef };
+  | { kind: "vecget"; ty: FuzzIntType; vec: VecRef; index: Expr; fallback: Expr }
+  | { kind: "veclen"; ty: FuzzIntType; vec: VecRef };
 
 type Stmt =
   | { kind: "var"; name: string; ty: ScalarType; init: Expr }
@@ -78,7 +94,7 @@ interface GenCtx {
   scopes: ScopeInfo[];
 }
 
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -93,7 +109,15 @@ class Generator {
   private readonly scopes: ScopeInfo[] = [];
   private nextName = 0;
 
-  constructor(private readonly rng: () => number) {}
+  /** Signed contracts have no Vec state: Vec.get/set take u32 indices and len() returns u32. */
+  private get hasVec(): boolean {
+    return this.intType === "u32";
+  }
+
+  constructor(
+    private readonly rng: () => number,
+    private readonly intType: FuzzIntType,
+  ) {}
 
   private int(n: number): number {
     return Math.floor(this.rng() * n);
@@ -127,12 +151,12 @@ class Generator {
 
   private nonConstExpr(): Expr {
     const choices: Expr[] = [
-      { kind: "arg", ty: "u32", name: this.pick(["x", "y", "z"]) },
-      { kind: "state", ty: "u32", name: this.pick(["a", "b"]) },
+      { kind: "arg", ty: this.intType, name: this.pick(["x", "y", "z"]) },
+      { kind: "state", ty: this.intType, name: this.pick(["a", "b"]) },
     ];
-    const locals = this.visibleScalars("u32");
+    const locals = this.visibleScalars(this.intType);
     if (locals.length > 0 && this.rng() < 0.5) {
-      choices.push({ kind: "local", ty: "u32", name: this.pick(locals) });
+      choices.push({ kind: "local", ty: this.intType, name: this.pick(locals) });
     }
     return this.pick(choices);
   }
@@ -145,42 +169,46 @@ class Generator {
     return false;
   }
 
-  private safeExpr(type: "u32"): Expr {
+  private safeExpr(): Expr {
     const choices: Expr[] = [
-      { kind: "num", ty: "u32", value: this.int(10) },
-      { kind: "arg", ty: "u32", name: this.pick(["x", "y", "z"]) },
-      { kind: "state", ty: "u32", name: this.pick(["a", "b"]) },
+      { kind: "num", ty: this.intType, value: this.int(10) },
+      { kind: "arg", ty: this.intType, name: this.pick(["x", "y", "z"]) },
+      { kind: "state", ty: this.intType, name: this.pick(["a", "b"]) },
     ];
-    const locals = this.visibleScalars("u32");
+    const locals = this.visibleScalars(this.intType);
     if (locals.length > 0 && this.rng() < 0.5) {
-      choices.push({ kind: "local", ty: "u32", name: this.pick(locals) });
+      choices.push({ kind: "local", ty: this.intType, name: this.pick(locals) });
     }
     return this.pick(choices);
   }
 
   /** Denominator built from arguments/literals: never a compile-time-proven zero. */
   private denomExpr(_depth: number): Expr {
-    const arg = (): Expr => ({ kind: "arg", ty: "u32", name: this.pick(["x", "y", "z"]) });
+    const arg = (): Expr => ({ kind: "arg", ty: this.intType, name: this.pick(["x", "y", "z"]) });
     const choices: Expr[] = [
-      { kind: "num", ty: "u32", value: 1 + this.int(9) },
+      { kind: "num", ty: this.intType, value: 1 + this.int(9) },
       arg(),
-      { kind: "bin", ty: "u32", op: "%", left: arg(), right: { kind: "num", ty: "u32", value: 2 + this.int(3) } },
-      { kind: "bin", ty: "u32", op: "-", left: arg(), right: arg() },
-      { kind: "bin", ty: "u32", op: "-", left: arg(), right: arg() },
+      { kind: "bin", ty: this.intType, op: "%", left: arg(), right: { kind: "num", ty: this.intType, value: 2 + this.int(3) } },
+      { kind: "bin", ty: this.intType, op: "-", left: arg(), right: arg() },
+      { kind: "bin", ty: this.intType, op: "-", left: arg(), right: arg() },
     ];
     return this.pick(choices);
   }
 
   private boundExpr(): Expr {
-    // Small invariant loop bound: a literal or `arg % 5` (never traps, at most 4 iterations).
-    if (this.rng() < 0.5) return { kind: "num", ty: "u32", value: 1 + this.int(4) };
-    return {
-      kind: "bin",
-      ty: "u32",
-      op: "%",
-      left: { kind: "arg", ty: "u32", name: this.pick(["x", "y", "z"]) },
-      right: { kind: "num", ty: "u32", value: 5 },
-    };
+    // Small invariant loop bound in u32 (the loop counter type): a literal, or `arg % 5` for u32
+    // contracts (never traps, at most 4 iterations).
+    const coin = this.rng();
+    if (this.intType === "u32" && coin >= 0.5) {
+      return {
+        kind: "bin",
+        ty: "u32",
+        op: "%",
+        left: { kind: "arg", ty: "u32", name: this.pick(["x", "y", "z"]) },
+        right: { kind: "num", ty: "u32", value: 5 },
+      };
+    }
+    return { kind: "num", ty: "u32", value: 1 + this.int(4) };
   }
 
   private vecRef(): VecRef {
@@ -193,7 +221,7 @@ class Generator {
 
   expr(depth: number, type: ScalarType): Expr {
     if (type === "bool") return this.boolExpr(depth);
-    return this.u32Expr(depth);
+    return this.intExpr(depth);
   }
 
   private boolExpr(depth: number): Expr {
@@ -211,8 +239,8 @@ class Generator {
         kind: "bin",
         ty: "bool",
         op: cmp,
-        left: this.u32Expr(depth - 1),
-        right: this.u32Expr(depth - 1),
+        left: this.intExpr(depth - 1),
+        right: this.intExpr(depth - 1),
       };
     }
     if (roll < 0.67) return { kind: "not", ty: "bool", operand: this.boolExpr(depth - 1) };
@@ -220,49 +248,49 @@ class Generator {
       const op = this.pick(["&&", "||"]);
       return { kind: "bin", ty: "bool", op, left: this.boolExpr(depth - 1), right: this.boolExpr(depth - 1) };
     }
-    return { kind: "maphas", ty: "bool", key: this.u32Expr(depth - 1) };
+    return { kind: "maphas", ty: "bool", key: this.intExpr(depth - 1) };
   }
 
-  private u32Expr(depth: number): Expr {
+  private intExpr(depth: number): Expr {
     if (depth <= 0 || this.rng() < 0.32) {
-      if (this.rng() < 0.45) return this.safeExpr("u32");
-      return { kind: "num", ty: "u32", value: this.int(12) };
+      if (this.rng() < 0.45) return this.safeExpr();
+      return { kind: "num", ty: this.intType, value: this.int(12) };
     }
     const roll = this.rng();
     if (roll < 0.45) {
       const op = this.pick(["+", "-", "*", "/", "%"]);
-      const left = this.u32Expr(depth - 1);
-      let right = op === "/" || op === "%" ? this.denomExpr(depth - 1) : this.u32Expr(depth - 1);
+      const left = this.intExpr(depth - 1);
+      let right = op === "/" || op === "%" ? this.denomExpr(depth - 1) : this.intExpr(depth - 1);
       if (this.isConstExpr(left) && this.isConstExpr(right)) {
         // Keep arithmetic non-constant: Rust denies compile-time overflow/underflow.
         right = this.nonConstExpr();
       }
-      return { kind: "bin", ty: "u32", op, left, right };
+      return { kind: "bin", ty: this.intType, op, left, right };
     }
     if (roll < 0.6) {
       return {
         kind: "mapget",
-        ty: "u32",
-        key: this.u32Expr(depth - 1),
-        fallback: this.safeExpr("u32"),
+        ty: this.intType,
+        key: this.intExpr(depth - 1),
+        fallback: this.safeExpr(),
       };
     }
-    if (roll < 0.78) {
+    if (this.hasVec && roll < 0.78) {
       return {
         kind: "vecget",
-        ty: "u32",
+        ty: this.intType,
         vec: this.vecRef(),
-        index: this.u32Expr(depth - 1),
-        fallback: this.safeExpr("u32"),
+        index: this.intExpr(depth - 1),
+        fallback: this.safeExpr(),
       };
     }
-    if (roll < 0.88) return { kind: "veclen", ty: "u32", vec: this.vecRef() };
+    if (this.hasVec && roll < 0.88) return { kind: "veclen", ty: this.intType, vec: this.vecRef() };
     // Fall back to a binary arithmetic expression.
     const op = this.pick(["+", "-", "*"]);
-    const left = this.u32Expr(depth - 1);
-    let right = this.u32Expr(depth - 1);
+    const left = this.intExpr(depth - 1);
+    let right = this.intExpr(depth - 1);
     if (this.isConstExpr(left) && this.isConstExpr(right)) right = this.nonConstExpr();
-    return { kind: "bin", ty: "u32", op, left, right };
+    return { kind: "bin", ty: this.intType, op, left, right };
   }
 
   private assignable(scope: ScopeInfo, type: ScalarType): string | undefined {
@@ -285,32 +313,36 @@ class Generator {
     for (let index = 0; index < count; index += 1) {
       const roll = this.rng();
       if (roll < 0.16) {
-        const ty: ScalarType = this.rng() < 0.7 ? "u32" : "bool";
+        const ty: ScalarType = this.rng() < 0.7 ? this.intType : "bool";
         const name = this.fresh("v");
         const init = this.expr(Math.min(depth, 2), ty);
         scope.scalars.set(name, ty);
         stmts.push({ kind: "var", name, ty, init });
-      } else if (roll < 0.23 && depth > 0) {
+      } else if (roll < 0.23 && depth > 0 && this.hasVec) {
         const name = this.fresh("w");
         if (this.rng() < 0.45) {
           scope.vecs.add(name);
           stmts.push({ kind: "varVec", name, init: { kind: "copyState" } });
         } else {
-          const elems = Array.from({ length: 1 + this.int(3) }, () => this.u32Expr(1));
+          const elems = Array.from({ length: 1 + this.int(3) }, () => this.intExpr(1));
           scope.vecs.add(name);
           stmts.push({ kind: "varVec", name, init: { kind: "array", elems } });
         }
       } else if (roll < 0.35) {
-        const localU32 = this.assignable(this.scopes[this.scopes.length - 1] as ScopeInfo, "u32");
+        const localU32 = this.assignable(this.scopes[this.scopes.length - 1] as ScopeInfo, this.intType);
         const localBool = this.assignable(this.scopes[this.scopes.length - 1] as ScopeInfo, "bool");
         const candidates: Stmt[] = [
-          { kind: "assign", target: { kind: "state", name: this.pick(["a", "b"]) }, value: this.u32Expr(2) },
-          { kind: "mapSet", key: this.u32Expr(1), value: this.u32Expr(2) },
-          { kind: "vecPush", vec: this.vecRef(), value: this.u32Expr(2) },
-          { kind: "vecSet", vec: this.vecRef(), index: this.u32Expr(1), value: this.u32Expr(2) },
+          { kind: "assign", target: { kind: "state", name: this.pick(["a", "b"]) }, value: this.intExpr(2) },
+          { kind: "mapSet", key: this.intExpr(1), value: this.intExpr(2) },
         ];
+        if (this.hasVec) {
+          candidates.push(
+            { kind: "vecPush", vec: this.vecRef(), value: this.intExpr(2) },
+            { kind: "vecSet", vec: this.vecRef(), index: this.intExpr(1), value: this.intExpr(2) },
+          );
+        }
         if (localU32) {
-          candidates.push({ kind: "assign", target: { kind: "local", name: localU32 }, value: this.u32Expr(2) });
+          candidates.push({ kind: "assign", target: { kind: "local", name: localU32 }, value: this.intExpr(2) });
         }
         if (localBool) {
           candidates.push({ kind: "assign", target: { kind: "local", name: localBool }, value: this.boolExpr(2) });
@@ -333,12 +365,12 @@ class Generator {
         const elseStmts: Stmt[] = [];
         if (reuse) {
           // Same TypeScript local name in sibling branches (R4): must compile as q/q_2.
-          const thenInit = this.u32Expr(1);
-          const elseInit = this.u32Expr(1);
-          thenScope.scalars.set(shared, "u32");
-          elseScope.scalars.set(shared, "u32");
-          thenStmts.push({ kind: "var", name: shared, ty: "u32", init: thenInit });
-          elseStmts.push({ kind: "var", name: shared, ty: "u32", init: elseInit });
+          const thenInit = this.intExpr(1);
+          const elseInit = this.intExpr(1);
+          thenScope.scalars.set(shared, this.intType);
+          elseScope.scalars.set(shared, this.intType);
+          thenStmts.push({ kind: "var", name: shared, ty: this.intType, init: thenInit });
+          elseStmts.push({ kind: "var", name: shared, ty: this.intType, init: elseInit });
         }
         thenStmts.push(
           ...this.block(depth - 1, loopDepth, {
@@ -401,7 +433,7 @@ class Generator {
             scope: bodyScope,
           }),
         });
-      } else if (roll < 0.9 && depth > 0 && loopDepth < 2) {
+      } else if (roll < 0.9 && depth > 0 && loopDepth < 2 && this.hasVec) {
         const binding = this.fresh("e");
         const bodyScope: ScopeInfo = {
           scalars: new Map(scope.scalars),
@@ -421,15 +453,15 @@ class Generator {
           }),
         });
       } else if (roll < 0.95 && opts.allowEarlyReturn && depth > 0) {
-        stmts.push({ kind: "return", value: this.u32Expr(2) });
+        stmts.push({ kind: "return", value: this.intExpr(2) });
       } else if (loopDepth > 0 && this.rng() < 0.35) {
         if (opts.allowContinue && this.rng() < 0.5) stmts.push({ kind: "continue" });
         else stmts.push({ kind: "break" });
       } else {
         const name = this.fresh("v");
-        const init = this.u32Expr(2);
-        scope.scalars.set(name, "u32");
-        stmts.push({ kind: "var", name, ty: "u32", init });
+        const init = this.intExpr(2);
+        scope.scalars.set(name, this.intType);
+        stmts.push({ kind: "var", name, ty: this.intType, init });
       }
     }
     this.scopes.pop();
@@ -444,17 +476,22 @@ class Generator {
       allowEarlyReturn: false,
       scope: bodyScope,
     });
-    body.push({ kind: "return", value: this.u32Expr(2) });
+    body.push({ kind: "return", value: this.intExpr(2) });
     return body;
   }
 }
 
 // ---------- renderer ----------
 
-function renderExpr(expr: Expr): string {
+/** Integer literal in the contract's type: plain for u32, bigint (`5n`) for i64/i128. */
+function intLiteral(value: number, intType: FuzzIntType): string {
+  return intType === "u32" ? String(value) : `${value}n`;
+}
+
+function renderExpr(expr: Expr, intType: FuzzIntType): string {
   switch (expr.kind) {
     case "num":
-      return String(expr.value);
+      return intLiteral(expr.value, expr.ty);
     case "bool":
       return expr.value ? "true" : "false";
     case "arg":
@@ -463,15 +500,15 @@ function renderExpr(expr: Expr): string {
     case "state":
       return `this.${expr.name}`;
     case "bin":
-      return `(${renderExpr(expr.left)} ${expr.op} ${renderExpr(expr.right)})`;
+      return `(${renderExpr(expr.left, intType)} ${expr.op} ${renderExpr(expr.right, intType)})`;
     case "not":
-      return `(!${renderExpr(expr.operand)})`;
+      return `(!${renderExpr(expr.operand, intType)})`;
     case "mapget":
-      return `(this.m.get(${renderExpr(expr.key)}) ?? ${renderExpr(expr.fallback)})`;
+      return `(this.m.get(${renderExpr(expr.key, intType)}) ?? ${renderExpr(expr.fallback, intType)})`;
     case "maphas":
-      return `this.m.has(${renderExpr(expr.key)})`;
+      return `this.m.has(${renderExpr(expr.key, intType)})`;
     case "vecget":
-      return `(${expr.vec.kind === "state" ? "this.list" : expr.vec.name}.get(${renderExpr(expr.index)}) ?? ${renderExpr(expr.fallback)})`;
+      return `(${expr.vec.kind === "state" ? "this.list" : expr.vec.name}.get(${renderExpr(expr.index, intType)}) ?? ${renderExpr(expr.fallback, intType)})`;
     case "veclen":
       return `${expr.vec.kind === "state" ? "this.list" : expr.vec.name}.len()`;
   }
@@ -481,41 +518,43 @@ function renderVecRef(vec: VecRef): string {
   return vec.kind === "state" ? "this.list" : vec.name;
 }
 
-function renderBlock(stmts: Stmt[], indent: number): string {
+function renderBlock(stmts: Stmt[], indent: number, intType: FuzzIntType): string {
   const pad = "  ".repeat(indent);
+  const zero = "0";
+  const one = "1";
   return stmts
     .map((stmt) => {
       switch (stmt.kind) {
         case "var":
-          return `${pad}let ${stmt.name}: ${stmt.ty} = ${renderExpr(stmt.init)};`;
+          return `${pad}let ${stmt.name}: ${stmt.ty} = ${renderExpr(stmt.init, intType)};`;
         case "varVec": {
           const init =
             stmt.init.kind === "copyState"
               ? "this.list"
-              : `[${stmt.init.elems.map((elem) => renderExpr(elem)).join(", ")}]`;
-          return `${pad}let ${stmt.name}: Vec<u32> = ${init};`;
+              : `[${stmt.init.elems.map((elem) => renderExpr(elem, intType)).join(", ")}]`;
+          return `${pad}let ${stmt.name}: Vec<${intType}> = ${init};`;
         }
         case "assign":
-          return `${pad}${stmt.target.kind === "state" ? `this.${stmt.target.name}` : stmt.target.name} = ${renderExpr(stmt.value)};`;
+          return `${pad}${stmt.target.kind === "state" ? `this.${stmt.target.name}` : stmt.target.name} = ${renderExpr(stmt.value, intType)};`;
         case "mapSet":
-          return `${pad}this.m.set(${renderExpr(stmt.key)}, ${renderExpr(stmt.value)});`;
+          return `${pad}this.m.set(${renderExpr(stmt.key, intType)}, ${renderExpr(stmt.value, intType)});`;
         case "vecPush":
-          return `${pad}${renderVecRef(stmt.vec)}.push(${renderExpr(stmt.value)});`;
+          return `${pad}${renderVecRef(stmt.vec)}.push(${renderExpr(stmt.value, intType)});`;
         case "vecSet":
-          return `${pad}${renderVecRef(stmt.vec)}.set(${renderExpr(stmt.index)}, ${renderExpr(stmt.value)});`;
+          return `${pad}${renderVecRef(stmt.vec)}.set(${renderExpr(stmt.index, intType)}, ${renderExpr(stmt.value, intType)});`;
         case "if": {
-          const thenText = renderBlock(stmt.then, indent + 1);
-          const elseText = stmt.else.length > 0 ? ` else {\n${renderBlock(stmt.else, indent + 1)}\n${pad}}` : "";
-          return `${pad}if (${renderExpr(stmt.cond)}) {\n${thenText}\n${pad}}${elseText}`;
+          const thenText = renderBlock(stmt.then, indent + 1, intType);
+          const elseText = stmt.else.length > 0 ? ` else {\n${renderBlock(stmt.else, indent + 1, intType)}\n${pad}}` : "";
+          return `${pad}if (${renderExpr(stmt.cond, intType)}) {\n${thenText}\n${pad}}${elseText}`;
         }
         case "for":
-          return `${pad}for (let ${stmt.loopVar}: u32 = 0; ${stmt.loopVar} < ${renderExpr(stmt.bound)}; ${stmt.loopVar} = ${stmt.loopVar} + 1) {\n${renderBlock(stmt.body, indent + 1)}\n${pad}}`;
+          return `${pad}for (let ${stmt.loopVar}: u32 = ${zero}; ${stmt.loopVar} < ${renderExpr(stmt.bound, intType)}; ${stmt.loopVar} = ${stmt.loopVar} + ${one}) {\n${renderBlock(stmt.body, indent + 1, intType)}\n${pad}}`;
         case "while":
-          return `${pad}let ${stmt.counter}: u32 = 0;\n${pad}while (${stmt.counter} < ${renderExpr(stmt.bound)}) {\n${renderBlock(stmt.body, indent + 1)}\n${pad}  ${stmt.counter} = ${stmt.counter} + 1;\n${pad}}`;
+          return `${pad}let ${stmt.counter}: u32 = ${zero};\n${pad}while (${stmt.counter} < ${renderExpr(stmt.bound, intType)}) {\n${renderBlock(stmt.body, indent + 1, intType)}\n${pad}  ${stmt.counter} = ${stmt.counter} + ${one};\n${pad}}`;
         case "forOf":
-          return `${pad}for (const ${stmt.binding} of this.list) {\n${renderBlock(stmt.body, indent + 1)}\n${pad}}`;
+          return `${pad}for (const ${stmt.binding} of this.list) {\n${renderBlock(stmt.body, indent + 1, intType)}\n${pad}}`;
         case "return":
-          return `${pad}return ${renderExpr(stmt.value)};`;
+          return `${pad}return ${renderExpr(stmt.value, intType)};`;
         case "break":
           return `${pad}break;`;
         case "continue":
@@ -528,7 +567,7 @@ function renderBlock(stmts: Stmt[], indent: number): string {
 // ---------- reference model ----------
 
 type Val =
-  | { t: "u32"; v: bigint }
+  | { t: "int"; v: bigint }
   | { t: "bool"; v: boolean }
   | { t: "vec"; items: bigint[] };
 
@@ -539,6 +578,7 @@ class BreakSignal {}
 class ContinueSignal {}
 
 interface ModelState {
+  intType: FuzzIntType;
   a: bigint;
   b: bigint;
   map: Map<string, bigint>;
@@ -548,8 +588,19 @@ interface ModelState {
   steps: number;
 }
 
-function u32(value: bigint): bigint {
-  if (value < 0n || value > U32_MAX) throw new TrapError("u32 range");
+/** Value range of each generated integer type. */
+export const INT_RANGES: Record<FuzzIntType, { min: bigint; max: bigint }> = {
+  u32: { min: 0n, max: 4_294_967_295n },
+  i64: { min: -9_223_372_036_854_775_808n, max: 9_223_372_036_854_775_807n },
+  i128: {
+    min: -170_141_183_460_469_231_731_687_303_715_884_105_728n,
+    max: 170_141_183_460_469_231_731_687_303_715_884_105_727n,
+  },
+};
+
+function checkInt(value: bigint, type: FuzzIntType): bigint {
+  const range = INT_RANGES[type];
+  if (value < range.min || value > range.max) throw new TrapError(`${type} range`);
   return value;
 }
 
@@ -558,11 +609,11 @@ function evalExpr(expr: Expr, st: ModelState): Val {
   if (st.steps > 100_000) throw new Error("model step budget exceeded");
   switch (expr.kind) {
     case "num":
-      return { t: "u32", v: BigInt(expr.value) };
+      return { t: "int", v: BigInt(expr.value) };
     case "bool":
       return { t: "bool", v: expr.value };
     case "arg":
-      return { t: "u32", v: st.args[expr.name] };
+      return { t: "int", v: st.args[expr.name] };
     case "local": {
       for (let index = st.scopes.length - 1; index >= 0; index -= 1) {
         const value = st.scopes[index]?.get(expr.name);
@@ -571,7 +622,7 @@ function evalExpr(expr: Expr, st: ModelState): Val {
       throw new Error(`unknown local ${expr.name}`);
     }
     case "state":
-      return { t: "u32", v: st[expr.name] };
+      return { t: "int", v: st[expr.name] };
     case "bin": {
       if (expr.op === "&&" || expr.op === "||") {
         const left = evalExpr(expr.left, st);
@@ -585,7 +636,7 @@ function evalExpr(expr: Expr, st: ModelState): Val {
       const left = evalExpr(expr.left, st);
       const right = evalExpr(expr.right, st);
       if (expr.ty === "bool") {
-        if (left.t !== "u32" || right.t !== "u32") throw new Error("comparison on non-u32");
+        if (left.t !== "int" || right.t !== "int") throw new Error("comparison on non-int");
         const l = left.v;
         const r = right.v;
         let result: boolean;
@@ -613,22 +664,24 @@ function evalExpr(expr: Expr, st: ModelState): Val {
         }
         return { t: "bool", v: result };
       }
-      if (left.t !== "u32" || right.t !== "u32") throw new Error("arithmetic on non-u32");
+      if (left.t !== "int" || right.t !== "int") throw new Error("arithmetic on non-int");
       const l = left.v;
       const r = right.v;
       switch (expr.op) {
         case "+":
-          return { t: "u32", v: u32(l + r) };
+          return { t: "int", v: checkInt(l + r, st.intType) };
         case "-":
-          return { t: "u32", v: u32(l - r) };
+          return { t: "int", v: checkInt(l - r, st.intType) };
         case "*":
-          return { t: "u32", v: u32(l * r) };
+          return { t: "int", v: checkInt(l * r, st.intType) };
         case "/":
           if (r === 0n) throw new TrapError("div0");
-          return { t: "u32", v: u32(l / r) };
+          if (r === -1n && l === INT_RANGES[st.intType].min) throw new TrapError("div overflow");
+          return { t: "int", v: checkInt(l / r, st.intType) };
         case "%":
           if (r === 0n) throw new TrapError("mod0");
-          return { t: "u32", v: u32(l % r) };
+          if (r === -1n && l === INT_RANGES[st.intType].min) throw new TrapError("mod overflow");
+          return { t: "int", v: checkInt(l % r, st.intType) };
         default:
           throw new Error(`bad op ${expr.op}`);
       }
@@ -640,23 +693,23 @@ function evalExpr(expr: Expr, st: ModelState): Val {
     }
     case "mapget": {
       const key = evalExpr(expr.key, st);
-      if (key.t !== "u32") throw new Error("map key type");
+      if (key.t !== "int") throw new Error("map key type");
       const found = st.map.get(key.v.toString());
-      if (found !== undefined) return { t: "u32", v: found };
+      if (found !== undefined) return { t: "int", v: found };
       return evalExpr(expr.fallback, st);
     }
     case "maphas": {
       const key = evalExpr(expr.key, st);
-      if (key.t !== "u32") throw new Error("map key type");
+      if (key.t !== "int") throw new Error("map key type");
       return { t: "bool", v: st.map.has(key.v.toString()) };
     }
     case "vecget": {
       const index = evalExpr(expr.index, st);
-      if (index.t !== "u32") throw new Error("vec index");
-      const vec = expr.vec.kind === "state" ? { t: "vec" as const, items: st.list } : evalExpr({ kind: "local", ty: "u32", name: expr.vec.name }, st);
+      if (index.t !== "int") throw new Error("vec index");
+      const vec = expr.vec.kind === "state" ? { t: "vec" as const, items: st.list } : evalExpr({ kind: "local", ty: st.intType, name: expr.vec.name }, st);
       if (vec.t !== "vec") throw new Error("not a vec");
       const item = vec.items[Number(index.v)];
-      if (item !== undefined) return { t: "u32", v: item };
+      if (item !== undefined) return { t: "int", v: item };
       return evalExpr(expr.fallback, st);
     }
     case "veclen": {
@@ -668,7 +721,7 @@ function evalExpr(expr: Expr, st: ModelState): Val {
               if (value.t !== "vec") throw new Error("not a vec");
               return value.items;
             })();
-      return { t: "u32", v: BigInt(items.length) };
+      return { t: "int", v: BigInt(items.length) };
     }
   }
 }
@@ -710,7 +763,7 @@ function execStmt(stmt: Stmt, st: ModelState): void {
   switch (stmt.kind) {
     case "var": {
       const value = evalExpr(stmt.init, st);
-      if (value.t !== stmt.ty) throw new Error("var type mismatch");
+      if (value.t !== (stmt.ty === "bool" ? "bool" : "int")) throw new Error("var type mismatch");
       st.scopes[st.scopes.length - 1]?.set(stmt.name, cloneVal(value));
       return;
     }
@@ -720,7 +773,7 @@ function execStmt(stmt: Stmt, st: ModelState): void {
           ? [...st.list]
           : stmt.init.elems.map((elem) => {
               const value = evalExpr(elem, st);
-              if (value.t !== "u32") throw new Error("vec elem type");
+              if (value.t !== "int") throw new Error("vec elem type");
               return value.v;
             });
       st.scopes[st.scopes.length - 1]?.set(stmt.name, { t: "vec", items });
@@ -728,9 +781,9 @@ function execStmt(stmt: Stmt, st: ModelState): void {
     }
     case "assign": {
       const value = evalExpr(stmt.value, st);
-      if (value.t !== "u32" && value.t !== "bool") throw new Error("assign type");
+      if (value.t !== "int" && value.t !== "bool") throw new Error("assign type");
       if (stmt.target.kind === "state") {
-        if (value.t !== "u32") throw new Error("state type");
+        if (value.t !== "int") throw new Error("state type");
         st[stmt.target.name] = value.v;
       } else {
         setLocal(stmt.target.name, cloneVal(value), st);
@@ -740,13 +793,13 @@ function execStmt(stmt: Stmt, st: ModelState): void {
     case "mapSet": {
       const key = evalExpr(stmt.key, st);
       const value = evalExpr(stmt.value, st);
-      if (key.t !== "u32" || value.t !== "u32") throw new Error("map set type");
+      if (key.t !== "int" || value.t !== "int") throw new Error("map set type");
       st.map.set(key.v.toString(), value.v);
       return;
     }
     case "vecPush": {
       const value = evalExpr(stmt.value, st);
-      if (value.t !== "u32") throw new Error("push type");
+      if (value.t !== "int") throw new Error("push type");
       if (stmt.vec.kind === "state") {
         st.list.push(value.v);
       } else {
@@ -758,7 +811,7 @@ function execStmt(stmt: Stmt, st: ModelState): void {
     case "vecSet": {
       const index = evalExpr(stmt.index, st);
       const value = evalExpr(stmt.value, st);
-      if (index.t !== "u32" || value.t !== "u32") throw new Error("vec set type");
+      if (index.t !== "int" || value.t !== "int") throw new Error("vec set type");
       const items = stmt.vec.kind === "state" ? st.list : getMutableLocalVec(stmt.vec.name, st);
       const idx = Number(index.v);
       if (idx >= items.length) throw new TrapError("vec set out of range");
@@ -773,12 +826,12 @@ function execStmt(stmt: Stmt, st: ModelState): void {
       return;
     }
     case "for": {
-      st.scopes.push(new Map([[stmt.loopVar, { t: "u32", v: 0n }]]));
+      st.scopes.push(new Map([[stmt.loopVar, { t: "int", v: 0n }]]));
       try {
         for (;;) {
           const current = evalLocal(stmt.loopVar, st);
           const bound = evalExpr(stmt.bound, st);
-          if (current.t !== "u32" || bound.t !== "u32") throw new Error("for types");
+          if (current.t !== "int" || bound.t !== "int") throw new Error("for types");
           if (!(current.v < bound.v)) break;
           let signal: "normal" | "break" | "continue" = "normal";
           try {
@@ -790,8 +843,8 @@ function execStmt(stmt: Stmt, st: ModelState): void {
           }
           if (signal === "break") break;
           const next = evalLocal(stmt.loopVar, st);
-          if (next.t !== "u32") throw new Error("loop var");
-          setLocal(stmt.loopVar, { t: "u32", v: u32(next.v + 1n) }, st);
+          if (next.t !== "int") throw new Error("loop var");
+          setLocal(stmt.loopVar, { t: "int", v: checkInt(next.v + 1n, st.intType) }, st);
         }
       } finally {
         st.scopes.pop();
@@ -801,11 +854,11 @@ function execStmt(stmt: Stmt, st: ModelState): void {
     case "while": {
       // The renderer declares the counter in the surrounding scope and increments it after the
       // body; emulate that exactly (continue is not generated inside while).
-      st.scopes[st.scopes.length - 1]?.set(stmt.counter, { t: "u32", v: 0n });
+      st.scopes[st.scopes.length - 1]?.set(stmt.counter, { t: "int", v: 0n });
       for (;;) {
         const current = evalLocal(stmt.counter, st);
         const bound = evalExpr(stmt.bound, st);
-        if (current.t !== "u32" || bound.t !== "u32") throw new Error("while types");
+        if (current.t !== "int" || bound.t !== "int") throw new Error("while types");
         if (!(current.v < bound.v)) break;
         try {
           execBlock(stmt.body, st);
@@ -815,15 +868,15 @@ function execStmt(stmt: Stmt, st: ModelState): void {
           throw error;
         }
         const next = evalLocal(stmt.counter, st);
-        if (next.t !== "u32") throw new Error("while counter");
-        setLocal(stmt.counter, { t: "u32", v: u32(next.v + 1n) }, st);
+        if (next.t !== "int") throw new Error("while counter");
+        setLocal(stmt.counter, { t: "int", v: checkInt(next.v + 1n, st.intType) }, st);
       }
       return;
     }
     case "forOf": {
       const snapshot = [...st.list];
       for (const item of snapshot) {
-        st.scopes.push(new Map([[stmt.binding, { t: "u32", v: item }]]));
+        st.scopes.push(new Map([[stmt.binding, { t: "int", v: item }]]));
         try {
           execBlock(stmt.body, st);
         } catch (error) {
@@ -838,7 +891,7 @@ function execStmt(stmt: Stmt, st: ModelState): void {
     }
     case "return": {
       const value = evalExpr(stmt.value, st);
-      if (value.t !== "u32") throw new Error("return type");
+      if (value.t !== "int") throw new Error("return type");
       throw new ReturnSignal(value.v);
     }
     case "break":
@@ -863,8 +916,10 @@ function runModel(
   body: Stmt[],
   initial: { a: number; b: number; list: number[] },
   args: [number, number, number],
+  intType: FuzzIntType,
 ): FuzzCase["outcome"] {
   const st: ModelState = {
+    intType,
     a: BigInt(initial.a),
     b: BigInt(initial.b),
     map: new Map(),
@@ -877,72 +932,173 @@ function runModel(
     execBlock(body, st);
     throw new Error("function did not return");
   } catch (error) {
-    if (error instanceof ReturnSignal) return { kind: "value", value: Number(error.value) };
+    if (error instanceof ReturnSignal) return { kind: "value", value: Number(error.value), valueType: intType };
     if (error instanceof TrapError) return { kind: "trap" };
     throw error;
   }
 }
 
-/** Generates deterministic random contracts and the expected outcome of every call. */
+const INT_KINDS: FuzzIntType[] = ["u32", "i64", "i128"];
+
+/** Lowest generated argument value: signed types also get negative inputs. */
+function argFloor(intType: FuzzIntType): number {
+  return intType === "u32" ? 0 : -3;
+}
+
+function intContract(
+  rng: () => number,
+  name: string,
+  intType: FuzzIntType,
+  functionsPerContract: number,
+): FuzzContract {
+  const floor = argFloor(intType);
+  const pick = (span: number): number => floor + Math.floor(rng() * span);
+  const initial = {
+    a: pick(10),
+    b: pick(10),
+    list: Array.from({ length: 1 + Math.floor(rng() * 4) }, () => pick(10)),
+  };
+  const functions: FuzzFunction[] = [];
+  const parts: string[] = [
+    `@contract`,
+    `export class ${name} {`,
+    `  @instance a: ${intType};`,
+    `  @instance b: ${intType};`,
+    `  @persistent m: Map<${intType}, ${intType}>;`,
+    ...(intType === "u32" ? [`  @persistent list: Vec<${intType}>;`] : []),
+    ``,
+    `  @constructor`,
+    `  init(): void {`,
+    `    this.a = ${intLiteral(initial.a, intType)};`,
+    `    this.b = ${intLiteral(initial.b, intType)};`,
+    ...(intType === "u32"
+      ? [`    this.list = [${initial.list.map((value) => intLiteral(value, intType)).join(", ")}];`]
+      : []),
+    `  }`,
+  ];
+  for (let f = 0; f < functionsPerContract; f += 1) {
+    const functionName = `f${f}`;
+    const generator = new Generator(rng, intType);
+    const body = generator.functionBody();
+    parts.push("");
+    parts.push(`  @public`);
+    parts.push(`  ${functionName}(x: ${intType}, y: ${intType}, z: ${intType}): ${intType} {`);
+    parts.push(renderBlock(body, 2, intType));
+    parts.push(`  }`);
+    const cases: FuzzCase[] = [];
+    for (let k = 0; k < 3; k += 1) {
+      const args: [number, number, number] = [pick(8), pick(8), pick(8)];
+      const outcome = runModel(body, initial, args, intType);
+      cases.push({ args, outcome });
+    }
+    functions.push({ name: functionName, cases });
+  }
+  parts.push("}");
+  return { name, kind: "int", intType, source: `${parts.join("\n")}\n`, functions, initial };
+}
+
+/**
+ * Generates deterministic random contracts and the expected outcome of every call. Contract kinds
+ * rotate u32 / i64 / i128 / Address so any corpus of four or more contracts covers every kind.
+ */
 export function generateDifferentialCorpus(
   seed = 20261226,
-  contractCount = 6,
+  contractCount = 8,
   functionsPerContract = 30,
 ): FuzzCorpus {
   const rng = mulberry32(seed);
   const contracts: FuzzContract[] = [];
+  const kinds: Record<string, number> = {};
   let totalFunctions = 0;
   let totalCases = 0;
   let totalTraps = 0;
   for (let c = 0; c < contractCount; c += 1) {
-    const name = `Fuzz${c}`;
-    const initial = {
-      a: Math.floor(rng() * 10),
-      b: Math.floor(rng() * 10),
-      list: Array.from({ length: 1 + Math.floor(rng() * 4) }, () => Math.floor(rng() * 10)),
-    };
-    const functions: FuzzFunction[] = [];
-    const parts: string[] = [
-      `@contract`,
-      `export class ${name} {`,
-      `  @instance a: u32;`,
-      `  @instance b: u32;`,
-      `  @persistent m: Map<u32, u32>;`,
-      `  @persistent list: Vec<u32>;`,
-      ``,
-      `  @constructor`,
-      `  init(): void {`,
-      `    this.a = ${initial.a};`,
-      `    this.b = ${initial.b};`,
-      `    this.list = [${initial.list.join(", ")}];`,
-      `  }`,
-    ];
-    for (let f = 0; f < functionsPerContract; f += 1) {
-      const functionName = `f${f}`;
-      const generator = new Generator(rng);
-      const body = generator.functionBody();
-      parts.push("");
-      parts.push(`  @public`);
-      parts.push(`  ${functionName}(x: u32, y: u32, z: u32): u32 {`);
-      parts.push(renderBlock(body, 2));
-      parts.push(`  }`);
-      const cases: FuzzCase[] = [];
-      for (let k = 0; k < 3; k += 1) {
-        const args: [number, number, number] = [
-          Math.floor(rng() * 8),
-          Math.floor(rng() * 8),
-          Math.floor(rng() * 8),
-        ];
-        const outcome = runModel(body, initial, args);
-        cases.push({ args, outcome });
-        totalCases += 1;
-        if (outcome.kind === "trap") totalTraps += 1;
-      }
-      functions.push({ name: functionName, cases });
+    const slot = c % 4;
+    const contract =
+      slot === 3
+        ? generateAddressContract(rng, `Addr${c}`, functionsPerContract)
+        : intContract(rng, `Fuzz${c}`, INT_KINDS[slot] as FuzzIntType, functionsPerContract);
+    contracts.push(contract);
+    kinds[contract.kind === "address" ? "address" : (contract.intType as string)] =
+      (kinds[contract.kind === "address" ? "address" : (contract.intType as string)] ?? 0) + 1;
+    for (const fn of contract.functions) {
       totalFunctions += 1;
+      for (const testCase of fn.cases) {
+        totalCases += 1;
+        if (testCase.outcome.kind === "trap") totalTraps += 1;
+      }
     }
-    parts.push("}");
-    contracts.push({ name, source: `${parts.join("\n")}\n`, functions, initial });
   }
-  return { contracts, stats: { functions: totalFunctions, cases: totalCases, traps: totalTraps } };
+  return {
+    contracts,
+    stats: { functions: totalFunctions, cases: totalCases, traps: totalTraps, contracts: contracts.length, kinds },
+  };
+}
+
+/** Renders the Rust test module that replays every predicted case on the Soroban host. */
+export function renderDifferentialHarness(contract: FuzzContract): string {
+  const address = contract.kind === "address";
+  const lines = [
+    "// @generated by scripts/differential-fuzz.mjs — do not edit",
+    "#![cfg(test)]",
+    "extern crate std;",
+    "",
+    `use crate::{${contract.name}, ${contract.name}Client};`,
+    "use soroban_sdk::testutils::Address as _;",
+    "",
+    "#[test]",
+    "fn differential_host_matches_model() {",
+  ];
+  for (const fn of contract.functions) {
+    for (const testCase of fn.cases) {
+      const [first, second, third] = testCase.args;
+      const label = `${contract.name}.${fn.name}(${testCase.args.join(",")})`;
+      lines.push("    {");
+      lines.push("        let env = soroban_sdk::Env::default();");
+      if (address) {
+        // No mock_all_auths(): requireAuth() must abort on the host exactly where the model says so.
+        lines.push("        let a0 = soroban_sdk::Address::generate(&env);");
+        lines.push("        let a1 = soroban_sdk::Address::generate(&env);");
+        lines.push("        let a2 = soroban_sdk::Address::generate(&env);");
+        lines.push(`        let contract_id = env.register(${contract.name}, (a0.clone(),));`);
+        lines.push(`        let client = ${contract.name}Client::new(&env, &contract_id);`);
+        lines.push(
+          `        let result = client.try_${fn.name}(&${addressArg(first)}, &${addressArg(second)}, &${third}u32);`,
+        );
+      } else {
+        lines.push("        env.mock_all_auths();");
+        lines.push(`        let contract_id = env.register(${contract.name}, ());`);
+        lines.push(`        let client = ${contract.name}Client::new(&env, &contract_id);`);
+        const suffix = contract.intType ?? "u32";
+        lines.push(
+          `        let result = client.try_${fn.name}(&${first}${suffix}, &${second}${suffix}, &${third}${suffix});`,
+        );
+      }
+      if (testCase.outcome.kind === "value") {
+        const expected = expectedValue(testCase.outcome.value, testCase.outcome.valueType);
+        lines.push("        match result {");
+        lines.push(`            Ok(Ok(value)) => assert_eq!(value, ${expected}, "${label}"),`);
+        lines.push(`            other => panic!("${label}: expected ${expected}, got {:?}", other),`);
+        lines.push("        }");
+      } else {
+        lines.push(`        assert!(result.is_err(), "${label}: expected a host trap, got {:?}", result);`);
+      }
+      lines.push("    }");
+    }
+  }
+  lines.push("}");
+  lines.push("");
+  return lines.join("\n");
+}
+
+/** Rust expression for an address id argument (0-2 generated accounts, 3 the contract). */
+function addressArg(id: number): string {
+  return id === 3 ? "contract_id.clone()" : `a${id}.clone()`;
+}
+
+function expectedValue(value: number, valueType: FuzzValueType): string {
+  if (valueType === "bool") return value === 1 ? "true" : "false";
+  if (valueType === "address") return value === 3 ? "contract_id.clone()" : `a${value}.clone()`;
+  if (valueType === "i64" || valueType === "i128") return `${value}${valueType}`;
+  return `${value}u32`;
 }

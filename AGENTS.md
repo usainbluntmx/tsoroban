@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 556 tests, no network needed
+npm test                         # tsc + node:test, 564 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -173,31 +173,45 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   no-throw methods). `auth-mutation-check.mjs` covers both fixtures; methods failing before auth
   with defaults cannot be caught by mutation (documented).
 - Generated behavior tests come from `src/compiler/static-eval.ts` (`planBehaviorAssertions`):
-  it simulates the constructor with default args (scalar/bool/map/vec/struct constants) and each
-  method; a deterministic `throw` yields `<fn>_rejects_default_arguments` asserting
-  `Err(Ok(crate::ContractError::Variant))` (error shape verified against the SDK), and a
-  deterministic non-Result scalar/string return yields `<fn>_returns_default_value`. Anything
-  unknown (loops, switch, external calls, unknown branches/origins, Result successes, struct/enum
-  returns) aborts the plan; keep the simulator conservative and re-run `scripts/rust-tests.sh`
-  (108 tests) after changing it.
+  it simulates the constructor with default args (scalar/bool/map/vec/struct/enum constants) and
+  each method once with the default arguments and then once per parameter that has a renderable
+  non-default value (`alternateStatic`: 1 for integers, `true`, `"t"`, the next unit enum variant,
+  every struct field bumped). Every case is independent: a deterministic `throw` yields
+  `<fn>_rejects_default_arguments` (or `<fn>_rejects_arguments_<n>`) asserting
+  `Err(Ok(crate::ContractError::Variant))` (error shape verified against the SDK); a deterministic
+  return yields `<fn>_returns_default_value` (or `<fn>_returns_value_<n>`) as `assert_eq!` for
+  plain methods and `match result { Ok(Ok(value)) => assert_eq!(..), .. }` (or `Ok(Ok(()))`) for
+  methods that return `Result`; scalars, strings, unit enum variants and structs are rendered,
+  `Vec` and `Address` are not. Anything unknown (loops that may run, switch, external calls,
+  unknown branches/origins, payload enums) or any host abort drops only that case; keep the
+  simulator conservative and re-run `scripts/rust-tests.sh` (133 tests) after changing it.
 - Static-eval must clone values on reads/assignments (`cloneValue`) so local Vec copies do not
   alias state, keep a step budget (`MAX_SIM_STEPS`), and set `mayTrap` for host aborts (negative or
   >u32 integer intermediates, /0 or %0, `Vec.set` on state, reading an unset non-default state
-  field, `requireAuth()` more than once in a call). `scripts/behavior-fixtures-check.mjs` (CI) runs
-  `tsoroban test` on the U1/U2 fixtures and must stay green.
-- Differential fuzzing: `src/compiler/fuzz-gen.ts` generates deterministic random contracts
-  (seed) and predicts each call with a JS reference model; `scripts/differential-fuzz.mjs` (CI)
-  compiles them via `writeBuildProject`, replaces `src/tests.rs` with a try_* harness (fresh
-  env/contract per case), and requires exact agreement on values and host traps (default: 180
-  functions / 540 calls). Model rules that must stay aligned with the emitter: u32 range trap on
-  every arithmetic op and `u32::MIN`-style underflow, `/` and `%` by zero trap, state starts from
-  the constructor per fresh registration, local `Vec` copy, `for...of` snapshot, `for` update
-  runs on `continue`, `??` fallbacks are side-effect-free leaves (the emitter evaluates them
-  eagerly), and no constant-only arithmetic or literal-zero divisor is generated. Never remove the
+  field, `requireAuth()` more than once in a call). A trap only drops the case being simulated;
+  the other argument vectors still produce plans (`u2-underflow` now emits `f_returns_value_1`
+  with `x = 1`). `scripts/behavior-fixtures-check.mjs` (CI) runs `tsoroban test` on the U1/U2
+  fixtures and must stay green.
+- Differential fuzzing: `src/compiler/fuzz-gen.ts` generates deterministic random integer
+  contracts (kinds rotate `u32` / `i64` / `i128`) and `src/compiler/fuzz-addr.ts` generates
+  Address contracts; both predict each call with a JS reference model and
+  `scripts/differential-fuzz.mjs` (CI) compiles them via `writeBuildProject`, replaces
+  `src/tests.rs` with the harness from `renderDifferentialHarness` (fresh env/contract per case),
+  and requires exact agreement on values and host traps (default: 240 functions / 720 calls). Model
+  rules that must stay aligned with the emitter: range trap per integer type (`INT_RANGES`) on
+  every arithmetic op, `/` and `%` by zero trap, `MIN / -1` and `MIN % -1` trap for signed kinds,
+  JS BigInt truncation and remainder signs match Rust, state starts from the constructor per fresh
+  registration, local `Vec` copy, `for...of` snapshot, `for` update runs on `continue`, `??`
+  fallbacks are side-effect-free leaves (the emitter evaluates them eagerly), and no constant-only
+  arithmetic or literal-zero divisor is generated. Signed-kind literals must be bigint (`5n`);
+  `Vec` get/set/len are `u32`-only so signed contracts have no `Vec` state and loop counters stay
+  `u32`. Address model rules: ids 0-2 are `Address::generate` accounts, id 3 is the contract
+  (`contractAddress()`), the owner is account 0, and those harnesses never call `mock_all_auths`,
+  so `requireAuth()` reached on a path is predicted as a host trap. Never remove the
   `#![allow(arithmetic_overflow)]` / `#![allow(unconditional_panic)]` attributes in emitted
   `lib.rs`: constant-folded traps must compile and trap at runtime. After changing emitter or
   semantics, regenerate `tests/expected/*.rs` (the lib header changed) and run
-  `node scripts/differential-fuzz.mjs` plus `scripts/rust-tests.sh` (108 tests).
+  `node scripts/differential-fuzz.mjs` plus `scripts/rust-tests.sh` (133 tests).
 - Own-funds flow: `switch` payload bindings enter maybeLocals when their type may carry an Address
   (`typeMayCarryAddress`), as do all non-scalar params; client args use `argMayCarryOwn` (object/
   array literals walk for contractAddress/maybe locals, other args require `isAddressTyped`).

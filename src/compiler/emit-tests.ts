@@ -1,7 +1,7 @@
 import type { Stmt } from "./ast.js";
 import type { ContractIR, IREnum, IRFunction, IRStateField, IRStruct } from "./ir.js";
 import { isScalar, isVec, rustType, type TypeRef } from "./types.js";
-import { planBehaviorAssertions, type BehaviorPlan } from "./static-eval.js";
+import { formatStaticArg, planBehaviorAssertions, type BehaviorPlan } from "./static-eval.js";
 
 /**
  * Generates the `#[cfg(test)]` Rust test module for a contract.
@@ -25,6 +25,11 @@ function snakeCase(name: string): string {
     .toLowerCase();
 }
 
+/** Escapes text for a generated Rust string literal. */
+function rustString(text: string): string {
+  return text.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+}
+
 class TestsEmitter {
   private readonly structs = new Map<string, IRStruct>();
   private readonly enums = new Map<string, IREnum>();
@@ -34,7 +39,7 @@ class TestsEmitter {
     Extract<Stmt, { kind: "assign" }>
   >();
   private readonly registration: string;
-  private readonly behaviorPlans = new Map<string, BehaviorPlan>();
+  private readonly behaviorPlans = new Map<string, BehaviorPlan[]>();
   private readonly lines: string[] = [];
 
   constructor(private readonly ir: ContractIR) {
@@ -51,7 +56,9 @@ class TestsEmitter {
       ? this.tupleOf(this.constructorFn.params.map((param) => this.defaultValue(param.type)))
       : "()";
     for (const plan of planBehaviorAssertions(ir)) {
-      this.behaviorPlans.set(plan.fn.rustName, plan);
+      const plans = this.behaviorPlans.get(plan.fn.rustName) ?? [];
+      plans.push(plan);
+      this.behaviorPlans.set(plan.fn.rustName, plans);
     }
   }
 
@@ -87,13 +94,19 @@ class TestsEmitter {
         this.push("");
         this.emitAuthRejectionTest(fn);
       }
-      const plan = this.behaviorPlans.get(fn.rustName);
-      if (plan?.kind === "error" && plan.variant) {
+      const plans = this.behaviorPlans.get(fn.rustName) ?? [];
+      let alternateCase = 0;
+      for (const plan of plans) {
+        if (!plan.isDefault) alternateCase += 1;
+        const args = this.planArgs(fn, plan);
+        // static-eval only emits cases whose overridden arguments render; never guess.
+        if (args === undefined) continue;
         this.push("");
-        this.emitDefaultErrorTest(fn, plan.variant);
-      } else if (plan?.kind === "value" && plan.rustValue !== undefined) {
-        this.push("");
-        this.emitDefaultValueTest(fn, plan.rustValue);
+        if (plan.kind === "error" && plan.variant) {
+          this.emitErrorTest(fn, plan, plan.variant, alternateCase, args);
+        } else if (plan.kind === "value") {
+          this.emitValueTest(fn, plan, alternateCase, args);
+        }
       }
     }
     return `${this.lines.join("\n")}\n`;
@@ -194,35 +207,82 @@ class TestsEmitter {
     this.push("}");
   }
 
-  private emitDefaultErrorTest(fn: IRFunction, variant: string): void {
+  private planArgs(fn: IRFunction, plan: BehaviorPlan): string[] | undefined {
+    const args: string[] = [];
+    for (const [index, param] of fn.params.entries()) {
+      const override = plan.overrides.find((candidate) => candidate.index === index);
+      if (override) {
+        const literal = formatStaticArg(this.ir, override.value, param.type);
+        if (literal === undefined) return undefined;
+        args.push(literal);
+      } else {
+        args.push(this.defaultValue(param.type));
+      }
+    }
+    return args;
+  }
+
+  private argumentLabel(plan: BehaviorPlan, args: string[]): string {
+    if (plan.isDefault) return "default arguments";
+    return `arguments (${args.join(", ")})`;
+  }
+
+  private emitErrorTest(
+    fn: IRFunction,
+    plan: BehaviorPlan,
+    variant: string,
+    caseIndex: number,
+    args: string[],
+  ): void {
     const name = snakeCase(fn.rustName);
-    const args = fn.params.map((param) => `&${this.defaultValue(param.type)}`);
+    const label = this.argumentLabel(plan, args);
     this.push("#[test]");
-    this.push(`fn ${name}_rejects_default_arguments() {`);
+    this.push(
+      plan.isDefault ? `fn ${name}_rejects_default_arguments() {` : `fn ${name}_rejects_arguments_${caseIndex}() {`,
+    );
     this.push(`    let ${ENV} = soroban_sdk::Env::default();`);
     this.push(`    ${ENV}.mock_all_auths();`);
     this.push(`    let contract_id = ${ENV}.register(${this.ir.name}, ${this.registration});`);
     this.push(`    let client = ${this.ir.name}Client::new(&${ENV}, &contract_id);`);
-    this.push(`    let result = client.try_${fn.rustName}(${args.join(", ")});`);
+    this.push(`    let result = client.try_${fn.rustName}(${args.map((arg) => `&${arg}`).join(", ")});`);
     this.push(
-      `    assert!(matches!(result, Err(Ok(crate::ContractError::${variant}))), "expected ${variant} with default arguments, got {:?}", result);`,
+      `    assert!(matches!(result, Err(Ok(crate::ContractError::${variant}))), "expected ${variant} with ${rustString(label)}, got {:?}", result);`,
     );
     this.push("}");
   }
 
-  private emitDefaultValueTest(fn: IRFunction, rustValue: string): void {
+  private emitValueTest(fn: IRFunction, plan: BehaviorPlan, caseIndex: number, args: string[]): void {
     const name = snakeCase(fn.rustName);
-    const args = fn.params.map((param) => `&${this.defaultValue(param.type)}`);
+    const label = rustString(this.argumentLabel(plan, args));
+    const suffix = plan.isDefault ? "returns_default_value" : `returns_value_${caseIndex}`;
     this.push("#[test]");
-    this.push(`fn ${name}_returns_default_value() {`);
+    this.push(`fn ${name}_${suffix}() {`);
     this.push(`    let ${ENV} = soroban_sdk::Env::default();`);
     this.push(`    ${ENV}.mock_all_auths();`);
     this.push(`    let contract_id = ${ENV}.register(${this.ir.name}, ${this.registration});`);
     this.push(`    let client = ${this.ir.name}Client::new(&${ENV}, &contract_id);`);
-    this.push(`    let value = client.${fn.rustName}(${args.join(", ")});`);
-    this.push(
-      `    assert_eq!(value, ${rustValue}, "${fn.rustName} return value with default arguments");`,
-    );
+    if (fn.returnsResult) {
+      this.push(`    let result = client.try_${fn.rustName}(${args.map((arg) => `&${arg}`).join(", ")});`);
+      if (fn.returnType.name === "void") {
+        this.push(
+          `    assert!(matches!(result, Ok(Ok(()))), "expected Ok(()) with ${label}, got {:?}", result);`,
+        );
+      } else {
+        this.push("    match result {");
+        this.push(
+          `        Ok(Ok(value)) => assert_eq!(value, ${plan.rustValue}, "${fn.rustName} return value with ${label}"),`,
+        );
+        this.push(
+          `        other => panic!("${fn.rustName}: expected a value with ${label}, got {:?}", other),`,
+        );
+        this.push("    }");
+      }
+    } else {
+      this.push(`    let value = client.${fn.rustName}(${args.map((arg) => `&${arg}`).join(", ")});`);
+      this.push(
+        `    assert_eq!(value, ${plan.rustValue}, "${fn.rustName} return value with ${label}");`,
+      );
+    }
     this.push("}");
   }
 

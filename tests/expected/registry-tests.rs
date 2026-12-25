@@ -57,6 +57,16 @@ fn register_rejects_default_arguments() {
 }
 
 #[test]
+fn register_rejects_arguments_1() {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    let result = client.try_register(&soroban_sdk::Address::generate(&env), &1u32);
+    assert!(matches!(result, Err(Ok(crate::ContractError::Full))), "expected Full with arguments (soroban_sdk::Address::generate(&env), 1u32), got {:?}", result);
+}
+
+#[test]
 fn bump_accepts_default_arguments() {
     let env = soroban_sdk::Env::default();
     env.mock_all_auths();
@@ -84,6 +94,16 @@ fn bump_rejects_default_arguments() {
     let client = RegistryClient::new(&env, &contract_id);
     let result = client.try_bump(&soroban_sdk::Address::generate(&env), &0u32);
     assert!(matches!(result, Err(Ok(crate::ContractError::NotRegistered))), "expected NotRegistered with default arguments, got {:?}", result);
+}
+
+#[test]
+fn bump_rejects_arguments_1() {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Registry, (0u32,));
+    let client = RegistryClient::new(&env, &contract_id);
+    let result = client.try_bump(&soroban_sdk::Address::generate(&env), &1u32);
+    assert!(matches!(result, Err(Ok(crate::ContractError::NotRegistered))), "expected NotRegistered with arguments (soroban_sdk::Address::generate(&env), 1u32), got {:?}", result);
 }
 
 #[test]

@@ -79,7 +79,7 @@ bash scripts/verify-examples.sh   # compiles the eight examples and checks the w
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
 node scripts/property-check.mjs   # compile 14 accepted corpus contracts with cargo check (CI)
 node scripts/behavior-fixtures-check.mjs # tsoroban test on U1/U2 host-abort fixtures (CI)
-node scripts/differential-fuzz.mjs  # 180 random functions × 3 inputs vs JS model on host (CI)
+node scripts/differential-fuzz.mjs  # 240 random functions × 3 inputs vs JS model on host (CI)
 node scripts/literal-state-check.mjs # roundtrip numeric literal state writes and Vec get ?? on the host
 node scripts/auth-mutation-check.mjs # generated auth tests must fail when require_auth() is stripped
 bash scripts/deploy-examples.sh   # deploys the eight examples to testnet and smoke tests them
@@ -325,30 +325,43 @@ Honest list of what a judge will not find in this repository:
   `result.is_err()` otherwise); `<fn>_rejects_default_arguments` for methods where a static pass
   over the AST with default arguments and the default constructor state proves a specific
   contract error (for example `escrow.fund` → `InvalidAmount`, `escrow.refund` → `NotFunded`,
-  `registry.register` → `Full`, `notes.pin` → `NotFound`); and `<fn>_returns_default_value` for
-  non-throwing methods whose default call is provably a scalar/string constant (for example
-  `counter.increment` → `1u32`, `counter.value` → `0u32`, `notes.labelOf` → `"s"`). The eight
-  examples run 108 tests on the host. The static pass (`src/compiler/static-eval.ts`) is
-  conservative: loops, switches, unknown branches, external calls, `Result` success values and
-  non-scalar returns are skipped; it also aborts a method's plan when the simulated path could
-  trap on the host (integer overflow/underflow, division by zero, `Vec.set` out of range, reading
-  an unset non-default state entry, `requireAuth()` twice in one call), clones values like the
-  language does (a local `Vec` copy is independent of state), and has a step budget. CI's
-  mutation check cannot catch a method that fails for another reason before `requireAuth()` with
-  default arguments. Methods that can throw before
-  `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no auth-rejection test (they
-  have error tests instead). Business logic beyond these deterministic default-argument paths is
-  covered by the compiler suite (556 tests with golden Rust files) and the on-chain runs above.
+  `registry.register` → `Full`, `notes.pin` → `NotFound`); `<fn>_returns_default_value` when the
+  default call is provably a concrete value or a success — scalars (`counter.increment` → `1u32`,
+  `order.totalQty()` → `0u32`), strings (`notes.labelOf` → `"s"`), unit enum variants
+  (`order.statusOf()` → `crate::Status::Created`), structs, `Result` successes
+  (`notes.add` → `Ok(Ok(1u32))`, `order.addLine` → `Ok(Ok(()))`) — and one
+  `<fn>_rejects_arguments_<n>` / `<fn>_returns_value_<n>` per parameter that can take a different
+  value (1 for integers, `true` for booleans, `"t"` for strings, the next unit enum variant for
+  enums, every field bumped for structs), with the other parameters at their defaults. The eight
+  examples generate 133 tests on the host: 37 default-argument behavior assertions, 17 generated
+  argument cases and 79 registration, state, smoke and auth tests. The static pass
+  (`src/compiler/static-eval.ts`) is conservative: switches, loops that may run, unknown branches,
+  external calls, `Address` parameters, `Vec` returns and payload enums are skipped; it also
+  aborts a single case when its simulated path could trap on the host (integer
+  overflow/underflow, division by zero, `Vec.set` out of range, reading an unset non-default
+  state entry, `requireAuth()` twice in one call), clones values like the language does (a local
+  `Vec` copy is independent of state), and has a step budget. CI's mutation check cannot catch a
+  method that fails for another reason before `requireAuth()` with default arguments. Methods
+  that can throw before `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no
+  auth-rejection test (they have error tests instead). Business logic beyond these deterministic
+  paths is covered by the compiler suite (564 tests with golden Rust files) and the on-chain runs
+  above.
 - **Differential fuzzing against a reference model.** `scripts/differential-fuzz.mjs` (CI) generates
-  deterministic random contracts (`src/compiler/fuzz-gen.ts`, fixed seed, configurable with
-  `FUZZ_SEED`/`FUZZ_CONTRACTS`/`FUZZ_FUNCTIONS`) that mix `u32` arithmetic (including
-  overflow/underflow and division by zero traps), state writes, `Map`, `Vec` (state and local
-  copies), `while`/`for`/`for...of`, `break`/`continue`, and sibling branches reusing the same
-  local name. A JavaScript reference model evaluates the same AST and predicts either a value or
-  a host trap; every function is called with 3 inputs on a fresh contract instance. Default:
-  6 contracts × 30 functions × 3 calls = **180 functions, 540 host executions (280 traps, 260
-  values, 0 differences with the default seed)**. Any mismatch fails `cargo test` and the script;
-  it does not cover `switch`, structs, enums or `@client` calls yet.
+  deterministic random contracts (`src/compiler/fuzz-gen.ts` and `src/compiler/fuzz-addr.ts`,
+  fixed seed, configurable with `FUZZ_SEED`/`FUZZ_CONTRACTS`/`FUZZ_FUNCTIONS`) whose kinds rotate
+  `u32` / `i64` / `i128` / `Address`. Integer contracts mix arithmetic in the chosen type
+  (including overflow/underflow and division by zero traps; the signed kinds also get negative
+  inputs, truncating division and remainder signs), state writes, `Map`, `Vec` (state and local
+  copies, `u32` contracts only because `Vec` indices and `len()` are `u32`), `while`/`for`/
+  `for...of`, `break`/`continue`, and sibling branches reusing the same local name. Address
+  contracts cover equality against state and `contractAddress()`, `Map<Address, u32>`,
+  `Vec<Address>`, and `requireAuth()` on the stored owner under a real `Env` without
+  `mock_all_auths()`, so the host must abort exactly the paths where the model reaches it. A
+  JavaScript reference model evaluates the same AST and predicts a value or a host trap; every
+  function is called with 3 inputs on a fresh contract instance. Default: 8 contracts × 30
+  functions × 3 calls = **240 functions, 720 host executions (227 traps, 493 values, 0 differences
+  with the default seed)**. Any mismatch fails `cargo test` and the script; it does not cover
+  `switch`, structs, enums or `@client` calls yet.
 - **No mainnet deployment.** Everything is on testnet.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`
