@@ -99,24 +99,68 @@ export function pascalCase(name: string): string {
     .join("");
 }
 
+function expressionCanThrow(expr: Expr): boolean {
+  switch (expr.kind) {
+    case "call":
+      if (expr.throwsError === true) return true;
+      if (expr.callee.kind === "prop" && expressionCanThrow(expr.callee.object)) return true;
+      return expr.args.some(expressionCanThrow);
+    case "prop":
+      return expressionCanThrow(expr.object);
+    case "binary":
+    case "nullish":
+      return expressionCanThrow(expr.left) || expressionCanThrow(expr.right);
+    case "unary":
+      return expressionCanThrow(expr.operand);
+    case "object":
+      return expr.props.some((prop) => expressionCanThrow(prop.value));
+    case "array":
+      return expr.elements.some(expressionCanThrow);
+    default:
+      return false;
+  }
+}
+
 export function containsThrow(stmts: Stmt[]): boolean {
   for (const stmt of stmts) {
     switch (stmt.kind) {
       case "throw":
         return true;
       case "if":
+        if (expressionCanThrow(stmt.test)) return true;
         if (containsThrow(stmt.then)) return true;
         if (stmt.else && containsThrow(stmt.else)) return true;
         break;
       case "while":
+        if (expressionCanThrow(stmt.test)) return true;
         if (containsThrow(stmt.body)) return true;
         break;
       case "for":
+        if (stmt.init && containsThrow([stmt.init])) return true;
+        if (expressionCanThrow(stmt.test)) return true;
+        if (stmt.update && containsThrow([stmt.update])) return true;
+        if (containsThrow(stmt.body)) return true;
+        break;
+      case "forOf":
+        if (expressionCanThrow(stmt.iterable)) return true;
         if (containsThrow(stmt.body)) return true;
         break;
       case "switch":
+        if (expressionCanThrow(stmt.selector)) return true;
         if (stmt.cases.some((item) => containsThrow(item.body))) return true;
         if (stmt.defaultBody && containsThrow(stmt.defaultBody)) return true;
+        break;
+      case "var":
+        if (expressionCanThrow(stmt.init)) return true;
+        break;
+      case "assign":
+        if (expressionCanThrow(stmt.value)) return true;
+        break;
+      case "expr":
+        if (expressionCanThrow(stmt.expr)) return true;
+        break;
+      case "return":
+        if (stmt.value && expressionCanThrow(stmt.value)) return true;
         break;
       default:
         break;
@@ -239,6 +283,11 @@ function scanStmts(stmts: Stmt[], features: IRFeatures): void {
       case "for": {
         if (stmt.init) scanStmts([stmt.init], features);
         scanExpr(stmt.test, features);
+        scanStmts(stmt.body, features);
+        break;
+      }
+      case "forOf": {
+        scanExpr(stmt.iterable, features);
         scanStmts(stmt.body, features);
         break;
       }

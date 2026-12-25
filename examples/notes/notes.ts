@@ -86,15 +86,14 @@ export class Notes {
     }
     this.pinned.push(index);
     const marks: Vec<u32> = [1, 2, 3];
-    let hits: u32 = 0;
-    for (let k: u32 = 0; k < marks.len(); k = k + 1) {
-      if ((marks.get(k) ?? 0) == 2) {
-        hits = hits + 1;
+    let total: u32 = 0;
+    for (const mark of marks) {
+      if (mark == 2) {
         continue;
       }
-      hits = hits + 1;
+      total = total + mark;
     }
-    return hits == 3;
+    return total == 4;
   }
 
   noteAt(index: u32): string {
@@ -152,6 +151,13 @@ export class Notes {
   balanceOf(owner: Address): i128 {
     const token: Token = clientAt(Token, this.token);
     return token.balance(owner);
+  }
+
+  // unwrapCall is the short form when every failure maps to one error.
+  trustedBalance(owner: Address): i128 {
+    const token: Token = clientAt(Token, this.token);
+    const res: Result<i128> = tryCall(token.balance(owner));
+    return unwrapCall(res, Error.CallAborted);
   }
 
   // A Result<T> with a value: Ok(amount) carries the token balance.

@@ -33,6 +33,7 @@ Commands:
   doctor [--json]                 Check the toolchain: node, cargo, wasm32v1-none, stellar, rustfmt
   explain <code>                  Explain a TSB### diagnostic and how to fix it
   mcp                             Run the MCP server over stdio (tools for AI agents)
+  lsp                             Run the LSP server over stdio (editor diagnostics)
 
 Options:
   --print-rust                    Print the generated Rust before building
@@ -273,6 +274,17 @@ export function main(argv: string[]): number {
         .catch((error: unknown) => {
           console.error(
             `tsoroban: mcp server failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          process.exitCode = 1;
+        });
+      return 0;
+    }
+    case "lsp": {
+      void import("./lsp/server.js")
+        .then((module) => module.startLspServer())
+        .catch((error: unknown) => {
+          console.error(
+            `tsoroban: lsp server failed: ${error instanceof Error ? error.message : String(error)}`,
           );
           process.exitCode = 1;
         });

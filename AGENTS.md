@@ -18,7 +18,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 364 tests, no network needed
+npm test                         # tsc + node:test, 380 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -26,6 +26,7 @@ node dist/src/cli.js init my-notes --out /tmp     # scaffold (basic | token)
 node dist/src/cli.js doctor                      # toolchain report (--json for machines)
 node dist/src/cli.js explain TSB003              # diagnostic help
 node dist/src/cli.js fmt examples/counter/counter.ts   # emitted Rust via rustfmt
+node dist/src/cli.js lsp                        # stdio LSP server (editor diagnostics)
 bash scripts/verify-examples.sh  # builds the eight examples with stellar contract build
 bash scripts/rust-tests.sh       # generates and runs the Rust host tests (cargo test)
 bash scripts/demo-fresh.sh       # self-contained: own keys, deploys, funds, releases (~40 s)
@@ -42,7 +43,8 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 
 - MCP server over stdio: `tsoroban mcp` or the `tsoroban-mcp` bin. Tools: `tsoroban_language`,
   `tsoroban_examples`, `tsoroban_explain`, `tsoroban_check`, `tsoroban_build`, `tsoroban_test`,
-  `tsoroban_deploy`, `tsoroban_invoke`.
+  `tsoroban_deploy`, `tsoroban_invoke`. An LSP server over stdio (`tsoroban lsp` / `tsoroban-lsp`
+  bin, `src/lsp/server.ts`) publishes the same diagnostics for editors.
   Handlers live in `src/mcp/tools.ts` (pure, unit tested) and `src/mcp/server.ts` (registration).
 - Skill: `skills/tsoroban/SKILL.md` (workflow + language cheat sheet). Repository index: `llms.txt`.
 - stdout is the MCP protocol: never `console.log` in `src/mcp/*`; write diagnostics to stderr.
@@ -53,8 +55,8 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - Do not put secrets, seed phrases or secret keys in the repository or in command lines. The demo
   reads keys from the Stellar CLI keystore (`~/.config/stellar/identity/*.toml`) or `DEMO_SECRET`.
 - `src/compiler/ir.ts` is the boundary: the emitter reads the IR, never the TypeScript AST.
-- Diagnostics are part of the contract: codes `TSB001`–`TSB017` and `TSB100` have tests in
-  `tests/validate.test.ts` and `tests/structs.test.ts`; do not reuse a code for a different meaning.
+- Diagnostics are part of the contract: codes `TSB001`–`TSB024` and `TSB100` have tests across
+  `tests/*.test.ts`; do not reuse a code for a different meaning.
 - Golden Rust output lives in `tests/expected/*.rs`; after an intentional emitter change, regenerate
   it with `node -e` or by running the tests and updating the four files deliberately.
 - New language features need: parser support, validator rules with a stable code, IR, emitter,
@@ -70,7 +72,10 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   their golden file. The module must only use `try_*` client variants (never `.unwrap()` on an
   invocation) and stays behind `#[cfg(test)]` so the wasm and the golden `*.rs` files are untouched.
 - Loop emission: a `for` becomes a labelled `loop` + a labelled step block so `continue` reaches the
-  update; `emitStmt` uses an internal loop stack (`while` keeps plain `break`/`continue`).
+  update; `for...of` becomes `'tsoroban_for_N: for [mut] name in (vec).iter() { ... }` with the loop
+  variable tracked for the clone pass (`ForOfStmt.elementType` set by the validator) and `mut`
+  only when the body reassigns it; `emitStmt` uses an internal loop stack (`while`/`for...of` keep
+  plain `break`/`continue`, `for` uses its labels).
 - `Vec<T>`: array literals emit `soroban_sdk::vec![&env, ...]`; state `push`/`set` emit a
   read-modify-write block; a local Vec used as receiver is emitted by name, never as a clone
   (mutating a clone would lose the change); `UseTracker` marks `push`/`set` receivers as `mut`.
@@ -80,6 +85,10 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `try_invoke_contract::<T, soroban_sdk::InvokeError>`; `switch` over `Result` emits `match res { Ok(..)
   => .., Err(err) => match err { soroban_sdk::InvokeError::Contract(code) => .., ..::Abort => .. } }`;
   `Result<void>` uses `Ok(_)`. `switch` bindings may be `_` to ignore a payload.
+- `unwrapCall(res, Error.X)` emits `match res { Ok(value) => value, Err(_) => return Err(ContractError::X) }`
+  (`Ok(_) => ()` for `Result<void>`); the validator marks the call `throwsError`, and
+  `ir.ts`'s `containsThrow` walks expressions so the method returns `Result` even without a
+  literal `throw`.
 - `@union interface` parses into a user enum with payloads. Soroban `#[contracttype]` rejects
   named-field variants, so the emitter writes **tuple** variants (`Rename(String)`) and `switch`
   patterns bind positionally (`Command::Rename(name)`); keep the field order from the TS
@@ -97,5 +106,5 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 ## Status
 
 See "What is not done yet" in the README. In short: no floating point, no generics beyond
-`Map`/`Vec`/`Result`, struct fields are read-only, no `for...of`, no `?` on `Result`, no LSP,
-not on npm, no mainnet deployment. Testnet only.
+`Map`/`Vec`/`Result`, struct fields are read-only, no `?` on `Result` (use `unwrapCall` or
+`switch`), LSP is diagnostics-only, not on npm yet, no mainnet deployment. Testnet only.

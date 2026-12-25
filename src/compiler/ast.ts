@@ -51,6 +51,10 @@ export interface CallExpr extends Position {
   kind: "call";
   callee: Expr;
   args: Expr[];
+  /** Set by the validator when the call is unwrapCall (it can throw). */
+  throwsError?: boolean;
+  /** Set by the validator when unwrapCall unwraps a Result<void>. */
+  unwrapVoid?: boolean;
 }
 
 export interface BinaryExpr extends Position {
@@ -140,6 +144,16 @@ export interface ForStmt extends Position {
   body: Stmt[];
 }
 
+export interface ForOfStmt extends Position {
+  kind: "forOf";
+  name: string;
+  isConst: boolean;
+  iterable: Expr;
+  /** Element type of the iterated Vec, set by the validator. */
+  elementType?: TypeRef;
+  body: Stmt[];
+}
+
 export interface BreakStmt extends Position {
   kind: "break";
 }
@@ -189,6 +203,7 @@ export type Stmt =
   | IfStmt
   | WhileStmt
   | ForStmt
+  | ForOfStmt
   | BreakStmt
   | ContinueStmt
   | SwitchStmt

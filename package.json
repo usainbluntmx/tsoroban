@@ -6,7 +6,8 @@
   "type": "module",
   "bin": {
     "tsoroban": "dist/src/cli.js",
-    "tsoroban-mcp": "dist/src/mcp/stdio.js"
+    "tsoroban-mcp": "dist/src/mcp/stdio.js",
+    "tsoroban-lsp": "dist/src/lsp/stdio.js"
   },
   "files": [
     "dist",

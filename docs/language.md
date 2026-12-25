@@ -85,8 +85,15 @@ for (let i: u32 = 0; i < values.len(); i = i + 1) {
 
 - A `for` header needs an initializer (a typed `let`/`const` or an assignment), a `bool` condition
   and an assignment update (`i = i + 1`; `i++` is not supported). The body must be a block.
-- `break` and `continue` work inside `for` and `while`; outside a loop they are `TSB020`. Labels are
-  not supported.
+- `for...of` iterates a `Vec<T>` by value: `for (const item of values) { ... }`. The loop
+  variable takes its type from the Vec element (`Note`, `string`, `u32`, …), is scoped to the loop
+  (using it afterwards is `TSB002`), cannot reuse an existing local name (`TSB015`) and is
+  read-only for `const` / assignable for `let`. The iterable must be a `Vec<T>` (`TSB003`
+  otherwise; a `Map` state field cannot be iterated at all, `TSB009`). `break`/`continue` work as
+  in any loop. Emitted Rust: `'tsoroban_for_N: for item in (vec).iter() { ... }` (with `mut` when
+  the binding is reassigned); non-`Copy` elements are cloned at use like other owned locals.
+- `break` and `continue` work inside `for`, `for...of` and `while`; outside a loop they are
+  `TSB020`. Labels are not supported.
 - Emitted Rust: a `for` becomes a labelled `loop` with an early-exit `break`, a labelled block
   around the body (so `continue` skips to the update) and the update at the end; `while` keeps
   plain `break`/`continue`.
@@ -155,6 +162,13 @@ send(from: Address, amount: i128): i128 {
   an `InvokeError` uses `case InvokeError.Contract(code)` (`code: u32`) and
   `case InvokeError.Abort`. Bindings can be `_` to ignore a payload. The wildcard `_` also works
   for enum and `@union` payload bindings (`case Command.Add(_, amount):`).
+  When every failure should map to a single error variant, `unwrapCall(result, Error.X)` is
+  the short form: `const amount: i128 = unwrapCall(res, Error.TransferFailed);` returns the `Ok`
+  value (or nothing for `Result<void>`) and compiles `Err(_)` into `return Err(ContractError::X)`,
+  so the enclosing method returns `Result` (a `@constructor` cannot use it, `TSB013`). Bad uses
+  (not a `Result`, second argument not `Error.Variant`, unknown variant, missing `@error` enum)
+  are `TSB024`/`TSB006`. Emitted Rust: `match res { Ok(value) => value, Err(_) => return Err(ContractError::X) }`.
+
   Emitted Rust: the client gains `try_<method>(...) -> Result<T, soroban_sdk::InvokeError>`
   built on `try_invoke_contract::<T, soroban_sdk::InvokeError>` (callee contract error and host
   failure both become `Err(InvokeError::Contract(code) | Abort)`; a value that does not convert
@@ -308,10 +322,10 @@ returns still extend it. Persistent and temporary entries are extended only when
 ## Statements
 
 Supported: `const`/`let` with a type annotation, assignments to state fields or locals, `if`/`else`
-(including `else if`), `while`, `for (init; test; update)`, `break`, `continue`, `switch` on enums
-(match semantics, see above), `return`, `throw`, and expression statements (calls). Not supported:
-`for...of`, `for...in`, `try`/`catch`, `do`, `async`, closures, classes, `new`, template literals,
-spread, `?.`, ternaries. Object literals are allowed only as `emit(...)` payloads or as struct literals
+(including `else if`), `while`, `for (init; test; update)`, `for...of` over a `Vec`, `break`,
+`continue`, `switch` on enums (match semantics, see above), `return`, `throw`, and expression
+statements (calls). Not supported: `for...in`, `try`/`catch`, `do`, `async`, closures, classes,
+`new`, template literals, spread, `?.`, ternaries. Object literals are allowed only as `emit(...)` payloads or as struct literals
 with a known struct type.
 
 ## Expressions
@@ -387,6 +401,7 @@ Format: `file:line:col TSB### message`.
 | TSB021 | `tryCall` misuse (not a single client method call on a handle) |
 | TSB022 | `switch` problem (non-enum selector, non-exhaustive cases, `default` not last, wrong case labels or payload bindings) |
 | TSB023 | `Result` problem (`Result<T>` outside a local produced by `tryCall`, malformed `Result`/`InvokeError` use, non-`tryCall` initializer, `Result`/`InvokeError` stored in data) |
+| TSB024 | `unwrapCall` problem (wrong arity, first argument not a `Result<T>`, second argument not `Error.Variant`) |
 | TSB100 | Warning: state-writing method with an `Address` parameter never calls `requireAuth()` |
 
 ## Examples
@@ -401,10 +416,11 @@ Format: `file:line:col TSB### message`.
 - `examples/vault/vault.ts` — a `@client interface Token` compiled into `TokenClient`;
   `clientAt(Token, this.token)` handle used for `transfer` and `balance` calls.
 - `examples/notes/notes.ts` — string literals, `Vec<T>` state and locals (literals, `push`, `set`,
-  `get ?? default`, `len`), `for` loops with `break`/`continue`, and typed `tryCall` results: `pay`
-  switches over `Result<void>` and `InvokeError`, mapping the token's error `code` (#2 →
-  `TransferFailed`, anything else → `BadAmount`) and `Abort` → `CallAborted`; `reportedBalance`
-  switches over `Result<i128>` with `Result.Ok(amount)`.
+  `get ?? default`, `len`), `for` with `break` and `for...of` with `continue`, and typed `tryCall`
+  results: `pay` switches over `Result<void>` and `InvokeError`, mapping the token's error `code`
+  (#2 → `TransferFailed`, anything else → `BadAmount`) and `Abort` → `CallAborted`;
+  `reportedBalance` switches over `Result<i128>` with `Result.Ok(amount)`; `trustedBalance` uses
+  `unwrapCall(res, Error.CallAborted)`.
 - `examples/board/board.ts` — a `@union` payload enum `Command` (`Pause`, `Rename(name)`,
   `Add(owner, amount)`) read with an exhaustive `switch` that binds payload fields, plus a second
   `switch` whose cases all return; the command travels through an event.
@@ -423,6 +439,7 @@ tsoroban init <name> [--out dir] [--template basic|token]
 tsoroban doctor [--json]                       # check node, cargo, wasm32v1-none, stellar and rustfmt
 tsoroban explain <code>                        # explain a TSB### diagnostic and how to fix it
 tsoroban mcp                                   # run the MCP server over stdio for AI agents
+tsoroban lsp                                   # run the LSP server over stdio (editor diagnostics)
 ```
 
 Exit codes: `0` success, `1` diagnostics or tool failure (message on stderr), `2` usage error.
@@ -439,3 +456,7 @@ constructor arguments go after `--`, exactly like `stellar contract deploy`.
   `{ ok, checks: [{ name, ok, required, detail, hint? }] }`.
 - `explain` accepts codes case-insensitively (`tsb003`), prints title, meaning and concrete hints,
   and exits 2 with the known codes for an unknown one.
+- `lsp` (or the `tsoroban-lsp` bin) is a minimal Language Server Protocol server over stdio for
+  editors: `initialize` (full-text document sync), `textDocument/didOpen` / `didChange` / `didClose`
+  and `textDocument/publishDiagnostics` carrying the same `TSB###` diagnostics as `check` (errors
+  and the `TSB100` warning).

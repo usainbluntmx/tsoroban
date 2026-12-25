@@ -8,11 +8,12 @@ Stellar toolchain. The deployed contract is a regular Soroban contract: same spe
 same storage semantics, same bindings.
 
 > **Status:** working v0.1 for Stellar Hacks: Full Orbit. `check`, `build`, `test`, `fmt`,
-> `deploy`, `init`, `doctor`, `explain` and the MCP server work end to end; eight examples are
-> deployed to Stellar testnet, a typed-client demo moves tokens through a fresh escrow, and the
-> compiler covers structs, enums, payload enums (`@union`) with `switch`, `Vec<T>`, `for`/`break`/
-> `continue`, string literals and typed cross-contract `Result<T>`/`InvokeError`. What is not
-> finished yet is listed in [What is not done yet](#what-is-not-done-yet).
+> `deploy`, `init`, `doctor`, `explain`, the MCP server and a minimal LSP server work end to end;
+> eight examples are deployed to Stellar testnet, a typed-client demo moves tokens through a fresh
+> escrow, and the compiler covers structs, enums, payload enums (`@union`) with `switch`, `Vec<T>`,
+> `for`/`for...of`/`break`/`continue`, string literals and typed cross-contract
+> `Result<T>`/`InvokeError` (with `unwrapCall` as the short form). What is not finished yet is
+> listed in [What is not done yet](#what-is-not-done-yet).
 
 ## Who it is for
 
@@ -127,7 +128,7 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 | Registry | `examples/registry/registry.ts` | 3,791 B | `fbf316a50b0953175d351c5801b1cb44fce39cc36b49c9659d586ab8fe371fe8` | `CCOIYFPXMIV2GOGTPO4TLUVZN4SGLWUEGCMCVCSDZNS3MZG34SS2FT3P` |
 | Order | `examples/order/order.ts` | 4,418 B | `de76728e39a99fedea838b0be30713859547d2c99f4eb95e62647adc17194c6a` | `CD57WQ7E2S7OIQRQK6X34AQ23NXTJH4FYNQCDGRNOAQAZR5IY4DZQXKU` |
 | Vault | `examples/vault/vault.ts` | 3,240 B | `1f60f9bfcf8e6d4277e191ca13b5d48a23aa7e1a5270d62546bd0bf402d5dd70` | `CDWRK6AQTYYUGHE66ODJZL4WXJCSH6NXKE3NGSCUEVHFUWHRSMZS7EBK` |
-| Notes | `examples/notes/notes.ts` | 6,053 B | `5e4f419119ba7ba3de5a79a0d824ba96f822830cca2b45a30f18ec5ba4feb7a3` | `CBM4RJJQIC76WYKXIAXSPBMJNRIQ6564HP6T3ZZQHU4SOO3LO4DZA5QA` |
+| Notes | `examples/notes/notes.ts` | 6,511 B | `fc78100172560161664c3b507a57b5fddbef89f2146241ec7df42a3881b40e25` | `CAHFWZ3GPK7IGRNF2LLZR7S4BO4IOSZ6C7A7M247RU2LSDFUQCGPGEDJ` |
 | Board | `examples/board/board.ts` | 4,515 B | `13180ccf7ece79392014cabef6eaea471fc06caccc9a7b8ecbcfb358bb698448` | `CAZYXGLCYQ76FY5HZIK6IZPNA6M64IT2ENBZP5H56FBCWVDT2BLZU2LM` |
 
 The on-chain wasm hash matches the local sha256 for every row
@@ -207,6 +208,10 @@ server):
 Install it with `npm install -g .` from a clone (or `npm link`); without a global install use
 `{"command": "node", "args": ["/abs/path/to/tsoroban/dist/src/cli.js", "mcp"]}`.
 
+Editors can use the stdio LSP server instead: point the client's language-server command at
+`tsoroban-lsp` (or `node /abs/path/to/tsoroban/dist/src/cli.js lsp`) for `.ts` contract files and
+it publishes the compiler diagnostics as you type.
+
 | Tool | What it does |
 |---|---|
 | `tsoroban_language` | Returns `docs/language.md`: the accepted subset, emitted Rust and diagnostics |
@@ -235,9 +240,10 @@ the repository for agents.
 Honest list of what a judge will not find in this repository:
 
 - **Subset limits.** No floating point, no `try/catch`, no template literals or string
-  concatenation, no `for...of`, no generics beyond `Map<K, V>` and `Vec<T>`, no async, no `?.` or
-  ternaries. `Vec<T>` elements cannot be `Vec`/`Map`/`void`/client types. `switch` only matches on
-  enums/`@union` values (no JS fallthrough; `break` is rejected).
+  concatenation, no `for...in`, no generics beyond `Map<K, V>`, `Vec<T>` and the built-in
+  `Result<T>`, no async, no `?.` or ternaries. `Vec<T>` elements cannot be `Vec`/`Map`/`void`/client
+  types. `switch` only matches on enums/`@union`/`Result`/`InvokeError` values (no JS fallthrough;
+  `break` is rejected).
 - **Two kinds of enums.** `enum Status { Created, Paid }` gives unit variants; `@union interface
   Command { Pause: void; Rename(name: string): void }` gives a payload enum (tagged union),
   compiled to a `#[contracttype]` enum with `Clone, Debug, Eq, PartialEq` and tuple variants.
@@ -249,21 +255,26 @@ Honest list of what a judge will not find in this repository:
 - **Cross-contract errors are a local `Result`.** `tryCall(handle.method(...))` returns a typed
   `Result<T>` (`Result<void>` for a void method) that is switched over with
   `Result.Ok`/`Result.Err(err)`; `InvokeError.Contract(code)` carries the callee's contract error
-  code and `InvokeError.Abort` means the callee trapped or the host call failed. `Result` and
+  code and `InvokeError.Abort` means the callee trapped or the host call failed. There is no `?`
+  operator: `unwrapCall(res, Error.X)` is the short form when every failure maps to one variant
+  (it unwraps `Ok` and `throw`s `Error.X` on `Err`), otherwise use `switch`. `Result` and
   `InvokeError` only live in locals: they cannot be stored in state, returned, passed as
-  parameters, or placed in structs, events, `Map` or `Vec` (`TSB023`), and there is no `?`
-  operator. Client methods take and return value types (scalars, `Address`, `string`, `Symbol`,
-  structs, enums, payload enums, `Vec`, `void`) — no `Map`.
+  parameters, or placed in structs, events, `Map` or `Vec` (`TSB023`). Client methods take and
+  return value types (scalars, `Address`, `string`, `Symbol`, structs, enums, payload enums,
+  `Vec`, `void`) — no `Map`.
 - **Generated Rust tests are structural smoke tests.** `tsoroban test` emits
   `constructor_registers_the_contract`, `constructor_stores_state` (asserting the storage entries
   the constructor wrote) and one `try_<fn>` smoke call per exported function, then runs them with
-  `cargo test` on the host (60 tests across the eight examples). They prove deployability,
+  `cargo test` on the host (61 tests across the eight examples). They prove deployability,
   constructor storage and typed-client wiring; behaviour is still covered by the compiler suite
-  (364 tests, golden Rust files) and the on-chain runs above.
+  (380 tests, golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
-- **No editor/LSP plugin and no TypeScript formatter.** `src/runtime/tsoroban.d.ts` gives editor
-  types for the subset; `tsoroban fmt` formats the generated Rust with rustfmt, not the TS source.
-  Ergonomic CLI helpers exist: `tsoroban init` (basic and token templates), `tsoroban doctor`,
+- **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
+  `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`
+  diagnostics for opened/changed files (full-text sync); it has no completion or hover yet, and
+  there is no packaged editor extension — point any LSP client at `tsoroban-lsp`. The TS source is
+  plain TypeScript, so Prettier formats it; `tsoroban fmt` formats the generated Rust with rustfmt.
+  Ergonomic CLI helpers: `tsoroban init` (basic and token templates), `tsoroban doctor`,
   `tsoroban explain`.
 - **Not published to npm yet.** The package is installable from the repository (`npm install -g .`,
   `npm pack`), not from the npm registry; the MCP config therefore points at the local install.

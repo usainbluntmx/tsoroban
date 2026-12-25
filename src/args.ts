@@ -8,6 +8,7 @@ export const COMMANDS = [
   "doctor",
   "explain",
   "fmt",
+  "lsp",
 ] as const;
 
 export type Command = (typeof COMMANDS)[number];
@@ -66,6 +67,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
       throw new UsageError("'mcp' takes no arguments; configure it as a stdio MCP server");
     }
     return { action: "mcp", flags, passthrough };
+  }
+  if (first === "lsp") {
+    if (argv.length > 1) {
+      throw new UsageError("'lsp' takes no arguments; configure it as a stdio language server");
+    }
+    return { action: "lsp", flags, passthrough };
   }
   if (first === "doctor") {
     if (argv.length > 2 || (argv.length === 2 && argv[1] !== "--json")) {

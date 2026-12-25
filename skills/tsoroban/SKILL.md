@@ -30,7 +30,8 @@ If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx tsoroban mcp`)
 Without MCP, run the CLI: `tsoroban check <file.ts>`, `tsoroban build <file.ts> --out out`,
 `tsoroban deploy <file.ts> --network testnet --source <identity> --alias <name> -- <ctor args>`,
 `tsoroban build <file.ts> --print-rust`, `tsoroban init <name> [--template basic|token]`,
-`tsoroban explain <TSB###>`, `tsoroban doctor`, `tsoroban fmt <file.ts>`.
+`tsoroban explain <TSB###>`, `tsoroban doctor`, `tsoroban fmt <file.ts>`, `tsoroban lsp` (stdio
+language server for editors).
 
 ## Workflow
 
@@ -106,7 +107,9 @@ export class Vault {
 - **Structs:** read fields with `value.field` (read-only, cloned); build literals only where the
   struct type is known (`let x: T = { ... }`, `return { ... }`, `Map.set(k, { ... })`, `??`
   default). There is no `value.field = x`; build a new value and `set` it.
-- **Control flow:** `if`/`else`, `else if`, `while`, `for (init; test; update)`, `break`,
+- **Control flow:** `if`/`else`, `else if`, `while`, `for (init; test; update)`, `for (const item
+  of vec)` / `for (let item of vec)` over a `Vec<T>` (binding scoped to the loop, type from the
+  element), `break`,
   `continue`, `switch` on an enum/`@union` (match semantics: no fallthrough, `case Enum.Variant` or
   `case Enum.Variant(a, b)`, exhaustive or with a last `default`, no `break` inside a case), `return`,
   `throw`. No `try`, `?.`, ternaries, arrow functions, imports, labelled loops. `break`/`continue`
@@ -142,7 +145,7 @@ export class Vault {
 - `TSB019` cross-contract client problem (client type outside a handle, handle without `clientAt`, reassigned handle)
 - `TSB020` loop control problem · `TSB021` `tryCall` misuse · `TSB022` `switch` problem (non-enum
   selector, non-exhaustive, misordered default, wrong labels/payload bindings) · `TSB023` `Result`
-  misuse (outside a `tryCall` local, malformed, stored in data)
+  misuse (outside a `tryCall` local, malformed, stored in data) · `TSB024` `unwrapCall` misuse
 - `TSB100` warning: state-writing method with an Address never calls `requireAuth()`
 
 ## Safety rules

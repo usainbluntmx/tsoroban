@@ -479,6 +479,43 @@ export function parse(source: string, file: string): ParseResult {
       }
       return { kind: "switch", selector, cases, ...(defaultBody ? { defaultBody } : {}), ...pos(node) };
     }
+    if (ts.isForOfStatement(node)) {
+      if (node.awaitModifier) {
+        return err("TSB001", pos(node), "for await is not supported");
+      }
+      const init = node.initializer;
+      if (!ts.isVariableDeclarationList(init) || init.declarations.length !== 1) {
+        return err("TSB001", pos(node), "a for...of loop needs 'const name of vec'");
+      }
+      const declaration = init.declarations[0] as ts.VariableDeclaration;
+      if (!ts.isIdentifier(declaration.name)) {
+        return err("TSB001", pos(declaration), "for...of bindings must be plain identifiers");
+      }
+      if (declaration.type) {
+        return err(
+          "TSB001",
+          pos(declaration),
+          "for...of bindings take their type from the Vec element; remove the annotation",
+        );
+      }
+      if (declaration.initializer) {
+        return err("TSB001", pos(declaration), "for...of bindings cannot have an initializer");
+      }
+      const iterable = parseExpression(node.expression);
+      if (!iterable) return undefined;
+      if (!ts.isBlock(node.statement)) {
+        return err("TSB001", pos(node.statement), "a for...of body must be a block");
+      }
+      const isConst = (init.flags & ts.NodeFlags.Const) !== 0;
+      return {
+        kind: "forOf",
+        name: declaration.name.text,
+        isConst,
+        iterable,
+        body: parseBlock(node.statement),
+        ...pos(node),
+      };
+    }
     if (ts.isForStatement(node)) {
       if (!node.initializer || !node.condition || !node.incrementor) {
         return err("TSB001", pos(node), "a for loop needs an initializer, a condition and an update");

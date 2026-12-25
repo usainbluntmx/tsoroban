@@ -213,6 +213,17 @@ const CATALOG: DiagnosticHelp[] = [
     ],
   },
   {
+    code: "TSB024",
+    title: "unwrapCall problem",
+    meaning:
+      "unwrapCall(result, Error.Variant) unwraps a Result<T> local from tryCall: it returns T (or nothing for Result<void>) on Ok and throws the named error variant on Err. It needs an @error enum, a Result<T> value and a valid Error.Variant as its second argument, and it cannot run in a @constructor.",
+    hints: [
+      "Write const amount: i128 = unwrapCall(res, Error.TransferFailed); after const res: Result<i128> = tryCall(token.balance(owner));.",
+      "Use switch over Result and InvokeError when each failure code needs different handling; unwrapCall is the short form when every failure maps to one error.",
+      "unwrapCall throws, so the method returns Result and a @constructor cannot use it (TSB013).",
+    ],
+  },
+  {
     code: "TSB100",
     title: "Warning: state write without requireAuth()",
     meaning:

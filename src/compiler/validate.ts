@@ -748,6 +748,31 @@ class Validator {
         state.loopDepth -= 1;
         return;
       }
+      case "forOf": {
+        const iterableType = this.infer(stmt.iterable, undefined, state);
+        if (!iterableType) return;
+        if (!isVec(iterableType)) {
+          this.error(
+            "TSB003",
+            stmt.iterable,
+            `for...of iterates a Vec value, got ${describe(iterableType)}`,
+          );
+          return;
+        }
+        this.nameLength(stmt.name, stmt, "binding");
+        if (state.locals.has(stmt.name)) {
+          this.error("TSB015", stmt, `binding '${stmt.name}' reuses an existing name`);
+          return;
+        }
+        const element = iterableType.args[0] as TypeRef;
+        stmt.elementType = element;
+        state.locals.set(stmt.name, { type: element, isConst: stmt.isConst });
+        state.loopDepth += 1;
+        this.validateStmts(stmt.body, state);
+        state.loopDepth -= 1;
+        state.locals.delete(stmt.name);
+        return;
+      }
       case "break":
       case "continue": {
         if (state.loopDepth === 0) {
@@ -1464,6 +1489,57 @@ class Validator {
           const result = this.inferClientCall(inner, inner.callee.name, local.type.name, state);
           if (!result) return undefined;
           return { name: "Result", args: [result] };
+        }
+        case "unwrapCall": {
+          if (expr.args.length !== 2) {
+            this.error("TSB024", expr, "unwrapCall takes (result, Error.Variant)");
+            return undefined;
+          }
+          const resArg = expr.args[0] as Expr;
+          const resType = this.infer(resArg, undefined, state);
+          if (!resType) return undefined;
+          if (resType.name !== "Result") {
+            this.error(
+              "TSB024",
+              resArg,
+              `unwrapCall expects a Result<T> value from tryCall, got ${describe(resType)}`,
+            );
+            return undefined;
+          }
+          const errArg = expr.args[1] as Expr;
+          if (
+            errArg.kind !== "prop" ||
+            errArg.object.kind !== "ident" ||
+            errArg.object.name !== "Error"
+          ) {
+            this.error(
+              "TSB024",
+              errArg,
+              "unwrapCall's second argument must be an error variant like Error.Failed",
+            );
+            return undefined;
+          }
+          if (state.inConstructor) {
+            this.error("TSB013", expr, "a @constructor cannot throw");
+            return undefined;
+          }
+          if (!this.hasErrorEnum) {
+            this.error("TSB006", expr, "unwrapCall needs an @error enum");
+            return undefined;
+          }
+          if (!this.errorVariants.has(errArg.name)) {
+            this.error(
+              "TSB006",
+              errArg,
+              `unknown error variant '${errArg.name}'; declared: ${[...this.errorVariants].join(", ") || "(none)"}`,
+            );
+            return undefined;
+          }
+          state.hasThrow = true;
+          expr.throwsError = true;
+          const inner = resType.args[0] ?? { name: "void", args: [] };
+          if (inner.name === "void") expr.unwrapVoid = true;
+          return inner;
         }
         case "emit":
           return this.inferEmit(expr, state);

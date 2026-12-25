@@ -31,7 +31,11 @@ class Emitter {
   private currentFn: IRFunction | undefined;
   private uses: UseTracker | undefined;
   private clientHandles = new Set<string>();
-  private loopStack: ({ kind: "while" } | { kind: "for"; label: string; stepLabel: string })[] = [];
+  private loopStack: (
+    | { kind: "while" }
+    | { kind: "for"; label: string; stepLabel: string }
+    | { kind: "forOf"; label: string }
+  )[] = [];
   private loopCounter = 0;
 
   constructor(private readonly ir: ContractIR) {}
@@ -351,6 +355,11 @@ class Emitter {
             tracked.set(stmt.init.name, stmt.init.type);
           }
           walk(stmt.body);
+        } else if (stmt.kind === "forOf") {
+          if (stmt.elementType && !isCopy(stmt.elementType)) {
+            tracked.set(stmt.name, stmt.elementType);
+          }
+          walk(stmt.body);
         } else if (stmt.kind === "switch") {
           for (const item of stmt.cases) {
             if (item.bindingTypes) {
@@ -407,6 +416,10 @@ class Emitter {
               return true;
             }
             if (exprTouches(stmt.test, isInstance)) return true;
+            if (count(stmt.body)) return true;
+            break;
+          case "forOf":
+            if (exprTouches(stmt.iterable, isInstance)) return true;
             if (count(stmt.body)) return true;
             break;
           case "switch":
@@ -507,14 +520,36 @@ class Emitter {
         this.push(`${pad}}`);
         return;
       }
+      case "forOf": {
+        const iterable = this.emitExpr(stmt.iterable);
+        this.loopCounter += 1;
+        const label = `tsoroban_for_${this.loopCounter}`;
+        const needsMut = !stmt.isConst && assignsLocal(stmt.body, stmt.name);
+        this.push(
+          `${pad}'${label}: for ${needsMut ? "mut " : ""}${stmt.name} in (${iterable}).iter() {`,
+        );
+        this.loopStack.push({ kind: "forOf", label });
+        for (const inner of stmt.body) this.emitStmt(inner, indent + 4);
+        this.loopStack.pop();
+        this.push(`${pad}}`);
+        return;
+      }
       case "break": {
         const top = this.loopStack[this.loopStack.length - 1];
-        this.push(`${pad}${top && top.kind === "for" ? `break '${top.label};` : "break;"}`);
+        if (!top || top.kind === "while") {
+          this.push(`${pad}break;`);
+        } else {
+          this.push(`${pad}break '${top.label};`);
+        }
         return;
       }
       case "continue": {
         const top = this.loopStack[this.loopStack.length - 1];
-        this.push(`${pad}${top && top.kind === "for" ? `break '${top.stepLabel};` : "continue;"}`);
+        if (top && top.kind === "for") {
+          this.push(`${pad}break '${top.stepLabel};`);
+        } else {
+          this.push(`${pad}continue;`);
+        }
         return;
       }
       case "switch": {
@@ -726,6 +761,12 @@ class Emitter {
           const args = inner.args.map((arg) => `&${this.emitExpr(arg)}`).join(", ");
           return `${handle.name}.try_${innerCallee.name}(${args})`;
         }
+        case "unwrapCall": {
+          const resultArg = expr.args[0] as Expr;
+          const errArg = expr.args[1] as Extract<Expr, { kind: "prop" }>;
+          const okArm = expr.unwrapVoid === true ? "Ok(_) => ()" : "Ok(value) => value";
+          return `match ${this.emitExpr(resultArg)} { ${okArm}, Err(_) => return Err(ContractError::${errArg.name}) }`;
+        }
         case "now":
           return "env.ledger().timestamp()";
         default:
@@ -793,6 +834,33 @@ function defaultFor(type: TypeRef): string {
   if (type.name === "bool") return "unwrap_or(false)";
   if (type.name === "Vec") return "unwrap_or(soroban_sdk::Vec::new(&env))";
   return "unwrap()";
+}
+
+/** True when the statements assign to the given local name somewhere in their tree. */
+function assignsLocal(stmts: Stmt[], name: string): boolean {
+  for (const stmt of stmts) {
+    switch (stmt.kind) {
+      case "assign":
+        if (stmt.target.kind === "local" && stmt.target.name === name) return true;
+        break;
+      case "if":
+        if (assignsLocal(stmt.then, name)) return true;
+        if (stmt.else && assignsLocal(stmt.else, name)) return true;
+        break;
+      case "while":
+      case "for":
+      case "forOf":
+        if (assignsLocal(stmt.body, name)) return true;
+        break;
+      case "switch":
+        if (stmt.cases.some((item) => assignsLocal(item.body, name))) return true;
+        if (stmt.defaultBody && assignsLocal(stmt.defaultBody, name)) return true;
+        break;
+      default:
+        break;
+    }
+  }
+  return false;
 }
 
 function escapeRustString(value: string): string {
@@ -922,6 +990,10 @@ class UseTracker {
           this.countExpr(stmt.test);
           this.countStmts(stmt.body);
           break;
+        case "forOf":
+          this.countExpr(stmt.iterable);
+          this.countStmts(stmt.body);
+          break;
         case "switch":
           this.countExpr(stmt.selector);
           for (const item of stmt.cases) this.countStmts(item.body);
@@ -1038,6 +1110,10 @@ class UseTracker {
           if (stmt.init) this.findReassignments([stmt.init]);
           if (stmt.update) this.findReassignments([stmt.update]);
           this.scanExprMutations(stmt.test);
+          this.findReassignments(stmt.body);
+          break;
+        case "forOf":
+          this.scanExprMutations(stmt.iterable);
           this.findReassignments(stmt.body);
           break;
         case "switch":
