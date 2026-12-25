@@ -11,6 +11,8 @@ export interface NumberLiteral extends Position {
   kind: "number";
   raw: string;
   isBigInt: boolean;
+  /** Inferred integer type, set by the validator so large literals get a Rust suffix. */
+  rustType?: string;
 }
 
 export interface BoolLiteral extends Position {

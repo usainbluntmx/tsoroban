@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 539 tests, no network needed
+npm test                         # tsc + node:test, 554 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -180,6 +180,17 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   unknown (loops, switch, external calls, unknown branches/origins, Result successes, struct/enum
   returns) aborts the plan; keep the simulator conservative and re-run `scripts/rust-tests.sh`
   (108 tests) after changing it.
+- Static-eval must clone values on reads/assignments (`cloneValue`) so local Vec copies do not
+  alias state, keep a step budget (`MAX_SIM_STEPS`), and set `mayTrap` for host aborts (negative or
+  >u32 integer intermediates, /0 or %0, `Vec.set` on state, reading an unset non-default state
+  field, `requireAuth()` more than once in a call). `scripts/behavior-fixtures-check.mjs` (CI) runs
+  `tsoroban test` on the U1/U2 fixtures and must stay green.
+- Own-funds flow: `switch` payload bindings enter maybeLocals when their type may carry an Address
+  (`typeMayCarryAddress`), as do all non-scalar params; client args use `argMayCarryOwn` (object/
+  array literals walk for contractAddress/maybe locals, other args require `isAddressTyped`).
+  Guards `if (x ==/!= contractAddress())` refine the matching branch; `continue`/`break` leave a
+  guarded path. Large integer literals (> i32::MAX) carry a Rust suffix from `NumberLiteral.rustType`
+  (including inside unary `-`).
 - Locals are block-scoped (`withScope` in validate.ts copies `state.locals` and restores it).
   Every declaration gets a unique Rust name from `allocateRustName` stored on `Local.rustName`
   and annotated on AST nodes (`VarDecl.rustName`, `ForOfStmt.rustName`, `SwitchCase.bindingNames`,

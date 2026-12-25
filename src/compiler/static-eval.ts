@@ -95,7 +95,9 @@ export function planBehaviorAssertions(ir: ContractIR): BehaviorPlan[] {
     for (const param of fn.params) {
       env.locals.set(param.name, simulator.defaultStatic(param.type));
     }
+    simulator.reset();
     const outcome = simulator.execBlock(fn.body, env);
+    if (simulator.mayTrap) continue;
     if (outcome.flow === "error") {
       plans.push({ fn, kind: "error", variant: outcome.variant });
       continue;
@@ -114,9 +116,40 @@ function cloneState(state: Map<string, StaticValue | undefined>): Map<string, St
   return copy;
 }
 
+const MAX_SIM_STEPS = 200_000;
+const MAX_SAFE_INT = 4_294_967_295n;
+
 class Simulator {
   private readonly structs = new Map<string, IRStruct>();
   private readonly ctorFn: IRFunction | undefined;
+  /** Set when an evaluated operation could abort on the host (overflow, /0, unset state, auth twice). */
+  mayTrap = false;
+  private authCalls = 0;
+  private steps = 0;
+  private assigned = new Set<string>();
+  private ctorAssigned = new Set<string>();
+
+  reset(): void {
+    this.mayTrap = false;
+    this.authCalls = 0;
+    this.steps = 0;
+    this.assigned = new Set(this.ctorAssigned);
+  }
+
+  private int(v: bigint): StaticValue {
+    // Types are not tracked in the simulator: stay inside the range shared by u32 and stay non-negative.
+    if (v < 0n || v > MAX_SAFE_INT) this.mayTrap = true;
+    return { t: "int", v };
+  }
+
+  private tick(): boolean {
+    this.steps += 1;
+    if (this.steps > MAX_SIM_STEPS) {
+      this.mayTrap = true;
+      return false;
+    }
+    return true;
+  }
 
   constructor(private readonly ir: ContractIR) {
     for (const struct of ir.structs) this.structs.set(struct.name, struct);
@@ -173,31 +206,37 @@ class Simulator {
   defaultState(): Map<string, StaticValue | undefined> | undefined {
     const state = new Map<string, StaticValue | undefined>();
     for (const field of this.ir.state) state.set(field.name, this.defaultStateField(field));
-    if (!this.ctorFn) return state;
+    this.reset();
+    this.assigned = new Set();
+    if (!this.ctorFn) {
+      this.ctorAssigned = new Set();
+      return state;
+    }
     const env: SimEnv = { state, locals: new Map() };
     for (const param of this.ctorFn.params) {
       env.locals.set(param.name, this.defaultStatic(param.type));
     }
     const outcome = this.execBlock(this.ctorFn.body, env);
-    if (outcome.flow !== "continue") return undefined;
+    if (outcome.flow !== "continue" || this.mayTrap) return undefined;
+    this.ctorAssigned = new Set(this.assigned);
     return state;
   }
 
   formatValue(value: StaticValue | undefined, type: TypeRef): string | undefined {
     if (value === undefined) return undefined;
     if (value.t === "int") {
-      switch (type.name) {
-        case "u32":
-          return `${value.v}u32`;
-        case "u64":
-          return `${value.v}u64`;
-        case "i64":
-          return `${value.v}i64`;
-        case "i128":
-          return `${value.v}i128`;
-        default:
-          return undefined;
-      }
+      const limits: Record<string, [bigint, bigint]> = {
+        u32: [0n, 4_294_967_295n],
+        u64: [0n, 18_446_744_073_709_551_615n],
+        i64: [-9_223_372_036_854_775_808n, 9_223_372_036_854_775_807n],
+        i128: [
+          -170_141_183_460_469_231_731_687_303_715_884_105_728n,
+          170_141_183_460_469_231_731_687_303_715_884_105_727n,
+        ],
+      };
+      const range = limits[type.name];
+      if (!range || value.v < range[0] || value.v > range[1]) return undefined;
+      return `${value.v}${type.name}`;
     }
     if (value.t === "bool") return value.v ? "true" : "false";
     if (value.t === "str" && type.name === "string") {
@@ -208,6 +247,7 @@ class Simulator {
 
   execBlock(stmts: Stmt[], env: SimEnv): Exec {
     for (const stmt of stmts) {
+      if (this.mayTrap || !this.tick()) return { flow: "unknown" };
       const result = this.execStmt(stmt, env);
       if (result.flow !== "continue") return result;
     }
@@ -219,15 +259,16 @@ class Simulator {
       case "var": {
         const name = stmt.rustName ?? stmt.name;
         const value = this.evalExpr(stmt.init, env);
-        env.locals.set(name, value);
+        env.locals.set(name, cloneValue(value));
         return { flow: "continue" };
       }
       case "assign": {
         const value = this.evalExpr(stmt.value, env);
         if (stmt.target.kind === "state") {
-          env.state.set(stmt.target.name, value);
+          env.state.set(stmt.target.name, cloneValue(value));
+          this.assigned.add(stmt.target.name);
         } else {
-          env.locals.set(stmt.target.rustName ?? stmt.target.name, value);
+          env.locals.set(stmt.target.rustName ?? stmt.target.name, cloneValue(value));
         }
         return { flow: "continue" };
       }
@@ -264,8 +305,10 @@ class Simulator {
         const iterable = this.evalExpr(stmt.iterable, env);
         if (iterable?.t === "vec" && iterable.items.length === 0) return { flow: "continue" };
         if (iterable?.t === "vec" && iterable.items.length <= MAX_LOOP_ITEMS) {
-          for (const item of iterable.items) {
-            env.locals.set(stmt.rustName ?? stmt.name, item);
+          const snapshot = iterable.items.map((item) => cloneValue(item) as StaticValue);
+          for (const item of snapshot) {
+            if (this.mayTrap || !this.tick()) return { flow: "unknown" };
+            env.locals.set(stmt.rustName ?? stmt.name, cloneValue(item));
             const body = this.execBlock(stmt.body, env);
             if (body.flow === "error" || body.flow === "return") return body;
             if (body.flow !== "continue") return { flow: "unknown" };
@@ -287,7 +330,12 @@ class Simulator {
     const callee = expr.callee;
     if (callee.kind === "ident") return callee.name === "emit";
     if (callee.kind !== "prop") return false;
-    if (callee.name === "requireAuth") return true;
+    if (callee.name === "requireAuth") {
+      this.evalExpr(callee.object, env);
+      this.authCalls += 1;
+      if (this.authCalls > 1) this.mayTrap = true;
+      return true;
+    }
     if (callee.object.kind === "prop" && callee.object.object.kind === "this") {
       const object = callee.object;
       const field = this.ir.state.find((candidate) => candidate.name === object.name);
@@ -301,8 +349,9 @@ class Simulator {
         return true;
       }
       if (isVec(field.type) && callee.name === "set") {
-        // Vec.set mutates an index; treat the vector as unknown afterwards.
+        // Vec.set traps on an out-of-range index; treat the vector as unknown afterwards.
         env.state.set(field.name, undefined);
+        this.mayTrap = true;
         return true;
       }
     }
@@ -316,11 +365,12 @@ class Simulator {
   }
 
   private evalExpr(expr: Expr, env: SimEnv): StaticValue | undefined {
+    if (this.mayTrap || !this.tick()) return undefined;
     switch (expr.kind) {
       case "number": {
         const raw = expr.raw.replace(/_/g, "").replace(/n$/, "");
         try {
-          return { t: "int", v: BigInt(raw) };
+          return this.int(BigInt(raw));
         } catch {
           return undefined;
         }
@@ -332,23 +382,32 @@ class Simulator {
       case "ident": {
         const name = expr.rustName ?? expr.name;
         if (!env.locals.has(name)) return undefined;
-        return env.locals.get(name);
+        return cloneValue(env.locals.get(name));
       }
       case "prop": {
         if (expr.enumOf) return undefined;
         if (expr.object.kind === "this") {
           if (!env.state.has(expr.name)) return undefined;
-          return env.state.get(expr.name);
+          const field = this.ir.state.find((candidate) => candidate.name === expr.name);
+          if (
+            field &&
+            this.defaultStateField(field) === undefined &&
+            !this.assigned.has(expr.name)
+          ) {
+            // Reading an unset non-default state entry unwraps/traps on the host.
+            this.mayTrap = true;
+          }
+          return cloneValue(env.state.get(expr.name));
         }
         const object = this.evalExpr(expr.object, env);
-        if (object?.t === "struct") return object.fields.get(expr.name);
+        if (object?.t === "struct") return cloneValue(object.fields.get(expr.name));
         return undefined;
       }
       case "unary": {
         const operand = this.evalExpr(expr.operand, env);
         if (operand === undefined) return undefined;
         if (expr.op === "!" && operand.t === "bool") return { t: "bool", v: !operand.v };
-        if (expr.op === "-" && operand.t === "int") return { t: "int", v: -operand.v };
+        if (expr.op === "-" && operand.t === "int") return this.int(-operand.v);
         return undefined;
       }
       case "binary":
@@ -361,7 +420,9 @@ class Simulator {
       }
       case "object": {
         const fields = new Map<string, StaticValue | undefined>();
-        for (const prop of expr.props) fields.set(prop.name, this.evalExpr(prop.value, env));
+        for (const prop of expr.props) {
+          fields.set(prop.name, cloneValue(this.evalExpr(prop.value, env)));
+        }
         return { t: "struct", fields };
       }
       case "array": {
@@ -369,7 +430,7 @@ class Simulator {
         for (const element of expr.elements) {
           const value = this.evalExpr(element, env);
           if (value === undefined) return undefined;
-          items.push(value);
+          items.push(cloneValue(value) as StaticValue);
         }
         return { t: "vec", items };
       }
@@ -392,19 +453,24 @@ class Simulator {
     }
     const left = this.evalExpr(leftExpr, env);
     const right = this.evalExpr(rightExpr, env);
-    if (left === undefined || right === undefined) return undefined;
+    if (left === undefined || right === undefined) {
+      if (!["==", "!=", "===", "!==", "<", "<=", ">", ">="].includes(op)) this.mayTrap = true;
+      return undefined;
+    }
     if (left.t === "int" && right.t === "int") {
       switch (op) {
         case "+":
-          return { t: "int", v: left.v + right.v };
+          return this.int(left.v + right.v);
         case "-":
-          return { t: "int", v: left.v - right.v };
+          return this.int(left.v - right.v);
         case "*":
-          return { t: "int", v: left.v * right.v };
+          return this.int(left.v * right.v);
         case "/":
-          return right.v === 0n ? undefined : { t: "int", v: left.v / right.v };
+          if (right.v === 0n) this.mayTrap = true;
+          return right.v === 0n ? undefined : this.int(left.v / right.v);
         case "%":
-          return right.v === 0n ? undefined : { t: "int", v: left.v % right.v };
+          if (right.v === 0n) this.mayTrap = true;
+          return right.v === 0n ? undefined : this.int(left.v % right.v);
         case "<":
           return { t: "bool", v: left.v < right.v };
         case "<=":
@@ -443,6 +509,7 @@ class Simulator {
 
   private evalCall(expr: Extract<Expr, { kind: "call" }>, env: SimEnv): StaticValue | undefined {
     const callee = expr.callee;
+    for (const arg of expr.args) this.evalExpr(arg, env);
     if (callee.kind !== "prop") return undefined;
     const fieldName = callee.object.kind === "prop" && callee.object.object.kind === "this" ? callee.object.name : undefined;
     if (fieldName !== undefined) {
@@ -470,7 +537,7 @@ class Simulator {
           return map.entries.has(key) ? (map.entries.get(key) ?? undefined) : { t: "missing" };
         }
         if (callee.name === "set") {
-          const value = expr.args[1] ? this.evalExpr(expr.args[1], env) : undefined;
+          const value = expr.args[1] ? cloneValue(this.evalExpr(expr.args[1], env)) : undefined;
           if (key === undefined) {
             // A write with an unknown key makes the map unknown for later reads.
             env.state.set(fieldName, undefined);
@@ -485,7 +552,7 @@ class Simulator {
       if (isVec(field.type)) {
         const vec = env.state.get(fieldName);
         if (callee.name === "push") {
-          const value = expr.args[0] ? this.evalExpr(expr.args[0], env) : undefined;
+          const value = expr.args[0] ? cloneValue(this.evalExpr(expr.args[0], env)) : undefined;
           if (vec?.t === "vec" && value !== undefined) {
             vec.items.push(value);
             return undefined;
@@ -529,7 +596,7 @@ class Simulator {
           return local.items[idx];
         }
         if (callee.name === "push") {
-          const value = expr.args[0] ? this.evalExpr(expr.args[0], env) : undefined;
+          const value = expr.args[0] ? cloneValue(this.evalExpr(expr.args[0], env)) : undefined;
           if (value === undefined) return undefined;
           local.items.push(value);
           return undefined;

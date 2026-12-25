@@ -50,8 +50,8 @@ and docs an agent needs.
 
 | `npm pack --dry-run` | Before | After |
 |---|---|---|
-| packed size | 176.9 kB | 183.3 kB |
-| unpacked size | 936.3 kB | 885.8 kB |
+| packed size | 176.9 kB | 187.0 kB |
+| unpacked size | 936.3 kB | 900.1 kB |
 | files | 107 | 73 |
 
 All three bins (`tsoroban`, `tsoroban-mcp`, `tsoroban-lsp`) live under `dist/src` and the packed
@@ -59,14 +59,15 @@ tarball was installed and exercised in a clean directory.
 
 ## CI
 
-- The `test` job runs 539 tests in ~15 s.
+- The `test` job runs 554 tests in ~15 s.
 - The `examples` job builds all eight crates, compiles them with `-D warnings`, and runs the 108
   generated Rust tests (missing-auth rejections plus deterministic error/value assertions) in ~2 minutes from a cold
-  cargo cache (soroban-sdk compile dominates), and runs the compile property: 13 extra crates
+  cargo cache (soroban-sdk compile dominates), and runs the compile property: 14 extra crates
   compile via `cargo check` against the shared target dir, the literal-state roundtrip check
   (numeric literals written to storage and read back on the host) and the auth mutation check on
   a throwing and a no-throw contract (baseline cargo test passes, stripped `require_auth()` makes
-  the missing-auth test fail).
+  the missing-auth test fail), plus `behavior-fixtures-check` (eight `tsoroban test` fixtures for
+  the U1/U2 host-abort and growing-loop cases).
 - Workflow concurrency cancels superseded runs on the same ref.
 
 ## Considered and declined: repeated state-read elimination (CSE)

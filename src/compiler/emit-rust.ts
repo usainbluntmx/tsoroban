@@ -675,9 +675,22 @@ class Emitter {
     const precedence = precedenceOf(expr);
     let text: string;
     switch (expr.kind) {
-      case "number":
-        text = expr.raw;
+      case "number": {
+        const raw = expr.raw.replace(/_/g, "").replace(/n$/, "");
+        let large = false;
+        try {
+          const value = BigInt(raw);
+          large = value > 2_147_483_647n;
+        } catch {
+          large = false;
+        }
+        const suffix =
+          large && expr.rustType && ["u32", "u64", "i64", "i128"].includes(expr.rustType)
+            ? expr.rustType
+            : "";
+        text = `${expr.raw}${suffix}`;
         break;
+      }
       case "bool":
         text = expr.value ? "true" : "false";
         break;
@@ -757,8 +770,6 @@ class Emitter {
       case "unary": {
         if (expr.op === "!") {
           text = `!${this.emitExpr(expr.operand, 7)}`;
-        } else if (expr.operand.kind === "number") {
-          text = `-${expr.operand.raw}`;
         } else {
           text = `-${this.emitExpr(expr.operand, 7)}`;
         }

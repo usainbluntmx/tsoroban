@@ -138,8 +138,10 @@ interface FlowContext {
   clientHandles: Map<string, string>;
   /** True when the @client interface marks the method @view (read-only). */
   clientMethodIsView: (clientName: string, method: string) => boolean;
-  /** True when the argument expression has statically known Address type (conservative otherwise). */
+  /** True when the argument expression may carry an Address (Address, struct, Vec, enum or unknown). */
   isAddressTyped: (expr: Expr) => boolean;
+  /** True when values of this type may carry an Address inside (Address, Vec, struct, enum). */
+  typeMayCarryAddress: (type: TypeRef) => boolean;
 }
 
 type ViolationReason = "before-auth" | "conditional";
@@ -281,6 +283,33 @@ function sourceMayBeOwn(expr: Expr, state: FlowState): boolean {
   return isContractAddressExpr(expr, state) || isMaybeOwnExpr(expr, state);
 }
 
+/** True when the expression contains contractAddress() or a maybe-local anywhere inside it. */
+function containsOwnRef(expr: Expr, state: FlowState): boolean {
+  let found = false;
+  walkExpr(expr, {
+    onExpr: (node) => {
+      if (isContractAddressExpr(node, state)) found = true;
+      if (node.kind === "ident" && state.maybeLocals.has(node.rustName ?? node.name)) found = true;
+    },
+  });
+  return found;
+}
+
+/** A client argument that is, or carries inside a struct/Vec literal, an address that may be ours. */
+function argMayCarryOwn(arg: Expr, state: FlowState, ctx: FlowContext): boolean {
+  if (arg.kind !== "object" && arg.kind !== "array") {
+    return ctx.isAddressTyped(arg) && sourceMayBeOwn(arg, state);
+  }
+  let found = false;
+  walkExpr(arg, {
+    onExpr: (node) => {
+      if (isContractAddressExpr(node, state)) found = true;
+      if (node.kind === "ident" && state.maybeLocals.has(node.rustName ?? node.name)) found = true;
+    },
+  });
+  return found;
+}
+
 function containsOwnFundsTransfer(expr: Expr, state: FlowState, ctx: FlowContext): boolean {
   let found = false;
   walkExpr(expr, {
@@ -298,7 +327,7 @@ function containsOwnFundsTransfer(expr: Expr, state: FlowState, ctx: FlowContext
       const clientName = ctx.clientHandles.get(handle);
       if (!clientName) return;
       if (ctx.clientMethodIsView(clientName, callee.name)) return;
-      if (node.args.some((arg) => ctx.isAddressTyped(arg) && sourceMayBeOwn(arg, state))) found = true;
+      if (node.args.some((arg) => argMayCarryOwn(arg, state, ctx))) found = true;
     },
   });
   return found;
@@ -332,24 +361,19 @@ function isContractAddressCall(expr: Expr): boolean {
   return expr.kind === "call" && expr.callee.kind === "ident" && expr.callee.name === "contractAddress";
 }
 
-/** `if (x == contractAddress()) { throw/return; }` proves x is not the contract afterwards. */
-function contractAddressGuard(expr: Expr): string | undefined {
-  if (expr.kind !== "binary" || (expr.op !== "==" && expr.op !== "===")) return undefined;
+/** `if (x == contractAddress())` / `if (x != contractAddress())` guards refine x on each branch. */
+function contractAddressGuard(expr: Expr): { local: string; equal: boolean } | undefined {
+  if (expr.kind !== "binary") return undefined;
+  const equal = expr.op === "==" || expr.op === "===";
+  const notEqual = expr.op === "!=" || expr.op === "!==";
+  if (!equal && !notEqual) return undefined;
   if (expr.left.kind === "ident" && isContractAddressCall(expr.right)) {
-    return expr.left.rustName ?? expr.left.name;
+    return { local: expr.left.rustName ?? expr.left.name, equal };
   }
   if (expr.right.kind === "ident" && isContractAddressCall(expr.left)) {
-    return expr.right.rustName ?? expr.right.name;
+    return { local: expr.right.rustName ?? expr.right.name, equal };
   }
   return undefined;
-}
-
-function blockAlwaysExits(stmts: Stmt[]): boolean {
-  const last = stmts[stmts.length - 1];
-  if (!last) return false;
-  if (last.kind === "throw" || last.kind === "return") return true;
-  if (last.kind === "if" && last.else) return blockAlwaysExits(last.then) && blockAlwaysExits(last.else);
-  return false;
 }
 
 /** Applies the effects and any requireAuth() of one expression to a set of path states. */
@@ -425,7 +449,7 @@ function loopResult(
       addFlags(iterationFlags, iterable.flags);
       const binding = stmt.rustName ?? stmt.name;
       const bodyEntry =
-        stmt.elementType?.name === "Address"
+        stmt.elementType && ctx.typeMayCarryAddress(stmt.elementType)
           ? iterable.states.map((state) => {
               const next = cloneState(state);
               next.contractLocals.delete(binding);
@@ -486,7 +510,7 @@ function analyzeStatement(
       const fall = init.states.map((state) => {
         const next = cloneState(state);
         const definite = isContractAddressExpr(stmt.init, state) || containsOwnFundsAlias(stmt.init, state);
-        const maybe = !definite && isMaybeOwnExpr(stmt.init, state);
+        const maybe = !definite && (isMaybeOwnExpr(stmt.init, state) || containsOwnRef(stmt.init, state));
         next.contractLocals.delete(localName);
         next.maybeLocals.delete(localName);
         if (definite) next.contractLocals.add(localName);
@@ -515,7 +539,7 @@ function analyzeStatement(
       const fall = value.states.map((state) => {
         const next = cloneState(state);
         const definite = isContractAddressExpr(stmt.value, state) || containsOwnFundsAlias(stmt.value, state);
-        const maybe = !definite && isMaybeOwnExpr(stmt.value, state);
+        const maybe = !definite && (isMaybeOwnExpr(stmt.value, state) || containsOwnRef(stmt.value, state));
         next.contractLocals.delete(targetName);
         next.maybeLocals.delete(targetName);
         if (definite) next.contractLocals.add(targetName);
@@ -544,20 +568,23 @@ function analyzeStatement(
     case "if": {
       const test = applyExprEffects(stmt.test, incoming, ctx, inBranch);
       addFlags(flags, test.flags);
-      const guardLocal = contractAddressGuard(stmt.test);
-      if (guardLocal !== undefined && blockAlwaysExits(stmt.then)) {
-        // Continuing paths took the else/no-else side: x != contractAddress() there.
+      const guard = contractAddressGuard(stmt.test);
+      if (guard !== undefined) {
+        // Then runs when (x == contractAddress()) for equal guards, or when x != contractAddress()
+        // for not-equal guards. Refine x on the branch where it is proven not to be the contract.
         const refined = test.states.map((state) => {
           const next = cloneState(state);
-          next.contractLocals.delete(guardLocal);
-          next.maybeLocals.delete(guardLocal);
+          next.contractLocals.delete(guard.local);
+          next.maybeLocals.delete(guard.local);
           return next;
         });
-        const thenResult = analyzeBlock(stmt.then, test.states, ctx, true);
+        const thenStates = guard.equal ? test.states : refined;
+        const elseStates = guard.equal ? refined : test.states;
+        const thenResult = analyzeBlock(stmt.then, thenStates, ctx, true);
         addFlags(flags, thenResult);
         const elseResult = stmt.else
-          ? analyzeBlock(stmt.else, refined, ctx, true)
-          : { ...emptyFlags(), fall: refined, breaks: [], continues: [] };
+          ? analyzeBlock(stmt.else, elseStates, ctx, true)
+          : { ...emptyFlags(), fall: elseStates, breaks: [], continues: [] };
         addFlags(flags, elseResult);
         return {
           ...flags,
@@ -604,7 +631,26 @@ function analyzeStatement(
       const breaks: FlowState[] = [];
       const continues: FlowState[] = [];
       for (const item of stmt.cases) {
-        const arm = analyzeBlock(item.body, selector.states, ctx, true);
+        // Payload bindings come from the caller: their origin is unknown (Address-like bindings
+        // become maybe-locals so they are treated as possible contract funds).
+        const names = item.bindingNames ?? item.bindings;
+        const armEntry = selector.states.map((state) => {
+          const next = cloneState(state);
+          names.forEach((binding, index) => {
+            if (binding === "_") return;
+            const bindingType = item.bindingTypes?.[index];
+            next.contractLocals.delete(binding);
+            if (
+              bindingType !== undefined
+                ? ctx.typeMayCarryAddress(bindingType)
+                : ctx.isAddressTyped({ kind: "ident", name: binding } as Expr)
+            ) {
+              next.maybeLocals.add(binding);
+            }
+          });
+          return next;
+        });
+        const arm = analyzeBlock(item.body, armEntry, ctx, true);
         addFlags(flags, arm);
         falls.push(arm.fall);
         breaks.push(...arm.breaks);
@@ -630,7 +676,7 @@ function analyzeStatement(
 
 function analyzeMethodFlow(method: MethodDecl, ctx: FlowContext): FlowFlags {
   const addressParams = method.params
-    .filter((param) => param.type.name === "Address")
+    .filter((param) => ctx.typeMayCarryAddress(param.type))
     .map((param) => param.name);
   const result = analyzeBlock(
     method.body,
@@ -1629,16 +1675,21 @@ class Validator {
         }
       },
     });
+    const typeMayCarryAddress = (type: TypeRef): boolean =>
+      type.name === "Address" ||
+      isVec(type) ||
+      this.structs.has(type.name) ||
+      this.enums.has(type.name);
     const isAddressTyped = (expr: Expr): boolean => {
       if (expr.kind === "ident") {
         const type = knownTypes.get(expr.rustName ?? expr.name);
-        return type === undefined ? true : type === "Address";
+        return type === undefined ? true : typeMayCarryAddress({ name: type, args: [] });
       }
       if (expr.kind === "prop") {
         if (expr.enumOf) return false;
         if (expr.object.kind === "this") {
           const field = this.fields.get(expr.name);
-          return field ? field.type.name === "Address" : true;
+          return field ? typeMayCarryAddress(field.type) : true;
         }
         return true;
       }
@@ -1663,6 +1714,7 @@ class Validator {
         return false;
       },
       isAddressTyped,
+      typeMayCarryAddress,
     };
   }
 
@@ -2189,8 +2241,11 @@ class Validator {
 
   private infer(expr: Expr, expected: TypeRef | undefined, state: FnState): TypeRef | undefined {
     switch (expr.kind) {
-      case "number":
-        return this.inferNumber(expr, expected);
+      case "number": {
+        const inferred = this.inferNumber(expr, expected);
+        if (inferred) expr.rustType = inferred.name;
+        return inferred;
+      }
       case "bool": {
         if (expected && expected.name !== "bool") {
           this.error("TSB003", expr, `expected ${describe(expected)}, got bool`);
@@ -2282,7 +2337,9 @@ class Validator {
           return { name: "bool", args: [] };
         }
         if (expr.operand.kind === "number") {
-          return this.inferNegativeNumber(expr.operand, expected, expr);
+          const inferred = this.inferNegativeNumber(expr.operand, expected, expr);
+          if (inferred && expr.operand.kind === "number") expr.operand.rustType = inferred.name;
+          return inferred;
         }
         const operand = this.infer(expr.operand, expected, state);
         if (!operand) return undefined;

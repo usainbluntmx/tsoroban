@@ -340,9 +340,12 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
   - `@public` marks an intentionally open method and silences `TSB100`/`TSB101`, **except** that
     moving the contract's own funds (`tokenTransfer` or a non-view `@client` call that receives
     `contractAddress()`, an unknown origin such as a state/struct field or Vec element) still warns.
-    Unknown origins are conservative; Address parameters and `for...of` bindings over
-    `Vec<Address>` are unknown origins too (a caller can pass `contractAddress()`). Guard with
-    `if (from == contractAddress()) throw Error.X;` before using the parameter, or require auth.
+    Unknown origins are conservative; Address parameters, `for...of` bindings over
+    `Vec<Address>` and `switch` payload bindings are unknown origins too (a caller can pass
+    `contractAddress()`), and a `@client` call carrying `contractAddress()` inside a struct/Vec
+    literal or a local counts as own funds. Guards `if (x == contractAddress()) ...` and
+    `if (x != contractAddress()) { ... }` refine the branch (`continue` counts as leaving the
+    guarded path), or require auth.
   - `TSB101` is an advisory warning: an `Address` parameter is authorized without a real guard
     (comparing with state, directly or via a local alias, and rejecting on mismatch or guarding the
     write) and a scalar state field is written (without also keying a `Map` write by it); it never
@@ -445,7 +448,11 @@ module, all behind `#[cfg(test)]` so the wasm is unchanged:
 - `<fn>_returns_default_value` — for non-throwing methods whose default call is provably a scalar
   or string constant (state defaults, constructor literals, default parameters). It calls the
   client method and asserts equality (`assert_eq!`). Result-returning methods and struct/enum/
-  Address returns are not asserted yet.
+  Address returns are not asserted yet. The simulator clones values like the language does
+  (local `Vec` copies) and aborts the plan when the simulated path could trap on the host
+  (overflow/underflow, division by zero, `Vec.set` out of range, reading an unset non-default
+  state field, `requireAuth()` twice in one call), so it never emits an assertion for an aborting
+  path.
 - `<fn>_without_auth_is_rejected` — only when every path that returns, throws or falls through
   calls `requireAuth()` before exiting (computed by the flow analysis, not just the first
   statement). It registers the contract, does **not** call `mock_all_auths()`, invokes `try_<fn>`

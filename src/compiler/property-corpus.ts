@@ -496,4 +496,28 @@ export class VecNull {
 }
 `,
   },
+  {
+    name: "big-literals",
+    source: `@contract
+export class Big {
+  @instance n: u32;
+
+  @constructor
+  init(): void {
+    this.n = 3000000000;
+  }
+
+  @public
+  cmp(): bool {
+    return 3000000000 > 1;
+  }
+
+  @public
+  neg(x: i64): i64 {
+    const y: i64 = -2147483649n;
+    return x + y;
+  }
+}
+`,
+  },
 ];

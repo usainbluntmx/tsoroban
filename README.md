@@ -77,7 +77,8 @@ npm run demo                  # releases the open escrow below with the local `d
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
 bash scripts/verify-examples.sh   # compiles the eight examples and checks the wasm artifacts
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
-node scripts/property-check.mjs   # compile 13 accepted corpus contracts with cargo check (CI)
+node scripts/property-check.mjs   # compile 14 accepted corpus contracts with cargo check (CI)
+node scripts/behavior-fixtures-check.mjs # tsoroban test on U1/U2 host-abort fixtures (CI)
 node scripts/literal-state-check.mjs # roundtrip numeric literal state writes and Vec get ?? on the host
 node scripts/auth-mutation-check.mjs # generated auth tests must fail when require_auth() is stripped
 bash scripts/deploy-examples.sh   # deploys the eight examples to testnet and smoke tests them
@@ -328,11 +329,15 @@ Honest list of what a judge will not find in this repository:
   `counter.increment` → `1u32`, `counter.value` → `0u32`, `notes.labelOf` → `"s"`). The eight
   examples run 108 tests on the host. The static pass (`src/compiler/static-eval.ts`) is
   conservative: loops, switches, unknown branches, external calls, `Result` success values and
-  non-scalar returns are skipped, and CI's mutation check cannot catch a method that fails for
-  another reason before `requireAuth()` with default arguments. Methods that can throw before
+  non-scalar returns are skipped; it also aborts a method's plan when the simulated path could
+  trap on the host (integer overflow/underflow, division by zero, `Vec.set` out of range, reading
+  an unset non-default state entry, `requireAuth()` twice in one call), clones values like the
+  language does (a local `Vec` copy is independent of state), and has a step budget. CI's
+  mutation check cannot catch a method that fails for another reason before `requireAuth()` with
+  default arguments. Methods that can throw before
   `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no auth-rejection test (they
   have error tests instead). Business logic beyond these deterministic default-argument paths is
-  covered by the compiler suite (539 tests with golden Rust files) and the on-chain runs above.
+  covered by the compiler suite (554 tests with golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`

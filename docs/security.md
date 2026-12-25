@@ -52,8 +52,11 @@ and what a reviewer still has to check. Read this before deploying, especially o
   is intentionally conservative, so a local reloaded from a state field that can never hold the
   contract address still warns (there is no opt-out annotation). Address parameters and `for...of`
   bindings over `Vec<Address>` are also unknown origins because a caller can pass
-  `contractAddress()`; guard them with `if (from == contractAddress()) throw ...` (recognized by
-  the flow analysis) or require authorization. The state merge keeps at most two states per point
+  `contractAddress()`; values bound from a `switch` payload are also unknown origins, and a
+  `@client` call carrying `contractAddress()` inside a struct/Vec literal (or a local holding one)
+  counts as own funds. Guard with `if (from == contractAddress()) ...` / `if (from !=
+  contractAddress()) { ... }` (both directions and `continue` branches are recognized) or require
+  authorization. The state merge keeps at most two states per point
   so the analysis stays linear.
 - **Storage is explicit and bounded by construction.** State lives in one instance `DataKey`
   variant per field or one persistent entry per key for `Map<K, V>`. There is no hidden storage.
@@ -113,15 +116,15 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (539 tests, no network) |
+| Subset + typing diagnostics | `npm test` (554 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
 | Generated Rust host tests (`cargo test`, 108 tests incl. missing-auth rejections and deterministic error/value assertions) | `bash scripts/rust-tests.sh` |
 | Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
-| Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 13 contracts) |
+| Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 14 contracts) |
 | Literal state writes and Vec get ?? roundtrip on the host | `node scripts/literal-state-check.mjs` (CI) |
-| Static behavior expectations are conservative | `npm test` (`tests/review-round7.test.ts`: unknown paths emit no test) |
+| Static behavior expectations are conservative | `npm test` (`tests/review-round7.test.ts`) and `node scripts/behavior-fixtures-check.mjs` (CI, 8 host-abort/growing-loop fixtures) |
 | Generated auth tests catch removed auth | `node scripts/auth-mutation-check.mjs` (CI: strips `require_auth()` on a throwing and a no-throw contract, test must fail) |
 | On-chain hash == local sha256 | `stellar contract info hash --contract-id <id> --network testnet` |
 | Secrets scan | `gitleaks detect --no-banner --redact` |

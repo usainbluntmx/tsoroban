@@ -102,9 +102,9 @@ describe("P2-1/P2-2: integer literal ranges are checked with the sign applied", 
   }
 `),
     );
-    assert.match(rust, /let a: i64 = -9223372036854775808;/);
-    assert.match(rust, /let b: i128 = -170141183460469231731687303715884105728;/);
-    assert.match(rust, /let c: i128 = 170141183460469231731687303715884105727;/);
+    assert.match(rust, /let a: i64 = -9223372036854775808i64;/);
+    assert.match(rust, /let b: i128 = -170141183460469231731687303715884105728i128;/);
+    assert.match(rust, /let c: i128 = 170141183460469231731687303715884105727i128;/);
   });
 
   it("rejects values just outside the i64 and i128 boundaries", () => {
