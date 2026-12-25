@@ -230,10 +230,10 @@ describe("mcp tools: reference material", () => {
     assert.match(reference, /TSB017/);
   });
 
-  it("lists the seven examples", () => {
+  it("lists the eight examples", () => {
     assert.deepEqual(
       listExamples().map((example) => example.name),
-      ["counter", "escrow", "notes", "order", "registry", "token", "vault"],
+      ["board", "counter", "escrow", "notes", "order", "registry", "token", "vault"],
     );
   });
 

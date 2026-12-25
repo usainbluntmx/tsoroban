@@ -7,7 +7,8 @@ enforced by the test suite.
 ## File shape
 
 A contract file has exactly one `@contract class`, any number of `@error enum` (at most one),
-plain `enum` declarations (user enums), `@event interface` declarations, plain `interface`
+plain `enum` declarations (unit user enums), `@union interface` declarations (payload enums),
+`@event interface` declarations, plain `interface`
 declarations (structs), and `@client interface` declarations (cross-contract clients). Imports, type aliases, top-level statements and classes without
 `@contract` are rejected.
 
@@ -50,7 +51,8 @@ export class Token {
 | `string`, `Symbol` | Soroban `String` and `Symbol`. String literals (`"text"`) become `String::from_str`; the same literal in a `Symbol` position becomes `Symbol::new`. |
 | `Map<K, V>` | Only as a `@persistent` state field. One ledger entry per key. `K` must be scalar. Methods: `get(k)` (must be unwrapped with `??`), `set(k, v)`, `has(k)`. |
 | `Vec<T>` | Soroban `Vec`: state field (any durability), local, parameter, return type, struct field, `Map` value. `T` is a value type (no `void`, no nested `Vec`, no `Map`, no client type). Literals: `[1, 2, 3]` where a `Vec<T>` is expected. Methods: `len()`, `isEmpty()`, `get(i)` (optional, unwrap with `??`), `push(x)` and `set(i, x)` (mutable local or state field). |
-| `enum` | Unit-only `#[contracttype]` enum (`enum Status { Created, Paid }`). No payload variants, no explicit values (the `@error` enum is separate). Values are `Status.Paid`; `==` and `!=` work. Usable as state, parameter, return, struct field, `Map` value and event field; not as a `Map` key. |
+| `enum` | Unit-only `#[contracttype]` enum (`enum Status { Created, Paid }`). No explicit values (the `@error` enum is separate). Values are `Status.Paid`; `==` and `!=` work. Usable as state, parameter, return, struct field, `Map` value and event field; not as a `Map` key. |
+| `@union interface` | Payload enum (tagged union). `Name: void` is a unit variant; `Name(field: Type): void` is a variant that carries data. Read the payload with a `switch`. Emits `#[contracttype]` with tuple variants. |
 | `interface` | `#[contracttype]` struct: fields may be scalar, struct, or `Address`. No recursion, no `Map`. Read fields with `value.field`; build values with a struct literal. |
 
 ## Strings and Vec
@@ -162,8 +164,65 @@ pay(): void {
   Enums can be state fields (`@instance`, `@persistent`, `@temporary`), parameters, return types,
   struct fields, `Map` values and event fields; `Map` keys must stay scalar (`TSB007`).
 - Enum state has no default value: reading an unset entry traps, so a `@constructor` must assign it.
-- The generated Rust tests default an enum argument to its first variant and use the last variant
-  as the distinct constructor argument.
+- The generated Rust tests default an enum argument to its first variant (for `@union` without unit
+  variants, its first payload variant with default field values) and use the last unit variant as
+  the distinct constructor argument.
+
+## Payload enums (`@union`) and `switch`
+
+```ts
+@union
+export interface Command {
+  Pause: void;
+  Rename(name: string): void;
+  Add(owner: Address, amount: i128): void;
+}
+
+apply(command: Command): u32 {
+  let result: u32 = 0;
+  switch (command) {
+    case Command.Pause:
+      this.paused = true;
+      result = 1;
+    case Command.Rename(newName):
+      this.name = newName;
+      result = 2;
+    case Command.Add(who, amount):
+      this.total = this.total + amount;
+      result = 3;
+  }
+  return result;
+}
+```
+
+- Declared with `@union` on an `interface`: `Name: void` is a unit variant, `Name(field: Type): void`
+  is a payload variant (at least one member, `TSB018` if empty; duplicate variants or fields are
+  `TSB015`). The interface return type must be `void`. Payload fields must be value types: no `Map`
+  (`TSB007`), no void, no client type (`TSB019`), and no recursive cycles through structs/enums
+  (`TSB002`).
+- Emitted as a `#[contracttype]` enum with **tuple variants**: `Pause,` and `Rename(String),`,
+  `Add(Address, i128),` — Soroban `#[contracttype]` does not support named fields in variants, so
+  the order of `Name(a, b)` is the field order. Payload enums work as state, parameters, returns,
+  struct fields, `Map` values and event fields; `==`/`!=` work.
+- `switch (value) { ... }` on an enum or `@union` value is a **match**, not a JS fallthrough switch:
+  cases never fall through and every case has its own scope. A case label is `Enum.Variant` (unit)
+  or `Enum.Variant(a, b)` (payload; the names become local bindings of the payload field types, in
+  order). Each case needs the exact binding count (`TSB022`); binding names must be fresh in the
+  function (`TSB015`); they are visible only inside that case.
+- The selector must be an enum or `@union` type (`TSB022` otherwise, including numbers and
+  strings); case labels must belong to the selector's enum (`TSB003`), the variant must exist
+  (`TSB002`), and a variant cannot appear twice (`TSB015`).
+- Exhaustiveness: a `switch` needs either a `default:` clause (must be last and unique) or a case for
+  every variant; otherwise `TSB022` lists the missing variants. An exhaustive `switch` whose cases
+  all leave the function counts as returning, so a non-`void` method can end with it.
+- Do **not** write `break`: cases never fall through, so a `break` directly inside a case is
+  `TSB020` ("switch cases do not fall through"). `break`/`continue` inside a loop nested in a case
+  apply to that loop.
+- Emitted Rust: `match <selector> { Command::Pause => { ... } Command::Add(who, amount) => { ... }
+  _ => { ... } }` (no `_` arm when exhaustive). The selector is cloned when used later; payload
+  bindings are cloned at use like any other owned local, and copied scalars are used directly.
+- The generated Rust tests build a payload enum value from its first unit variant (or construct its
+  first payload variant with default field values when there is no unit variant).
 
 ## Structs
 
@@ -216,156 +275,19 @@ returns still extend it. Persistent and temporary entries are extended only when
   to `return Err(ContractError::X);`. Explicit `return value;` inside such a method compiles to
   `return Ok(value);`, and a `void` method that can throw ends with `Ok(())`.
 - A non-`void` method must leave through `return` or `throw` on every path (the last statement is a
-  `return`/`throw`, or an `if`/`else` whose branches both do); otherwise `TSB003`.
+  `return`/`throw`, an `if`/`else` whose branches both do, or an exhaustive `switch` (or one with
+  `default`) whose cases all do); otherwise `TSB003`.
 - `requireAuth()` is never inferred: if a method must authenticate a caller, it calls
   `who.requireAuth()` itself. The compiler warns (`TSB100`) when a state-writing method that takes
   an `Address` never calls it.
 
-## Strings and Vec
-
-- String literals: `const label: string = "board";`, comparisons `this.label == "board"`, and
-  literals in `Symbol` positions (`emit(Event, { tag: "x" })`). Template literals and
-  concatenation are not supported.
-- `Vec<T>` literals: `const marks: Vec<u32> = [1, 2, 3];` (the expected type must be known; `[]`
-  gives an empty Vec). A `Vec` state field reads as an empty Vec when unset.
-- `this.items.push(x)` / `this.items.set(i, x)` on a state Vec compile to a read-modify-write block
-  (read, mutate, `set` back, extend the TTL). On a local they compile to `push_back` / `set` and the
-  local is emitted as `mut`. `push`/`set` need a mutable local or a state field: const locals,
-  parameters and struct fields cannot be mutated (`TSB001`). `Vec.get(i)` returns an optional value
-  and must be unwrapped with `??` (`TSB011`).
-- Element/index argument types are checked (`TSB003`); other method names are `TSB009`. A `Vec` of
-  client types is `TSB019`; `Vec<void>`, `Vec<Vec<...>>`, `Vec<Map<...>>` and `Vec` with the wrong
-  arity are `TSB007`.
-
-## Loops: for, break and continue
-
-```ts
-for (let i: u32 = 0; i < values.len(); i = i + 1) {
-  if ((values.get(i) ?? 0) == 0) continue;
-  if (total > 100) break;
-  total = total + (values.get(i) ?? 0);
-}
-```
-
-- A `for` header needs an initializer (a typed `let`/`const` or an assignment), a `bool` condition
-  and an assignment update (`i = i + 1`; `i++` is not supported). The body must be a block.
-- `break` and `continue` work inside `for` and `while`; outside a loop they are `TSB020`. Labels are
-  not supported.
-- Emitted Rust: a `for` becomes a labelled `loop` with an early-exit `break`, a labelled block
-  around the body (so `continue` skips to the update) and the update at the end; `while` keeps
-  plain `break`/`continue`.
-
-## Cross-contract clients
-
-```ts
-@client
-export interface Token {
-  transfer(from: Address, to: Address, amount: i128): void;
-  balance(owner: Address): i128;
-}
-
-@instance token: Address;
-
-send(from: Address, amount: i128): i128 {
-  from.requireAuth();
-  const token: Token = clientAt(Token, this.token);
-  token.transfer(from, contractAddress(), amount);
-  return token.balance(contractAddress());
-}
-```
-
-- `@client export interface Name { method(params): ReturnType }` declares the functions of another
-  contract. Methods take plain `name: type` parameters and an explicit return type (`void` allowed);
-  parameter and return types are value types (scalars, `Address`, `string`, `Symbol`, structs,
-  enums); `Map` and client types are rejected (`TSB007`, `TSB019`). At least one method is required.
-- A **client handle** is a local created with `clientAt(Name, address)` and declared with the client
-  type: `const token: Token = clientAt(Token, this.token);`. The address may be any `Address`
-  expression (a parameter, state, `contractAddress()`). Client types cannot be state fields, method
-  parameters, return types, struct fields, locals without `clientAt`, or reassigned (`TSB019`).
-- Call methods as `token.transfer(from, to, amount)`; argument count and types are checked against
-  the interface (`TSB003`), unknown methods are `TSB002`. A `void` method is used as a statement; a
-  value-returning method can be assigned or returned.
-- Emitted Rust: a `#[derive(Clone)] pub struct NameClient<'a> { env: &'a Env, address: Address }`
-  with `new(env, &address)` and one method per interface function that builds
-  `soroban_sdk::vec![env, arg.into_val(env), ...]` and calls
-  `env.invoke_contract(&self.address, &Symbol::new(env, "name"), args)`, plus a `try_<name>` that
-  returns `bool` through `try_invoke_contract`. Each handle declaration
-  emits `let token = TokenClient::new(&env, &(address));`.
-- **Handling failures.** A plain client call uses `invoke_contract`, which panics if the callee
-  returns an error or traps. Wrap the call in `tryCall(...)` to get a `bool` instead:
-
-  ```ts
-  const ok: bool = tryCall(token.transfer(from, to, amount));
-  if (!ok) throw Error.TransferFailed;
-  ```
-
-  `tryCall` accepts exactly one client method call (`TSB021`) and emits the generated
-  `try_<method>` on the client, built on `try_invoke_contract::<T, soroban_sdk::Error>` and
-  returning `matches!(..., Ok(Ok(_)))`. The subset has no `Result` type, so `tryCall` reports
-  success/failure without the callee's error value. The older
-  `tokenTransfer(token, from, to, amount)` builtin still exists and is equivalent to a `transfer`
-  client call.
-
-## Enums
-
-```ts
-enum Status { Created, Paid, Shipped, Cancelled }
-
-@instance status: Status;
-
-@constructor
-init(): void { this.status = Status.Created; }
-
-pay(): void {
-  if (this.status != Status.Created) throw Error.WrongStatus;
-  this.status = Status.Paid;
-}
-```
-
-- Declared with a plain `enum` (no decorator) and plain variant names. `@error enum Error` is the
-  separate error enum and still requires integer values.
-- A variant is referenced as `Enum.Variant` and compiles to `Enum::Variant`. `==` and `!=` compare
-  two values of the same enum. Compare only enums of the same type; anything else is `TSB003`.
-- Emitted as `#[contracttype] #[derive(Clone, Debug, Eq, PartialEq)] pub enum Status { ... }`.
-  Enums can be state fields (`@instance`, `@persistent`, `@temporary`), parameters, return types,
-  struct fields, `Map` values and event fields; `Map` keys must stay scalar (`TSB007`).
-- Enum state has no default value: reading an unset entry traps, so a `@constructor` must assign it.
-- The generated Rust tests default an enum argument to its first variant and use the last variant
-  as the distinct constructor argument.
-
-## Structs
-
-```ts
-interface Profile { owner: Address; score: u32; active: bool }
-
-@persistent profiles: Map<Address, Profile>;
-
-me(owner: Address): u32 {
-  const fallback: Profile = { owner: owner, score: 0, active: false };
-  const current: Profile = this.profiles.get(owner) ?? fallback;
-  if (!current.active) return 0;
-  return current.score;
-}
-```
-
-- **Field reads** `value.field` work on any struct value: a local, a parameter, a `Map.get(...) ?? default`
-  result, or a struct state field (`this.box.count`). The emitter clones the field
-  (`(current).score.clone()`), so reading never moves the struct. Nested structs (`a.b.c`) work.
-- **Struct literals** `{ field: value, ... }` need a known struct type: a variable annotation,
-  a return type, a `Map.set` value, or a `??` default. Every field is required; extra, missing or
-  duplicate fields are `TSB017`, a wrong field type is `TSB003`.
-- Fields are read-only: there is no `value.field = x`. Build a new value and `Map.set` (or assign)
-  the whole struct, as the examples do.
-- A contract can pass a struct parameter, store it, read it back, return it, and emit its fields in
-  an event. Structs are stored as a single `#[contracttype]` value; there is no per-field storage.
-
 ## Statements
 
 Supported: `const`/`let` with a type annotation, assignments to state fields or locals, `if`/`else`
-(including `else if`), `while`, `for (init; test; update)`, `break`, `continue`, `return`, `throw`,
-and expression statements (calls). Not supported:
-`for`, `try`/`catch`, `switch`, `do`, `async`, closures, classes, `new`, template literals, spread,
-`?.`, ternaries. Object literals are allowed only as `emit(...)` payloads or as struct literals
+(including `else if`), `while`, `for (init; test; update)`, `break`, `continue`, `switch` on enums
+(match semantics, see above), `return`, `throw`, and expression statements (calls). Not supported:
+`for...of`, `for...in`, `try`/`catch`, `do`, `async`, closures, classes, `new`, template literals,
+spread, `?.`, ternaries. Object literals are allowed only as `emit(...)` payloads or as struct literals
 with a known struct type.
 
 ## Expressions
@@ -419,12 +341,12 @@ Format: `file:line:col TSB### message`.
 | Code | Meaning |
 |---|---|
 | TSB001 | Unsupported syntax or construct |
-| TSB002 | Unknown type, field, variant, function or identifier, a reserved enum name, or a recursive struct cycle |
+| TSB002 | Unknown type, field, variant, function or identifier, a reserved enum name, or a recursive struct/union cycle |
 | TSB003 | Numeric rule broken (floats, literal suffix/type mismatch, out of range), type mismatch (including struct literal fields), or a non-void method that can fall through |
 | TSB004 | Missing type annotation (parameter, method return, local) |
 | TSB005 | Identifier longer than 30 characters |
 | TSB006 | `throw` problem (unknown variant, missing `@error` enum, enum not named `Error`) |
-| TSB007 | `Map`/`Vec` misuse (wrong durability, non-scalar key, arity, invalid element/value type, collections in a parameter/struct/event where not allowed) |
+| TSB007 | `Map`/`Vec` misuse (wrong durability, non-scalar key, arity, invalid element/value type, `Map` in a union payload, collections in a parameter/struct/event where not allowed) |
 | TSB008 | `requireAuth()` on a non-`Address` |
 | TSB009 | Unsupported statement/expression/method call, field access on a non-struct, or an object literal with no known struct type |
 | TSB010 | Missing or duplicate `@contract` class |
@@ -435,10 +357,11 @@ Format: `file:line:col TSB### message`.
 | TSB015 | Duplicate name (type, field, method, parameter, local, variant) |
 | TSB016 | Invalid `@error` value (missing, zero, duplicate, non-integer) |
 | TSB017 | Struct literal problem (missing field, unknown field, duplicate field) |
-| TSB018 | User enum problem (empty enum, or a variant written with a value) |
+| TSB018 | User enum / `@union` problem (empty enum or union, or a variant written with a value) |
 | TSB019 | Cross-contract client problem (client type outside a handle, handle without `clientAt`, reassigned handle, empty client interface, client in a `Vec` or struct) |
-| TSB020 | Loop control problem (`break`/`continue` outside a loop) |
+| TSB020 | Loop control problem (`break`/`continue` outside a loop, or `break` directly inside a `switch` case) |
 | TSB021 | `tryCall` misuse (not a single client method call on a handle) |
+| TSB022 | `switch` problem (non-enum selector, non-exhaustive cases, `default` not last, wrong case labels or payload bindings) |
 | TSB100 | Warning: state-writing method with an `Address` parameter never calls `requireAuth()` |
 
 ## Examples
@@ -455,6 +378,9 @@ Format: `file:line:col TSB### message`.
 - `examples/notes/notes.ts` — string literals, `Vec<T>` state and locals (literals, `push`, `set`,
   `get ?? default`, `len`), `for` loops with `break`/`continue`, and `tryCall` around a token
   transfer so a failed call becomes `Error.TransferFailed`.
+- `examples/board/board.ts` — a `@union` payload enum `Command` (`Pause`, `Rename(name)`,
+  `Add(owner, amount)`) read with an exhaustive `switch` that binds payload fields, plus a second
+  `switch` whose cases all return; the command travels through an event.
 
 ## CLI
 

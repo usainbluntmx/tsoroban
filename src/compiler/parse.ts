@@ -5,6 +5,7 @@ import type {
   AssignTarget,
   ClientDecl,
   ClientMethodDecl,
+  SwitchCase,
   ContractDecl,
   EnumVariantDecl,
   ErrorEnumDecl,
@@ -421,6 +422,63 @@ export function parse(source: string, file: string): ParseResult {
       }
       return { kind: "while", test, body: parseBlock(node.statement), ...pos(node) };
     }
+    if (ts.isSwitchStatement(node)) {
+      const selector = parseExpression(node.expression);
+      if (!selector) return undefined;
+      const cases: SwitchCase[] = [];
+      let defaultBody: Stmt[] | undefined;
+      for (const clause of node.caseBlock.clauses) {
+        const clauseAt = pos(clause);
+        if (ts.isDefaultClause(clause)) {
+          if (defaultBody) {
+            err("TSB022", clauseAt, "only one default clause is allowed");
+            return undefined;
+          }
+          if (clause !== node.caseBlock.clauses[node.caseBlock.clauses.length - 1]) {
+            err("TSB022", clauseAt, "the default clause must be the last one");
+            return undefined;
+          }
+          const body: Stmt[] = [];
+          for (const inner of clause.statements) {
+            const parsed = parseStatement(inner);
+            if (parsed) body.push(parsed);
+          }
+          defaultBody = body;
+          continue;
+        }
+        // case Enum.Variant or case Enum.Variant(a, b):
+        const label = clause.expression;
+        let labelExpr: ts.Expression = label;
+        let bindings: string[] = [];
+        if (ts.isCallExpression(label)) {
+          labelExpr = label.expression;
+          for (const arg of label.arguments) {
+            if (!ts.isIdentifier(arg)) {
+              err("TSB022", pos(arg), "case bindings must be plain identifiers");
+              return undefined;
+            }
+            bindings.push(arg.text);
+          }
+        }
+        if (!ts.isPropertyAccessExpression(labelExpr) || !ts.isIdentifier(labelExpr.expression) || !ts.isIdentifier(labelExpr.name)) {
+          err("TSB022", clauseAt, "case labels must be Enum.Variant or Enum.Variant(binding, ...)");
+          return undefined;
+        }
+        const body: Stmt[] = [];
+        for (const inner of clause.statements) {
+          const parsed = parseStatement(inner);
+          if (parsed) body.push(parsed);
+        }
+        cases.push({
+          caseEnum: labelExpr.expression.text,
+          variant: labelExpr.name.text,
+          bindings,
+          body,
+          ...clauseAt,
+        });
+      }
+      return { kind: "switch", selector, cases, ...(defaultBody ? { defaultBody } : {}), ...pos(node) };
+    }
     if (ts.isForStatement(node)) {
       if (!node.initializer || !node.condition || !node.incrementor) {
         return err("TSB001", pos(node), "a for loop needs an initializer, a condition and an update");
@@ -515,7 +573,7 @@ export function parse(source: string, file: string): ParseResult {
           "user enum variants cannot have values; write plain names",
         );
       }
-      variants.push({ name: member.name.text, ...pos(member) });
+      variants.push({ name: member.name.text, payload: [], ...pos(member) });
     }
     return { kind: "enum", name: node.name.text, variants, ...at };
   }
@@ -583,6 +641,83 @@ export function parse(source: string, file: string): ParseResult {
       });
     }
     return { kind: "client", name: node.name.text, methods, ...at };
+  }
+
+  function parseUnionInterface(
+    node: ts.InterfaceDeclaration,
+    at: Position,
+  ): UserEnumDecl | undefined {
+    if (!ts.isIdentifier(node.name)) {
+      return err("TSB001", at, "union names must be identifiers");
+    }
+    if (node.typeParameters && node.typeParameters.length > 0) {
+      return err("TSB001", at, "generic interfaces are not supported");
+    }
+    if (node.heritageClauses && node.heritageClauses.length > 0) {
+      return err("TSB001", at, "interface inheritance is not supported");
+    }
+    const variants: EnumVariantDecl[] = [];
+    for (const member of node.members) {
+      const memberAt = pos(member);
+      if (ts.isPropertySignature(member)) {
+        if (member.questionToken || !ts.isIdentifier(member.name)) {
+          return err("TSB001", memberAt, "union variants must be plain 'Name: void' members");
+        }
+        const typeNode = member.type ? parseType(member.type, memberAt) : undefined;
+        if (!member.type || !typeNode) {
+          return err("TSB004", memberAt, "a unit variant needs an explicit ': void' type");
+        }
+        if (typeFromNode(typeNode).name !== "void") {
+          return err(
+            "TSB001",
+            memberAt,
+            "unit variants are written 'Name: void'; payload variants are written 'Name(field: Type): void'",
+          );
+        }
+        variants.push({ name: member.name.text, payload: [], ...memberAt });
+        continue;
+      }
+      if (ts.isMethodSignature(member)) {
+        if (!ts.isIdentifier(member.name)) {
+          return err("TSB001", memberAt, "variant names must be identifiers");
+        }
+        if (member.typeParameters && member.typeParameters.length > 0) {
+          return err("TSB001", memberAt, "generic variants are not supported");
+        }
+        const payload: FieldDecl[] = [];
+        for (const parameter of member.parameters) {
+          const parameterAt = pos(parameter);
+          if (
+            parameter.dotDotDotToken ||
+            parameter.questionToken ||
+            parameter.initializer ||
+            !ts.isIdentifier(parameter.name) ||
+            (parameter.modifiers && parameter.modifiers.length > 0)
+          ) {
+            return err("TSB001", parameterAt, "only plain 'name: type' fields are supported");
+          }
+          const typeNode = parseType(parameter.type, parameterAt);
+          if (!typeNode) return undefined;
+          payload.push({ name: parameter.name.text, type: typeFromNode(typeNode), ...parameterAt });
+        }
+        if (!member.type) {
+          return err("TSB004", memberAt, "a variant needs an explicit return type (use 'void')");
+        }
+        const returnTypeNode = parseType(member.type, memberAt);
+        if (!returnTypeNode) return undefined;
+        if (typeFromNode(returnTypeNode).name !== "void") {
+          return err("TSB001", memberAt, "a variant signature must end with ': void'");
+        }
+        variants.push({ name: member.name.text, payload, ...memberAt });
+        continue;
+      }
+      return err(
+        "TSB001",
+        memberAt,
+        "union members must be 'Name: void' or 'Name(field: Type): void'",
+      );
+    }
+    return { kind: "enum", name: node.name.text, variants, ...at };
   }
 
   function parseErrorEnum(node: ts.EnumDeclaration, at: Position): ErrorEnumDecl | undefined {
@@ -812,6 +947,15 @@ export function parse(source: string, file: string): ParseResult {
         }
         const parsed = parseClientInterface(statement, at);
         if (parsed) ast.clients.push(parsed);
+        continue;
+      }
+      if (decorators.names.includes("union")) {
+        if (decorators.names.length !== 1) {
+          err("TSB001", at, "only '@union' is allowed on a union interface");
+          continue;
+        }
+        const parsed = parseUnionInterface(statement, at);
+        if (parsed) ast.enums.push(parsed);
         continue;
       }
       for (const name of decorators.names) {

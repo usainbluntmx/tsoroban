@@ -16,9 +16,14 @@ export interface IRStruct {
   fields: IRField[];
 }
 
+export interface IREnumVariant {
+  name: string;
+  fields: { name: string; type: TypeRef }[];
+}
+
 export interface IREnum {
   name: string;
-  variants: string[];
+  variants: IREnumVariant[];
 }
 
 export interface IRClientMethod {
@@ -109,6 +114,10 @@ export function containsThrow(stmts: Stmt[]): boolean {
       case "for":
         if (containsThrow(stmt.body)) return true;
         break;
+      case "switch":
+        if (stmt.cases.some((item) => containsThrow(item.body))) return true;
+        if (stmt.defaultBody && containsThrow(stmt.defaultBody)) return true;
+        break;
       default:
         break;
     }
@@ -178,7 +187,10 @@ export function buildIR(ast: SubsetAST): ContractIR {
     ...(errorEnum ? { errorEnum } : {}),
     enums: ast.enums.map((decl) => ({
       name: decl.name,
-      variants: decl.variants.map((variant) => variant.name),
+      variants: decl.variants.map((variant) => ({
+        name: variant.name,
+        fields: variant.payload.map((field) => ({ name: field.name, type: field.type })),
+      })),
     })),
     clients: ast.clients.map((decl) => ({
       name: decl.name,
@@ -228,6 +240,12 @@ function scanStmts(stmts: Stmt[], features: IRFeatures): void {
         if (stmt.init) scanStmts([stmt.init], features);
         scanExpr(stmt.test, features);
         scanStmts(stmt.body, features);
+        break;
+      }
+      case "switch": {
+        scanExpr(stmt.selector, features);
+        for (const item of stmt.cases) scanStmts(item.body, features);
+        if (stmt.defaultBody) scanStmts(stmt.defaultBody, features);
         break;
       }
       case "return":

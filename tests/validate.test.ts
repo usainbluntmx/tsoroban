@@ -43,6 +43,7 @@ describe("validate: clean contracts", () => {
     "order/order.ts",
     "vault/vault.ts",
     "notes/notes.ts",
+    "board/board.ts",
   ]) {
     it(`accepts examples/${example}`, () => {
       const source = readFileSync(examplePath(example), "utf8");

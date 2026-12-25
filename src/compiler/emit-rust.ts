@@ -192,7 +192,12 @@ class Emitter {
       this.push("#[derive(Clone, Debug, Eq, PartialEq)]");
       this.push(`pub enum ${decl.name} {`);
       for (const variant of decl.variants) {
-        this.push(`    ${variant},`);
+        if (variant.fields.length === 0) {
+          this.push(`    ${variant.name},`);
+        } else {
+          const fields = variant.fields.map((field) => rustType(field.type)).join(", ");
+          this.push(`    ${variant.name}(${fields}),`);
+        }
       }
       this.push("}");
       this.push("");
@@ -341,6 +346,21 @@ class Emitter {
             tracked.set(stmt.init.name, stmt.init.type);
           }
           walk(stmt.body);
+        } else if (stmt.kind === "switch") {
+          for (const item of stmt.cases) {
+            const decl = this.ir.enums.find((candidate) => candidate.name === item.caseEnum);
+            const variant = decl?.variants.find((candidate) => candidate.name === item.variant);
+            if (variant) {
+              variant.fields.forEach((field, index) => {
+                const binding = item.bindings[index];
+                if (binding !== undefined && !isCopy(field.type)) {
+                  tracked.set(binding, field.type);
+                }
+              });
+            }
+            walk(item.body);
+          }
+          if (stmt.defaultBody) walk(stmt.defaultBody);
         }
       }
     };
@@ -376,6 +396,11 @@ class Emitter {
             }
             if (exprTouches(stmt.test, isInstance)) return true;
             if (count(stmt.body)) return true;
+            break;
+          case "switch":
+            if (exprTouches(stmt.selector, isInstance)) return true;
+            if (stmt.cases.some((item) => count(item.body))) return true;
+            if (stmt.defaultBody && count(stmt.defaultBody)) return true;
             break;
           case "return":
             if (stmt.value && exprTouches(stmt.value, isInstance)) return true;
@@ -478,6 +503,25 @@ class Emitter {
       case "continue": {
         const top = this.loopStack[this.loopStack.length - 1];
         this.push(`${pad}${top && top.kind === "for" ? `break '${top.stepLabel};` : "continue;"}`);
+        return;
+      }
+      case "switch": {
+        this.push(`${pad}match ${this.emitExpr(stmt.selector)} {`);
+        for (const item of stmt.cases) {
+          const pattern =
+            item.bindings.length > 0
+              ? `${item.caseEnum}::${item.variant}(${item.bindings.join(", ")})`
+              : `${item.caseEnum}::${item.variant}`;
+          this.push(`${pad}    ${pattern} => {`);
+          for (const inner of item.body) this.emitStmt(inner, indent + 8);
+          this.push(`${pad}    }`);
+        }
+        if (stmt.defaultBody) {
+          this.push(`${pad}    _ => {`);
+          for (const inner of stmt.defaultBody) this.emitStmt(inner, indent + 8);
+          this.push(`${pad}    }`);
+        }
+        this.push(`${pad}}`);
         return;
       }
       case "return": {
@@ -849,6 +893,11 @@ class UseTracker {
           this.countExpr(stmt.test);
           this.countStmts(stmt.body);
           break;
+        case "switch":
+          this.countExpr(stmt.selector);
+          for (const item of stmt.cases) this.countStmts(item.body);
+          if (stmt.defaultBody) this.countStmts(stmt.defaultBody);
+          break;
         case "return":
           if (stmt.value) this.countExpr(stmt.value);
           break;
@@ -961,6 +1010,11 @@ class UseTracker {
           if (stmt.update) this.findReassignments([stmt.update]);
           this.scanExprMutations(stmt.test);
           this.findReassignments(stmt.body);
+          break;
+        case "switch":
+          this.scanExprMutations(stmt.selector);
+          for (const item of stmt.cases) this.findReassignments(item.body);
+          if (stmt.defaultBody) this.findReassignments(stmt.defaultBody);
           break;
         case "return":
           if (stmt.value) this.scanExprMutations(stmt.value);

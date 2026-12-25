@@ -17,11 +17,11 @@ Requirements: Node >= 20, Rust stable with the `wasm32v1-none` target, Stellar C
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 321 tests, no network needed
+npm test                         # tsc + node:test, 339 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
-bash scripts/verify-examples.sh  # builds the seven examples with stellar contract build
+bash scripts/verify-examples.sh  # builds the eight examples with stellar contract build
 bash scripts/rust-tests.sh       # generates and runs the Rust host tests (cargo test)
 bash scripts/demo-fresh.sh       # self-contained: own keys, deploys, funds, releases (~40 s)
 ```
@@ -71,6 +71,12 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   (mutating a clone would lose the change); `UseTracker` marks `push`/`set` receivers as `mut`.
 - `tryCall(handle.method(...))` emits the generated `try_<method>` on the client struct
   (`try_invoke_contract::<T, soroban_sdk::Error>` → `bool`).
+- `@union interface` parses into a user enum with payloads. Soroban `#[contracttype]` rejects
+  named-field variants, so the emitter writes **tuple** variants (`Rename(String)`) and `switch`
+  patterns bind positionally (`Command::Rename(name)`); keep the field order from the TS
+  signature. `switch` is a match: no fallthrough, bindings scoped to the case, `default` last and
+  unique, `break` directly in a case is `TSB020`. `SwitchStmt.exhaustive` is the validator's flag
+  for `alwaysReturns`.
 - `npm test`, `bash scripts/verify-examples.sh` and `bash scripts/rust-tests.sh` must stay green
   before any commit.
 

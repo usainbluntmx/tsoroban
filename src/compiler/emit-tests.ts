@@ -200,8 +200,13 @@ class TestsEmitter {
     if (!decl || decl.variants.length === 0) {
       throw new Error(`cannot build a value for enum '${type.name}'`);
     }
-    const index = position === "first" ? 0 : decl.variants.length - 1;
-    return `crate::${decl.name}::${decl.variants[index] as string}`;
+    const units = decl.variants.filter((variant) => variant.fields.length === 0);
+    const pool = units.length > 0 ? units : decl.variants;
+    const variant = position === "first" ? pool[0] : pool[pool.length - 1];
+    if (!variant) throw new Error(`cannot build a value for enum '${type.name}'`);
+    if (variant.fields.length === 0) return `crate::${decl.name}::${variant.name}`;
+    const values = variant.fields.map((field) => this.defaultValue(field.type)).join(", ");
+    return `crate::${decl.name}::${variant.name}(${values})`;
   }
 
   private structLiteral(type: TypeRef, fields: (field: TypeRef) => string): string {

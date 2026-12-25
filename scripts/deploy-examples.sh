@@ -148,4 +148,27 @@ FAILED=$(invoke tso-notes --send=yes -- pay --from "$DEPLOYER_ADDR" --to "$DEPLO
 echo "pay failure surfaced as TransferFailed: $FAILED"
 test "$FAILED" -ge 1
 
-echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID vault=$VAULT_ID notes=$NOTES_ID"
+echo "== board (payload enum + switch)"
+BOARD_ID=$(deploy examples/board/board.ts tso-board --owner "$DEPLOYER_ADDR" --name "board")
+echo "board: $BOARD_ID"
+DESCRIBED=$(invoke tso-board -- describe --command '{"Rename":"admin"}' 2>/dev/null | tail -1 | tr -d '"')
+echo "describe Rename(admin): $DESCRIBED"
+test "$DESCRIBED" = "1"
+MOVED=$(invoke tso-board --send=yes -- apply --command "{\"Add\":[\"$DEPLOYER_ADDR\",\"5\"]}" 2>/dev/null | tail -1 | tr -d '"')
+echo "apply Add(5): $MOVED"
+test "$MOVED" = "3"
+BAL=$(invoke tso-board -- balanceOf --who "$DEPLOYER_ADDR" 2>/dev/null | tail -1 | tr -d '"')
+echo "board balance: $BAL"
+test "$BAL" = "5"
+RENAMED=$(invoke tso-board --send=yes -- apply --command '{"Rename":"alpha"}' 2>/dev/null | tail -1 | tr -d '"')
+echo "apply Rename(alpha): $RENAMED"
+test "$RENAMED" = "2"
+BOARD_NAME=$(invoke tso-board -- currentName 2>/dev/null | tail -1 | tr -d '"')
+echo "board name: $BOARD_NAME"
+test "$BOARD_NAME" = "alpha"
+invoke tso-board --send=yes -- apply --command Pause >/dev/null
+PAUSED=$(invoke tso-board -- isPaused 2>/dev/null | tail -1 | tr -d '"')
+echo "board paused: $PAUSED"
+test "$PAUSED" = "true"
+
+echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID vault=$VAULT_ID notes=$NOTES_ID board=$BOARD_ID"

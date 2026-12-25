@@ -36,16 +36,7 @@ function optionOf(inner: TypeRef): TypeRef {
   return { name: OPTION, args: [inner] };
 }
 
-/** True when the last statement of the block always leaves the function. */
-function alwaysReturns(stmts: Stmt[]): boolean {
-  const last = stmts[stmts.length - 1];
-  if (!last) return false;
-  if (last.kind === "return" || last.kind === "throw") return true;
-  if (last.kind === "if" && last.else) {
-    return alwaysReturns(last.then) && alwaysReturns(last.else);
-  }
-  return false;
-}
+
 
 function isOption(type: TypeRef): boolean {
   return type.name === OPTION;
@@ -66,6 +57,7 @@ interface FnState {
   writesState: boolean;
   hasAddressParam: boolean;
   loopDepth: number;
+  switchCaseDepth: number;
 }
 
 export function validate(ast: SubsetAST): Diagnostic[] {
@@ -112,6 +104,7 @@ class Validator {
     this.registerClients();
     this.validateStructs();
     this.validateEvents();
+    this.validateUnionPayloads();
     this.validateClientSignatures();
     if (!this.ast.contract) {
       this.error("TSB010", { line: 1, col: 1 }, "missing @contract class");
@@ -327,7 +320,56 @@ class Validator {
         this.validateTypeRef(field.type, field, `struct '${struct.name}'`);
       }
     }
+  }
+
+  /** Validates @union payloads once structs, enums and events are all registered. */
+  private validateUnionPayloads(): void {
+    for (const decl of this.ast.enums) {
+      if (this.enums.get(decl.name) !== decl) continue;
+      for (const variant of decl.variants) {
+        const seen = new Set<string>();
+        for (const field of variant.payload) {
+          this.nameLength(field.name, field, "field");
+          if (seen.has(field.name)) {
+            this.error("TSB015", field, `duplicate field '${field.name}'`);
+          }
+          seen.add(field.name);
+          if (isMap(field.type)) {
+            this.error(
+              "TSB007",
+              field,
+              `Map is not allowed in union variant '${decl.name}.${variant.name}'`,
+            );
+            continue;
+          }
+          if (field.type.name === "void") {
+            this.error("TSB002", field, "a payload field cannot be void");
+            continue;
+          }
+          if (field.type.name === decl.name) {
+            this.error(
+              "TSB002",
+              field,
+              `recursive field '${decl.name}.${field.name}' is not supported`,
+            );
+            continue;
+          }
+          this.validateTypeRef(field.type, field, `union variant '${decl.name}.${variant.name}'`);
+        }
+      }
+    }
     this.rejectStructCycles();
+  }
+
+  /** Supertype fields used to detect struct/enum cycles (which have no finite Rust size). */
+  private supertypeFields(name: string): TypeRef[] {
+    const struct = this.structs.get(name);
+    if (struct) return struct.fields.map((field) => field.type);
+    const decl = this.enums.get(name);
+    if (decl) {
+      return decl.variants.flatMap((variant) => variant.payload.map((field) => field.type));
+    }
+    return [];
   }
 
   /** Structs can reference other structs, but a cycle has no finite Rust value. */
@@ -336,26 +378,24 @@ class Validator {
     const visited = new Set<string>();
     const visit = (name: string, trail: string[]): void => {
       if (visited.has(name)) return;
-      const struct = this.structs.get(name);
-      if (!struct) return;
+      if (!this.structs.has(name) && !this.enums.has(name)) return;
       if (visiting.has(name)) {
         const start = trail.indexOf(name);
         const cycle = [...trail.slice(start), name].join(" -> ");
-        this.error("TSB002", struct, `recursive struct cycle '${cycle}' is not supported`);
+        const at = this.structs.get(name) ?? this.enums.get(name);
+        if (at) this.error("TSB002", at, `recursive type cycle '${cycle}' is not supported`);
         return;
       }
       visiting.add(name);
-      for (const field of struct.fields) {
-        if (field.type.name === name) continue; // already reported as a recursive field
-        if (this.structs.has(field.type.name)) {
-          visit(field.type.name, [...trail, name]);
-        }
+      for (const type of this.supertypeFields(name)) {
+        if (type.name === name) continue; // already reported as a recursive field
+        visit(type.name, [...trail, name]);
       }
       visiting.delete(name);
       visited.add(name);
     };
-    for (const struct of this.structs.values()) {
-      visit(struct.name, []);
+    for (const name of [...this.structs.keys(), ...this.enums.keys()]) {
+      visit(name, []);
     }
   }
 
@@ -547,6 +587,23 @@ class Validator {
     }
   }
 
+  /** True when the last statement of the block always leaves the function. */
+  private alwaysReturns(stmts: Stmt[]): boolean {
+    const last = stmts[stmts.length - 1];
+    if (!last) return false;
+    if (last.kind === "return" || last.kind === "throw") return true;
+    if (last.kind === "if" && last.else) {
+      return this.alwaysReturns(last.then) && this.alwaysReturns(last.else);
+    }
+    if (last.kind === "switch") {
+      if (last.defaultBody === undefined && last.exhaustive !== true) return false;
+      if (!last.cases.every((item) => this.alwaysReturns(item.body))) return false;
+      if (last.defaultBody && !this.alwaysReturns(last.defaultBody)) return false;
+      return true;
+    }
+    return false;
+  }
+
   private validateMethod(method: MethodDecl): void {
     if (isMap(method.returnType)) {
       this.error("TSB007", method, "a method cannot return a Map");
@@ -585,11 +642,12 @@ class Validator {
       writesState: false,
       hasAddressParam: method.params.some((param) => param.type.name === "Address"),
       loopDepth: 0,
+      switchCaseDepth: 0,
     };
 
     this.validateStmts(method.body, state);
 
-    if (method.returnType.name !== "void" && !alwaysReturns(method.body)) {
+    if (method.returnType.name !== "void" && !this.alwaysReturns(method.body)) {
       this.error(
         "TSB003",
         method,
@@ -665,8 +723,22 @@ class Validator {
       case "break":
       case "continue": {
         if (state.loopDepth === 0) {
-          this.error("TSB020", stmt, `'${stmt.kind}' can only be used inside a for or while loop`);
+          if (state.switchCaseDepth > 0) {
+            this.error(
+              "TSB020",
+              stmt,
+              stmt.kind === "break"
+                ? "switch cases do not fall through; remove 'break'"
+                : `'${stmt.kind}' can only be used inside a for or while loop`,
+            );
+          } else {
+            this.error("TSB020", stmt, `'${stmt.kind}' can only be used inside a for or while loop`);
+          }
         }
+        return;
+      }
+      case "switch": {
+        this.validateSwitch(stmt, state);
         return;
       }
       case "return": {
@@ -715,6 +787,110 @@ class Validator {
           this.error("TSB019", stmt.expr, "client handle cannot be used as a value; call one of its methods");
         }
         return;
+      }
+    }
+  }
+
+  private validateSwitch(stmt: Extract<Stmt, { kind: "switch" }>, state: FnState): void {
+    const selectorType = this.infer(stmt.selector, undefined, state);
+    if (!selectorType) return;
+    const enumDecl = this.enums.get(selectorType.name);
+    if (!enumDecl) {
+      this.error(
+        "TSB022",
+        stmt,
+        `switch only works on an enum or @union type, got ${describe(selectorType)}`,
+      );
+      return;
+    }
+    stmt.enumName = enumDecl.name;
+
+    const savedLoopDepth = state.loopDepth;
+    const validateBody = (
+      body: Stmt[],
+      bindings: { name: string; type: TypeRef }[],
+      at: Position,
+    ): void => {
+      const names = new Set<string>();
+      for (const binding of bindings) {
+        if (names.has(binding.name)) {
+          this.error("TSB015", at, `duplicate binding '${binding.name}'`);
+        }
+        names.add(binding.name);
+        if (state.locals.has(binding.name)) {
+          this.error("TSB015", at, `binding '${binding.name}' reuses an existing name`);
+        }
+      }
+      const added = bindings
+        .filter((binding) => !state.locals.has(binding.name))
+        .filter((binding, index) => bindings.findIndex((b) => b.name === binding.name) === index);
+      for (const binding of added) {
+        state.locals.set(binding.name, { type: binding.type, isConst: false });
+      }
+      state.loopDepth = 0;
+      state.switchCaseDepth += 1;
+      this.validateStmts(body, state);
+      state.switchCaseDepth -= 1;
+      state.loopDepth = savedLoopDepth;
+      for (const binding of added) state.locals.delete(binding.name);
+    };
+
+    const seenVariants = new Set<string>();
+    for (const item of stmt.cases) {
+      if (item.caseEnum !== enumDecl.name) {
+        this.error(
+          "TSB003",
+          item,
+          `case '${item.caseEnum}.${item.variant}' does not match the selector type '${enumDecl.name}'`,
+        );
+        continue;
+      }
+      const variant = enumDecl.variants.find((candidate) => candidate.name === item.variant);
+      if (!variant) {
+        this.error("TSB002", item, `enum '${enumDecl.name}' has no variant '${item.variant}'`);
+        continue;
+      }
+      if (seenVariants.has(variant.name)) {
+        this.error("TSB015", item, `duplicate case for variant '${variant.name}'`);
+      }
+      seenVariants.add(variant.name);
+      if (variant.payload.length === 0 && item.bindings.length > 0) {
+        this.error(
+          "TSB022",
+          item,
+          `variant '${variant.name}' has no payload; write 'case ${enumDecl.name}.${variant.name}:'`,
+        );
+      } else if (variant.payload.length > 0 && item.bindings.length !== variant.payload.length) {
+        this.error(
+          "TSB022",
+          item,
+          `variant '${variant.name}' carries ${variant.payload.length} value(s); bind them like 'case ${enumDecl.name}.${variant.name}(...)'`,
+        );
+      }
+      const bindings =
+        variant.payload.length === item.bindings.length
+          ? variant.payload.map((field, index) => ({
+              name: item.bindings[index] as string,
+              type: field.type,
+            }))
+          : [];
+      validateBody(item.body, bindings, item);
+    }
+
+    if (stmt.defaultBody) {
+      validateBody(stmt.defaultBody, [], stmt);
+    } else {
+      const missing = enumDecl.variants
+        .filter((variant) => !seenVariants.has(variant.name))
+        .map((variant) => variant.name);
+      if (missing.length > 0) {
+        this.error(
+          "TSB022",
+          stmt,
+          `switch is not exhaustive: add a default clause or the case(s) ${missing.join(", ")}`,
+        );
+      } else {
+        stmt.exhaustive = true;
       }
     }
   }

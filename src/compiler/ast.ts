@@ -148,6 +148,24 @@ export interface ContinueStmt extends Position {
   kind: "continue";
 }
 
+export interface SwitchCase extends Position {
+  caseEnum: string;
+  variant: string;
+  bindings: string[];
+  body: Stmt[];
+}
+
+export interface SwitchStmt extends Position {
+  kind: "switch";
+  selector: Expr;
+  /** Enum type of the selector, set by the validator. */
+  enumName?: string;
+  /** Set by the validator when the cases cover every variant. */
+  exhaustive?: boolean;
+  cases: SwitchCase[];
+  defaultBody?: Stmt[];
+}
+
 export interface ReturnStmt extends Position {
   kind: "return";
   value?: Expr;
@@ -171,6 +189,7 @@ export type Stmt =
   | ForStmt
   | BreakStmt
   | ContinueStmt
+  | SwitchStmt
   | ReturnStmt
   | ThrowStmt
   | ExprStmt;
@@ -213,6 +232,8 @@ export interface StructDecl extends Position {
 
 export interface EnumVariantDecl extends Position {
   name: string;
+  /** Payload fields of a @union variant; empty for unit variants. */
+  payload: FieldDecl[];
 }
 
 export interface UserEnumDecl extends Position {

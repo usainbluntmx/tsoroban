@@ -19,7 +19,7 @@ If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx tsoroban mcp`)
 | Tool | Purpose |
 |---|---|
 | `tsoroban_language` | Read the accepted subset, emitted Rust and every `TSB###` diagnostic. **Call first.** |
-| `tsoroban_examples` | List examples (`counter`, `token`, `escrow`, `registry`, `order`, `vault`, `notes`) or get one source |
+| `tsoroban_examples` | List examples (`counter`, `token`, `escrow`, `registry`, `order`, `vault`, `notes`, `board`) or get one source |
 | `tsoroban_check` | Validate `code` or `file`; returns `{ ok, diagnostics }` |
 | `tsoroban_build` | Emit Rust + `stellar contract build`; returns wasm path, size, sha256 |
 | `tsoroban_test` | Generate the Rust host tests and run `cargo test` (constructor state + one smoke call per function) |
@@ -89,9 +89,10 @@ export class Vault {
   `Address`, `Symbol`, `string` (string literals `"text"` are allowed), `Map<K, V>` (only as
   `@persistent` state, scalar key), `Vec<T>` (literals `[1, 2]`, methods `len`, `isEmpty`,
   `get(i) ?? default`, `push`, `set`; state Vec push/set is read-modify-write), structs
-  (`interface`), and user enums (`enum Status { Created, Paid }`, unit variants only, values
-  referenced as `Status.Paid`, `==`/`!=` allowed). No floating point, no template literals, no
-  `for...of`, no generics beyond `Map`/`Vec`.
+  (`interface`), user enums (`enum Status { Created, Paid }`, unit variants, values referenced as
+  `Status.Paid`, `==`/`!=` allowed), and payload enums (`@union interface Command { Pause: void;
+  Rename(name: string): void }`, consumed with `switch`). No floating point, no template literals,
+  no `for...of`, no generics beyond `Map`/`Vec`.
 - **State:** `@instance`, `@persistent`, `@temporary` decorators on class fields. `Map` is read with
   `.get(k)` (always unwrap with `?? default`), written with `.set(k, v)`, checked with `.has(k)`.
 - **Auth:** explicit `who.requireAuth()` (works on `Address` values and `contractAddress()`). The
@@ -103,9 +104,10 @@ export class Vault {
   struct type is known (`let x: T = { ... }`, `return { ... }`, `Map.set(k, { ... })`, `??`
   default). There is no `value.field = x`; build a new value and `set` it.
 - **Control flow:** `if`/`else`, `else if`, `while`, `for (init; test; update)`, `break`,
-  `continue`, `return`, `throw`. No `try`, `switch`, `?.`, ternaries, arrow functions, imports,
-  labelled loops. `break`/`continue` only inside loops (`TSB020`); a `for` header needs an
-  assignment update like `i = i + 1`.
+  `continue`, `switch` on an enum/`@union` (match semantics: no fallthrough, `case Enum.Variant` or
+  `case Enum.Variant(a, b)`, exhaustive or with a last `default`, no `break` inside a case), `return`,
+  `throw`. No `try`, `?.`, ternaries, arrow functions, imports, labelled loops. `break`/`continue`
+  only inside loops (`TSB020`); a `for` header needs an assignment update like `i = i + 1`.
 - **Builtins:** `emit`, `tokenTransfer(token, from, to, amount)`, `contractAddress()`, `now()`,
   `tryCall(handle.method(args...))` (returns `bool`; use it so a failed callee call does not trap).
 - **Cross-contract calls:** declare `@client export interface Token { transfer(from: Address, to: Address, amount: i128): void }`, then
@@ -131,7 +133,8 @@ export class Vault {
 - `TSB016` invalid `@error` value · `TSB017` struct literal field missing/unknown/duplicate
 - `TSB018` user enum problem (empty enum, variant with a value)
 - `TSB019` cross-contract client problem (client type outside a handle, handle without `clientAt`, reassigned handle)
-- `TSB020` loop control problem · `TSB021` `tryCall` misuse
+- `TSB020` loop control problem · `TSB021` `tryCall` misuse · `TSB022` `switch` problem (non-enum
+  selector, non-exhaustive, misordered default, wrong labels/payload bindings)
 - `TSB100` warning: state-writing method with an Address never calls `requireAuth()`
 
 ## Safety rules
