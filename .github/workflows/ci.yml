@@ -44,4 +44,5 @@ jobs:
       - run: bash scripts/verify-examples.sh
       - run: bash scripts/warnings-check.sh
       - run: node scripts/property-check.mjs
+      - run: node scripts/auth-mutation-check.mjs
       - run: bash scripts/rust-tests.sh

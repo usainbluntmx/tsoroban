@@ -150,7 +150,7 @@ describe("R2: @view is enforced and @public still warns on own funds", () => {
   });
 
   it("allows read-only state reads and client calls in @view methods", () => {
-    const prelude = "@client\nexport interface Token { balance(owner: Address): i128 }\n";
+    const prelude = "@client\nexport interface Token {\n  // @view\n  balance(owner: Address): i128\n}\n";
     const source = contract(
       `
   @instance token: Address;
@@ -437,11 +437,10 @@ export class C {
   it("does not warn when every path reassigns the local away from the contract", () => {
     const source = `@contract
 export class C {
-  @instance other: Address;
   @public
-  drain(to: Address, token: Address): void {
+  drain(other: Address, to: Address, token: Address): void {
     let me: Address = contractAddress();
-    me = this.other;
+    me = other;
     tokenTransfer(token, me, to, 1n);
   }
 }
@@ -486,7 +485,7 @@ describe("P2-5: generated Rust tests assert missing authorization", () => {
     const end = tests.indexOf("\n}", start);
     const block = tests.slice(start, end);
     assert.match(block, /Env::default\(\)/);
-    assert.match(block, /assert!\(result\.is_err\(\), "register must require authorization"\)/);
+    assert.match(block, /assert!\(matches!\(result, Err\(Err\(_\)\)\), "register must require authorization"\)/);
     assert.doesNotMatch(block, /env\.mock_all_auths\(\)/);
   });
 });

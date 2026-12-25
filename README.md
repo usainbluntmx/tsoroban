@@ -77,7 +77,8 @@ npm run demo                  # releases the open escrow below with the local `d
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
 bash scripts/verify-examples.sh   # compiles the eight examples and checks the wasm artifacts
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
-node scripts/property-check.mjs   # compile 11 accepted corpus contracts with cargo check (CI)
+node scripts/property-check.mjs   # compile 12 accepted corpus contracts with cargo check (CI)
+node scripts/auth-mutation-check.mjs # generated auth tests must fail when require_auth() is stripped
 bash scripts/deploy-examples.sh   # deploys the eight examples to testnet and smoke tests them
 bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the eight examples
 node dist/src/cli.js test examples/registry/registry.ts

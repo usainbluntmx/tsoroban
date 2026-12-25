@@ -147,6 +147,7 @@ export class Board {
     source: `@client
 export interface Token {
   transfer(from: Address, to: Address, amount: i128): void;
+  // @view
   balance(owner: Address): i128;
 }
 
@@ -428,8 +429,52 @@ export class Guarded {
 
 @client
 export interface Token {
+  // @view
   balance(owner: Address): i128;
   transfer(from: Address, to: Address, amount: i128): void;
+}
+`,
+  },
+  {
+    name: "scope-vec-siblings",
+    source: `@contract
+export class VecScope {
+  @persistent log: Vec<u32>;
+
+  @public
+  route(xs: Vec<u32>, ys: Vec<u32>, v: u32): u32 {
+    if (v > 1) {
+      const q: Vec<u32> = xs;
+      return q.len();
+    } else {
+      const q: Vec<u32> = ys;
+      return q.len();
+    }
+  }
+
+  @public
+  shadow(xs: Vec<u32>, ys: Vec<u32>, v: u32): u32 {
+    if (v > 1) {
+      const q: u32 = 1;
+      return q;
+    }
+    const q: Vec<u32> = xs;
+    const q_2: Vec<u32> = ys;
+    return q_2.len();
+  }
+
+  @public
+  mutate(a: Vec<u32>, b: Vec<u32>, v: u32): u32 {
+    if (v > 1) {
+      let q: Vec<u32> = a;
+      q.push(1);
+      return q.len();
+    } else {
+      let q: Vec<u32> = b;
+      q.push(2);
+      return q.len();
+    }
+  }
 }
 `,
   },

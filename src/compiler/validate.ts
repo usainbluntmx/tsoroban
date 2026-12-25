@@ -134,15 +134,20 @@ interface FnState {
 interface FlowContext {
   /** True when `this.<field>.<method>(...)` writes contract state. */
   isStateWrite: (field: string, method: string) => boolean;
-  clientHandles: Set<string>;
+  /** Rust local name of a client handle -> @client interface name. */
+  clientHandles: Map<string, string>;
+  /** True when the @client interface marks the method @view (read-only). */
+  clientMethodIsView: (clientName: string, method: string) => boolean;
 }
 
 type ViolationReason = "before-auth" | "conditional";
 
 interface FlowState {
   authorized: boolean;
-  /** Rust local names currently holding contractAddress() on this path. */
+  /** Rust local names definitely holding contractAddress() on this path. */
   contractLocals: Set<string>;
+  /** Rust local names with unknown Address provenance (state/struct/Vec/call-derived). */
+  maybeLocals: Set<string>;
 }
 
 interface FlowFlags {
@@ -182,22 +187,34 @@ function addFlags(target: FlowFlags, ...sources: FlowFlags[]): void {
 }
 
 function cloneState(state: FlowState): FlowState {
-  return { authorized: state.authorized, contractLocals: new Set(state.contractLocals) };
+  return {
+    authorized: state.authorized,
+    contractLocals: new Set(state.contractLocals),
+    maybeLocals: new Set(state.maybeLocals),
+  };
 }
 
 function stateKey(state: FlowState): string {
-  return `${state.authorized ? "1" : "0"}|${[...state.contractLocals].sort().join(",")}`;
+  return `${state.authorized ? "1" : "0"}|c:${[...state.contractLocals].sort().join(",")}|m:${[...state.maybeLocals].sort().join(",")}`;
 }
 
 function mergeStates(...groups: FlowState[][]): FlowState[] {
-  const seen = new Map<string, FlowState>();
+  // At most two states: authorized and unauthorized, each with the union of contractAddress
+  // locals reachable under that authorization. This keeps the analysis linear in method size
+  // (a per-taint-set product would be exponential in the number of ifs that taint a new local).
+  const byAuth = new Map<boolean, FlowState>();
   for (const group of groups) {
     for (const state of group) {
-      const key = stateKey(state);
-      if (!seen.has(key)) seen.set(key, cloneState(state));
+      const existing = byAuth.get(state.authorized);
+      if (!existing) {
+        byAuth.set(state.authorized, cloneState(state));
+      } else {
+        for (const name of state.contractLocals) existing.contractLocals.add(name);
+        for (const name of state.maybeLocals) existing.maybeLocals.add(name);
+      }
     }
   }
-  return [...seen.values()];
+  return [...byAuth.values()].sort((a, b) => Number(a.authorized) - Number(b.authorized));
 }
 
 /** True when the expression performs a state write, moves funds or calls another contract. */
@@ -219,7 +236,8 @@ function containsEffect(expr: Expr, ctx: FlowContext): boolean {
         return;
       }
       if (callee.object.kind === "ident") {
-        if (ctx.clientHandles.has(callee.object.name)) {
+        const handle = callee.object.rustName ?? callee.object.name;
+        if (ctx.clientHandles.has(handle)) {
           found = true;
         } else if (!LOCAL_SAFE_METHODS.has(callee.name)) {
           found = true;
@@ -238,15 +256,43 @@ function isContractAddressExpr(expr: Expr, state: FlowState): boolean {
   return false;
 }
 
-function containsOwnFundsTransfer(expr: Expr, state: FlowState): boolean {
+/** Unknown Address provenance: state/struct fields, Vec elements, call results, maybe-locals. */
+function isMaybeOwnExpr(expr: Expr, state: FlowState): boolean {
+  if (isContractAddressExpr(expr, state)) return false;
+  if (expr.kind === "ident") return state.maybeLocals.has(expr.rustName ?? expr.name);
+  if (expr.kind === "prop" || expr.kind === "call") return true;
+  if (expr.kind === "nullish") {
+    return isMaybeOwnExpr(expr.left, state) || isMaybeOwnExpr(expr.right, state);
+  }
+  if (expr.kind === "binary") {
+    return isMaybeOwnExpr(expr.left, state) || isMaybeOwnExpr(expr.right, state);
+  }
+  return false;
+}
+
+/** Conservative: definitely the contract, or an origin we cannot prove is another address. */
+function sourceMayBeOwn(expr: Expr, state: FlowState): boolean {
+  return isContractAddressExpr(expr, state) || isMaybeOwnExpr(expr, state);
+}
+
+function containsOwnFundsTransfer(expr: Expr, state: FlowState, ctx: FlowContext): boolean {
   let found = false;
   walkExpr(expr, {
     onExpr: (node) => {
-      if (found || node.kind !== "call" || node.callee.kind !== "ident" || node.callee.name !== "tokenTransfer") {
+      if (found || node.kind !== "call") return;
+      const callee = node.callee;
+      if (callee.kind === "ident") {
+        if (callee.name !== "tokenTransfer") return;
+        const source = node.args[1];
+        if (source && sourceMayBeOwn(source, state)) found = true;
         return;
       }
-      const source = node.args[1];
-      if (source && isContractAddressExpr(source, state)) found = true;
+      if (callee.kind !== "prop" || callee.object.kind !== "ident") return;
+      const handle = callee.object.rustName ?? callee.object.name;
+      const clientName = ctx.clientHandles.get(handle);
+      if (!clientName) return;
+      if (ctx.clientMethodIsView(clientName, callee.name)) return;
+      if (node.args.some((arg) => sourceMayBeOwn(arg, state))) found = true;
     },
   });
   return found;
@@ -288,17 +334,17 @@ function applyExprEffects(
   const auth = containsRequireAuth(expr);
   if (effect) {
     flags.effectViolation = states.some((state) => !state.authorized) && !auth;
-    flags.ownTransfer = states.some((state) => containsOwnFundsTransfer(expr, state));
+    flags.ownTransfer = states.some((state) => containsOwnFundsTransfer(expr, state, ctx));
     flags.ownFundsViolation =
       !auth &&
-      states.some((state) => !state.authorized && containsOwnFundsTransfer(expr, state));
+      states.some((state) => !state.authorized && containsOwnFundsTransfer(expr, state, ctx));
     if (flags.effectViolation || flags.ownFundsViolation) {
       flags.reasons.add(inBranch ? "conditional" : "before-auth");
     }
   }
   const next = states.map((state) => {
     if (!auth) return cloneState(state);
-    const authorized = { authorized: true, contractLocals: new Set(state.contractLocals) };
+    const authorized = { authorized: true, contractLocals: new Set(state.contractLocals), maybeLocals: new Set(state.maybeLocals) };
     return authorized;
   });
   return { states: next, flags };
@@ -335,7 +381,7 @@ function loopResult(
   let entry = mergeStates(incoming);
   const breaks: FlowState[] = [];
   // Fixed point over loop entries (auth / contractAddress taint can change per iteration).
-  for (let iteration = 0; iteration < 32; iteration += 1) {
+  for (let iteration = 0; iteration < 256; iteration += 1) {
     let iterationFlags = emptyFlags();
     let bodyIn = entry;
     if (stmt.kind === "while" || stmt.kind === "for") {
@@ -399,9 +445,12 @@ function analyzeStatement(
       const localName = stmt.rustName ?? stmt.name;
       const fall = init.states.map((state) => {
         const next = cloneState(state);
-        const tainted = state.contractLocals.has(localName) || isContractAddressExpr(stmt.init, state) || containsOwnFundsAlias(stmt.init, state);
-        if (tainted) next.contractLocals.add(localName);
-        else next.contractLocals.delete(localName);
+        const definite = isContractAddressExpr(stmt.init, state) || containsOwnFundsAlias(stmt.init, state);
+        const maybe = !definite && isMaybeOwnExpr(stmt.init, state);
+        next.contractLocals.delete(localName);
+        next.maybeLocals.delete(localName);
+        if (definite) next.contractLocals.add(localName);
+        else if (maybe) next.maybeLocals.add(localName);
         return next;
       });
       return { ...flags, fall, breaks: [], continues: [] };
@@ -416,7 +465,7 @@ function analyzeStatement(
         const value = applyExprEffects(stmt.value, incoming, ctx, inBranch);
         addFlags(flags, value.flags);
         flags.effectViolation = flags.effectViolation || incoming.some((state) => !state.authorized);
-        flags.ownTransfer = flags.ownTransfer || incoming.some((state) => containsOwnFundsTransfer(stmt.value, state));
+        flags.ownTransfer = flags.ownTransfer || incoming.some((state) => containsOwnFundsTransfer(stmt.value, state, ctx));
         if (flags.effectViolation) flags.reasons.add(inBranch ? "conditional" : "before-auth");
         return { ...flags, fall: value.states, breaks: [], continues: [] };
       }
@@ -425,9 +474,12 @@ function analyzeStatement(
       const targetName = stmt.target.rustName ?? stmt.target.name;
       const fall = value.states.map((state) => {
         const next = cloneState(state);
-        const tainted = isContractAddressExpr(stmt.value, state) || containsOwnFundsAlias(stmt.value, state);
-        if (tainted) next.contractLocals.add(targetName);
-        else next.contractLocals.delete(targetName);
+        const definite = isContractAddressExpr(stmt.value, state) || containsOwnFundsAlias(stmt.value, state);
+        const maybe = !definite && isMaybeOwnExpr(stmt.value, state);
+        next.contractLocals.delete(targetName);
+        next.maybeLocals.delete(targetName);
+        if (definite) next.contractLocals.add(targetName);
+        else if (maybe) next.maybeLocals.add(targetName);
         return next;
       });
       return { ...flags, fall, breaks: [], continues: [] };
@@ -513,7 +565,12 @@ function analyzeStatement(
 }
 
 function analyzeMethodFlow(method: MethodDecl, ctx: FlowContext): FlowFlags {
-  const result = analyzeBlock(method.body, [{ authorized: false, contractLocals: new Set<string>() }], ctx, false);
+  const result = analyzeBlock(
+    method.body,
+    [{ authorized: false, contractLocals: new Set<string>(), maybeLocals: new Set<string>() }],
+    ctx,
+    false,
+  );
   return result;
 }
 
@@ -531,13 +588,17 @@ interface AuthParamFinding {
 function authParamFinding(method: MethodDecl, fields: Map<string, StateField>): AuthParamFinding | undefined {
   const addressParams = method.params.filter((param) => param.type.name === "Address");
   if (addressParams.length === 0) return undefined;
+  const paramNames = new Set(addressParams.map((param) => param.name));
   const authorized = new Set<string>();
+  const stateAliases = new Set<string>();
   let writesScalarState = false;
   let mapKeyedByParam = false;
-  let comparedWithState = false;
-  const paramNames = new Set(addressParams.map((param) => param.name));
-  const isThisProp = (expr: Expr): expr is Extract<Expr, { kind: "prop" }> =>
-    expr.kind === "prop" && !expr.enumOf && expr.object.kind === "this";
+
+  const isStateExpr = (expr: Expr): boolean => {
+    if (expr.kind === "prop" && !expr.enumOf && expr.object.kind === "this") return true;
+    if (expr.kind === "ident") return stateAliases.has(expr.rustName ?? expr.name);
+    return false;
+  };
   const mentionsParam = (expr: Expr): string | undefined => {
     let name: string | undefined;
     walkExpr(expr, {
@@ -547,43 +608,99 @@ function authParamFinding(method: MethodDecl, fields: Map<string, StateField>): 
     });
     return name;
   };
+
+  // Pass 1: aliases of state fields, authorized parameters, scalar writes, Map writes keyed by param.
   walkStatements(method.body, {
     onStmt: (stmt) => {
+      if (stmt.kind === "var") {
+        const localName = stmt.rustName ?? stmt.name;
+        if (
+          (stmt.init.kind === "prop" && !stmt.init.enumOf && stmt.init.object.kind === "this") ||
+          (stmt.init.kind === "ident" && stateAliases.has(stmt.init.rustName ?? stmt.init.name))
+        ) {
+          stateAliases.add(localName);
+        }
+      }
       if (stmt.kind === "assign" && stmt.target.kind === "state") {
         const field = fields.get(stmt.target.name);
         if (field && !isMap(field.type) && !isVec(field.type)) writesScalarState = true;
       }
     },
     onExpr: (expr) => {
-      if (expr.kind === "call" && expr.callee.kind === "prop") {
-        const callee = expr.callee;
-        if (callee.name === "requireAuth" && callee.object.kind === "ident" && paramNames.has(callee.object.name)) {
-          authorized.add(callee.object.name);
-        }
-        if (
-          callee.object.kind === "prop" &&
-          callee.object.object.kind === "this" &&
-          callee.name === "set"
-        ) {
-          const field = fields.get(callee.object.name);
-          if (field && isMap(field.type)) {
-            const key = expr.args[0];
-            const keyParam = key ? mentionsParam(key) : undefined;
-            if (keyParam !== undefined && paramNames.has(keyParam)) mapKeyedByParam = true;
-          }
-        }
+      if (expr.kind !== "call" || expr.callee.kind !== "prop") return;
+      const callee = expr.callee;
+      if (callee.name === "requireAuth" && callee.object.kind === "ident" && paramNames.has(callee.object.name)) {
+        authorized.add(callee.object.name);
       }
       if (
-        (expr.kind === "binary" && (expr.op === "==" || expr.op === "!=" || expr.op === "===" || expr.op === "!==")) &&
-        ((isThisProp(expr.left) && mentionsParam(expr.right) !== undefined) ||
-          (isThisProp(expr.right) && mentionsParam(expr.left) !== undefined))
+        callee.object.kind === "prop" &&
+        callee.object.object.kind === "this" &&
+        callee.name === "set"
       ) {
-        comparedWithState = true;
+        const field = fields.get(callee.object.name);
+        if (field && isMap(field.type)) {
+          const key = expr.args[0];
+          const keyParam = key ? mentionsParam(key) : undefined;
+          if (keyParam !== undefined && paramNames.has(keyParam)) mapKeyedByParam = true;
+        }
       }
     },
   });
-  if (authorized.size === 0) return undefined;
-  if (!writesScalarState || mapKeyedByParam || comparedWithState) return undefined;
+  if (authorized.size === 0 || !writesScalarState || mapKeyedByParam) return undefined;
+
+  // Pass 2: is there a comparison between an authorized parameter and state that actually guards?
+  const containsScalarWrite = (stmts: Stmt[]): boolean => {
+    let found = false;
+    walkStatements(stmts, {
+      onStmt: (stmt) => {
+        if (stmt.kind === "assign" && stmt.target.kind === "state") {
+          const field = fields.get(stmt.target.name);
+          if (field && !isMap(field.type) && !isVec(field.type)) found = true;
+        }
+      },
+    });
+    return found;
+  };
+  const branchExits = (stmts: Stmt[]): boolean => {
+    const last = stmts[stmts.length - 1];
+    if (!last) return false;
+    if (last.kind === "throw" || last.kind === "return") return true;
+    if (last.kind === "if" && last.else) return branchExits(last.then) && branchExits(last.else);
+    return false;
+  };
+  const compareParamState = (expr: Expr): { param: string; equal: boolean } | undefined => {
+    if (expr.kind !== "binary") return undefined;
+    if (expr.op !== "==" && expr.op !== "!=" && expr.op !== "===" && expr.op !== "!==") return undefined;
+    const equal = expr.op === "==" || expr.op === "===";
+    if (expr.left.kind === "ident" && paramNames.has(expr.left.name) && isStateExpr(expr.right)) {
+      if (!authorized.has(expr.left.name)) return undefined;
+      return { param: expr.left.name, equal };
+    }
+    if (expr.right.kind === "ident" && paramNames.has(expr.right.name) && isStateExpr(expr.left)) {
+      if (!authorized.has(expr.right.name)) return undefined;
+      return { param: expr.right.name, equal };
+    }
+    return undefined;
+  };
+  let guarded = false;
+  walkStatements(method.body, {
+    onStmt: (stmt) => {
+      if (stmt.kind !== "if" || guarded) return;
+      const comparison = compareParamState(stmt.test);
+      if (!comparison) return;
+      if (!comparison.equal) {
+        // if (who != state) { throw/return; } protects everything after it.
+        if (branchExits(stmt.then)) guarded = true;
+      } else {
+        // if (who == state) { writes } else { throw/return; } or a positive guard around writes.
+        if (stmt.else && branchExits(stmt.else)) guarded = true;
+        else if (containsScalarWrite(stmt.then) && !(stmt.else && containsScalarWrite(stmt.else))) {
+          guarded = true;
+        }
+      }
+    },
+  });
+  if (guarded) return undefined;
   return { param: [...authorized][0] as string };
 }
 
@@ -1341,12 +1458,23 @@ class Validator {
     }
 
     if (method.isView === true || method.isConstructor) {
-      if (method.isView === true && (state.writesState || bodyCallsTokenTransfer(method.body))) {
-        this.error(
-          "TSB028",
-          method,
-          `@view method '${method.name}' must not write state or call tokenTransfer`,
-        );
+      if (method.isView === true) {
+        const forbidden = state.writesState
+          ? "tokenTransfer"
+          : this.viewForbiddenEffect(method, this.flowContext(method));
+        if (state.writesState || forbidden === "tokenTransfer") {
+          this.error(
+            "TSB028",
+            method,
+            `@view method '${method.name}' must not write state or call tokenTransfer`,
+          );
+        } else if (forbidden) {
+          this.error(
+            "TSB028",
+            method,
+            `@view method '${method.name}' calls @client method '${forbidden.client}.${forbidden.method}' which is not marked @view`,
+          );
+        }
       }
     } else {
       const flow = analyzeMethodFlow(method, this.flowContext(method));
@@ -1413,14 +1541,21 @@ class Validator {
   }
 
   private flowContext(method: MethodDecl): FlowContext {
-    const handles = new Set<string>();
+    const handles = new Map<string, string>();
     walkStatements(method.body, {
       onStmt: (stmt) => {
-        if (stmt.kind === "var" && this.clients.has(stmt.type.name)) handles.add(stmt.name);
+        if (stmt.kind === "var" && this.clients.has(stmt.type.name)) {
+          handles.set(stmt.rustName ?? stmt.name, stmt.type.name);
+        }
       },
     });
     return {
       clientHandles: handles,
+      clientMethodIsView: (clientName, methodName) => {
+        const client = this.clients.get(clientName);
+        const method = client?.methods.find((candidate) => candidate.name === methodName);
+        return method?.isView === true;
+      },
       isStateWrite: (fieldName, methodName) => {
         const field = this.fields.get(fieldName);
         if (!field) return false;
@@ -1429,6 +1564,32 @@ class Validator {
         return false;
       },
     };
+  }
+
+  /** First forbidden effect of a @view method: tokenTransfer or a non-@view client call. */
+  private viewForbiddenEffect(
+    method: MethodDecl,
+    ctx: FlowContext,
+  ): "tokenTransfer" | { client: string; method: string } | undefined {
+    let finding: "tokenTransfer" | { client: string; method: string } | undefined;
+    walkStatements(method.body, {
+      onExpr: (expr) => {
+        if (finding || expr.kind !== "call") return;
+        const callee = expr.callee;
+        if (callee.kind === "ident") {
+          if (callee.name === "tokenTransfer") finding = "tokenTransfer";
+          return;
+        }
+        if (callee.kind !== "prop" || callee.object.kind !== "ident") return;
+        const handle = callee.object.rustName ?? callee.object.name;
+        const clientName = ctx.clientHandles.get(handle);
+        if (!clientName) return;
+        if (!ctx.clientMethodIsView(clientName, callee.name)) {
+          finding = { client: clientName, method: callee.name };
+        }
+      },
+    });
+    return finding;
   }
 
   // ---------- statements ----------
@@ -2575,6 +2736,7 @@ class Validator {
       const local = state.locals.get(receiver.name);
       if (!local) return NOT_VEC;
       if (!isVec(local.type)) return NOT_VEC;
+      receiver.rustName = local.rustName;
       receiverType = local.type;
       mutable = !local.isConst && !local.isParam;
     } else {

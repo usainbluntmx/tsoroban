@@ -191,7 +191,7 @@ class TestsEmitter {
     this.push(`    let client = ${this.ir.name}Client::new(&${ENV}, &contract_id);`);
     this.push(`    // No mock_all_auths(): requireAuth() on the real host must reject the call.`);
     this.push(`    let result = client.try_${fn.rustName}(${args.join(", ")});`);
-    this.push(`    assert!(result.is_err(), "${fn.rustName} must require authorization");`);
+    this.push(`    assert!(matches!(result, Err(Err(_))), "${fn.rustName} must require authorization");`);
     this.push("}");
   }
 

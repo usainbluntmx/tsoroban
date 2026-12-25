@@ -156,8 +156,9 @@ export class Vault {
 - `TSB025` TypeScript syntax error · `TSB026` reserved/conflicting name (Rust keyword, `env`,
   `DataKey`, `ContractError`, `None`/`Some`/`Ok`/`Err`, contract or type names, names starting with
   `__`, not a Rust identifier) · `TSB027` invalid `Symbol` literal (1-32 chars, `a-zA-Z0-9_` only)
-- `TSB028` `@view` method writes state or calls `tokenTransfer` · `TSB101` warning: authorizes an
-  `Address` parameter and writes a scalar state field (compare with state or mark `@public`)
+- `TSB028` `@view` method writes state, calls `tokenTransfer`, or calls a `@client` method not marked
+  with a `// @view` comment · `TSB101` warning: authorizes an `Address` parameter without a real
+  guard and writes a scalar state field (compare with state or mark `@public`)
 - `TSB100` warning: path-sensitive — an early `return`, branch or loop can reach an effect without
   `requireAuth()`; `@view` = read-only, `@public` = intentionally open (still warns on the
   contract's own funds); `TSB101` is advisory and does not block mainnet/MCP (`--deny-warnings`

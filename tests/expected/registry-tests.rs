@@ -43,7 +43,7 @@ fn register_without_auth_is_rejected() {
     let client = RegistryClient::new(&env, &contract_id);
     // No mock_all_auths(): requireAuth() on the real host must reject the call.
     let result = client.try_register(&soroban_sdk::Address::generate(&env), &0u32);
-    assert!(result.is_err(), "register must require authorization");
+    assert!(matches!(result, Err(Err(_))), "register must require authorization");
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn bump_without_auth_is_rejected() {
     let client = RegistryClient::new(&env, &contract_id);
     // No mock_all_auths(): requireAuth() on the real host must reject the call.
     let result = client.try_bump(&soroban_sdk::Address::generate(&env), &0u32);
-    assert!(result.is_err(), "bump must require authorization");
+    assert!(matches!(result, Err(Err(_))), "bump must require authorization");
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn deactivate_without_auth_is_rejected() {
     let client = RegistryClient::new(&env, &contract_id);
     // No mock_all_auths(): requireAuth() on the real host must reject the call.
     let result = client.try_deactivate(&soroban_sdk::Address::generate(&env));
-    assert!(result.is_err(), "deactivate must require authorization");
+    assert!(matches!(result, Err(Err(_))), "deactivate must require authorization");
 }
 
 #[test]

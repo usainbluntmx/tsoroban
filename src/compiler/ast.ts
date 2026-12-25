@@ -243,6 +243,8 @@ export interface ClientMethodDecl extends Position {
   name: string;
   params: Param[];
   returnType: TypeRef;
+  /** @view on a client method promises it only reads the callee (allowed inside @view). */
+  isView?: boolean;
 }
 
 export interface ClientDecl extends Position {

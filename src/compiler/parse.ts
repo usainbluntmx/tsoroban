@@ -655,6 +655,11 @@ export function parse(source: string, file: string): ParseResult {
         err("TSB001", memberAt, "method names must be identifiers");
         return undefined;
       }
+      // TypeScript does not allow decorators on interface members, so a read-only client method
+      // is marked with a leading comment containing @view (for example "// @view ..." or "/** @view */").
+      const comments = ts.getLeadingCommentRanges(source, member.getFullStart()) ?? [];
+      const commentText = comments.map((range) => source.slice(range.pos, range.end)).join("\n");
+      const isView = /@view\b/.test(commentText);
       if (member.typeParameters && member.typeParameters.length > 0) {
         err("TSB001", memberAt, "generic methods are not supported");
         return undefined;
@@ -686,6 +691,7 @@ export function parse(source: string, file: string): ParseResult {
         name: member.name.text,
         params,
         returnType: typeFromNode(returnTypeNode),
+        ...(isView ? { isView: true } : {}),
         ...memberAt,
       });
     }

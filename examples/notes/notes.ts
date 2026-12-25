@@ -6,6 +6,7 @@
 @client
 export interface Token {
   transfer(from: Address, to: Address, amount: i128): void;
+  // @view: only reads the token contract (allowed inside @view methods)
   balance(owner: Address): i128;
 }
 

@@ -34,10 +34,12 @@ and what a reviewer still has to check. Read this before deploying, especially o
   guarantees this contract's storage and funds only. `@public` silences TSB100 for intentionally open methods, **except** that moving
   the contract's own funds (`tokenTransfer` from `contractAddress()`) always warns. Remember that
   a callee's `require_auth()` still applies to any nested call you make.
-- **TSB101 is advisory.** When a method authorizes an `Address` parameter without comparing it with
-  state and writes a scalar state field (and does not also write a `Map` keyed by that address),
-  `TSB101` warns that the caller can pass their own address. It is heuristic: it can miss patterns
-  (for example the address stored in a struct or used through a helper) and it can be silenced with
+- **TSB101 is advisory.** When a method authorizes an `Address` parameter without a real guard
+  comparison against state and writes a scalar state field (and does not also write a `Map` keyed
+  by that address), `TSB101` warns that the caller can pass their own address. The guard may
+  compare with state directly or through a local alias and must reject on mismatch (`if (who !=
+  this.owner) throw ...`) or wrap the write in the positive branch; a comparison whose branch does
+  nothing is ignored. It is heuristic: it can still miss patterns and it can be silenced with
   `@public`; it never blocks mainnet or the MCP gate. Only `TSB100` is in that security gate; any
   new warning must be classified explicitly in `build.ts` (`denyAuthWarnings` vs `denyWarnings`).
 - **TSB100 covers paths, not timing.** An effect that runs before `requireAuth()` on a path that
@@ -45,7 +47,9 @@ and what a reviewer still has to check. Read this before deploying, especially o
   warning is about mistakes (an early `return` that skips auth, or auth after the effect) and is
   conservative around loops. The `contractAddress()` provenance of locals is also path-sensitive:
   after an `if`/`switch` or loop the analysis keeps every state reachable on any path, so a branch
-  that clears (or sets) the mark still warns in `@public` methods.
+  that clears (or sets) the mark still warns in `@public` methods. Addresses with unknown origin
+  (state fields, struct fields, Vec elements, call results) count as own-funds candidates; the
+  state merge keeps at most two states per point so the analysis stays linear.
 - **Storage is explicit and bounded by construction.** State lives in one instance `DataKey`
   variant per field or one persistent entry per key for `Map<K, V>`. There is no hidden storage.
   Numeric and `bool` reads default to `0`/`false` when unset, `Vec` reads default to an empty
@@ -104,13 +108,14 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (501 tests, no network) |
+| Subset + typing diagnostics | `npm test` (516 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
 | Generated Rust host tests (`cargo test`, 79 tests incl. missing-auth rejections) | `bash scripts/rust-tests.sh` |
 | Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
-| Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 11 contracts) |
+| Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 12 contracts) |
+| Generated auth tests catch removed auth | `node scripts/auth-mutation-check.mjs` (CI: strips `require_auth()`, test must fail) |
 | On-chain hash == local sha256 | `stellar contract info hash --contract-id <id> --network testnet` |
 | Secrets scan | `gitleaks detect --no-banner --redact` |
 

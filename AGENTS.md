@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 501 tests, no network needed
+npm test                         # tsc + node:test, 516 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -123,6 +123,21 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - The generated crate has exactly three `#![allow(...)]` lines (non_snake_case,
   unused_assignments, unused_variables); do not add more — fix the emission instead, and keep
   `scripts/warnings-check.sh` green.
+- Vec method receivers must be annotated with `rustName` in the validator (`receiver.kind ===
+  "ident"` branch); `emit-rust.ts` throws on a local identifier without `rustName` instead of
+  falling back to the TS name. Add new receiver kinds to both.
+- Flow states carry `contractLocals` (definite) and `maybeLocals` (unknown origin from state/struct/
+  Vec/call) and are merged to at most two states per point (auth true/false, union of locals) so
+  the analysis stays linear; own-funds checks include tokenTransfer and non-`// @view` client calls
+  with `contractAddress()` or unknown-origin arguments.
+- `@client` read methods are marked with a leading `// @view` / `/** @view */` comment (TS forbids
+  decorators on interface members); `@view` contract methods may only call marked client methods
+  (`TSB028` otherwise) and may not write state or call tokenTransfer.
+- `scripts/auth-mutation-check.mjs` (CI) strips `.require_auth();` from a generated fixture and
+  asserts the `<fn>_without_auth_is_rejected` test fails; generated auth tests use
+  `assert!(matches!(result, Err(Err(_))))` so contract errors do not count as rejection.
+- `src/compiler/property-corpus.ts` covers R4 sibling Vec names (`q`/`q_2`/`q_2_2`); keep it in
+  sync with new scope cases. Root one-off edit scripts (`.*.py`) are gitignored; never commit them.
 - TSB100 flow analysis tracks two things per path: `authorized` and the `contractAddress()`
   provenance of locals (`contractLocals` keyed by unique rustName). `if`/`switch` merge branch
   states, loops reach a fixed point over entry states (with `break`/`continue` states collected);

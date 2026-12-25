@@ -104,9 +104,17 @@ for (let i: u32 = 0; i < values.len(); i = i + 1) {
 @client
 export interface Token {
   transfer(from: Address, to: Address, amount: i128): void;
+  // @view: marks a read-only call (allowed inside @view methods)
   balance(owner: Address): i128;
 }
+```
 
+TypeScript does not allow decorators on interface members, so a read-only client method is marked
+with a leading comment containing `@view` (`// @view ...` or `/** @view */`); methods without the
+marker cannot be called from a `@view` contract method (`TSB028`) and passing them `contractAddress()`
+or an unknown-origin Address counts as moving the contract's own funds.
+
+```ts
 @instance token: Address;
 
 send(from: Address, amount: i128): i128 {
@@ -322,14 +330,17 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
   normally (an early `return` or the end of the method) reaches a state write, `Map.set`/`Vec`
   push, `tokenTransfer`, client call or `tryCall` before `requireAuth()` ran on that path; a
   `throw` path reverts and an early `return` without effects is fine.
-  - `@view` marks a read-only method: writing this contract's state or calling `tokenTransfer`
-    is the `TSB028` **error**. It is a local promise, not "no external effects": client calls are
-    allowed and the callee may change its own state.
+  - `@view` marks a read-only method: writing this contract's state, calling `tokenTransfer`, or
+    calling a `@client` method not marked read-only (see Clients) is the `TSB028` **error**. It is a
+    local promise, not "no external effects": client calls marked `// @view` are allowed and the
+    callee is trusted by that marker.
   - `@public` marks an intentionally open method and silences `TSB100`/`TSB101`, **except** that
-    moving the contract's own funds (`tokenTransfer` from `contractAddress()`) still warns.
-  - `TSB101` is an advisory warning: an `Address` parameter is authorized without being compared
-    with state and a scalar state field is written (without also keying a `Map` write by it);
-    it never blocks mainnet or the MCP gate.
+    moving the contract's own funds (`tokenTransfer` or a non-view `@client` call that receives
+    `contractAddress()`, an unknown origin such as a state/struct field or Vec element) still warns.
+  - `TSB101` is an advisory warning: an `Address` parameter is authorized without a real guard
+    (comparing with state, directly or via a local alias, and rejecting on mismatch or guarding the
+    write) and a scalar state field is written (without also keying a `Map` write by it); it never
+    blocks mainnet or the MCP gate.
   - `--deny-warnings` on `build`/`deploy` makes all warnings fatal; mainnet deploys and the MCP
     tools deny `TSB100` by default (`deploy --allow-warnings` overrides).
 - **`switch` is not a JavaScript switch**: cases do not fall through, `break` is rejected
@@ -460,9 +471,9 @@ Format: `file:line:col TSB### message`.
 | TSB025 | TypeScript syntax error (`TS1005`, `TS1128`, ...) — the file is not valid TypeScript |
 | TSB026 | Reserved or conflicting name (not a Rust identifier, a Rust keyword, a name starting with `__` such as the compiler's `__k`/`__o`/`__v` temporaries, `None`/`Some`/`Ok`/`Err`, `env`/`DataKey`/`ContractError`/`Env`, a name equal to the contract or to a declared type, or a generated `<Client>Client` struct) |
 | TSB027 | Invalid `Symbol` literal (not 1-32 characters from `a-z`, `A-Z`, `0-9`, `_`) |
-| TSB028 | `@view` method writes state or calls `tokenTransfer` |
-| TSB100 | Warning: missing or path-dependent `requireAuth()` (an early `return`, branch or loop can reach an effect without it) |
-| TSB101 | Warning (advisory): authorizes an `Address` parameter without comparing it with state and writes a scalar state field |
+| TSB028 | `@view` method writes state, calls `tokenTransfer`, or calls a `@client` method not marked `// @view` |
+| TSB100 | Warning: missing or path-dependent `requireAuth()` (an early `return`, branch or loop can reach an effect without it; own funds include `@client` calls receiving `contractAddress()`/unknown origins) |
+| TSB101 | Warning (advisory): authorizes an `Address` parameter without a real guard against state and writes a scalar state field |
 
 ## Examples
 

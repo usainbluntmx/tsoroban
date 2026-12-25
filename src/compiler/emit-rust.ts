@@ -27,6 +27,13 @@ export function emitRust(ir: ContractIR): EmitResult {
   return new Emitter(ir).emit();
 }
 
+function resolvedLocalName(ident: { name: string; rustName?: string }, what = "local"): string {
+  if (ident.rustName === undefined) {
+    throw new Error(`internal: ${what} '${ident.name}' reached the emitter without a resolved Rust name`);
+  }
+  return ident.rustName;
+}
+
 class Emitter {
   private readonly lines: string[] = [];
   private readonly lineMap: Record<number, number> = {};
@@ -470,14 +477,14 @@ class Emitter {
             throw new Error("client handle initializer is not a clientAt call");
           }
           const address = stmt.init.args[1] as Expr;
-          const handleName = stmt.rustName ?? stmt.name;
+          const handleName = resolvedLocalName(stmt, "client handle");
           this.clientHandles.add(handleName);
           this.push(
             `${pad}let ${handleName} = ${client.name}Client::new(&env, &${this.emitBorrowed(address)});`,
           );
           return;
         }
-        const rustName = stmt.rustName ?? stmt.name;
+        const rustName = resolvedLocalName(stmt, "variable");
         const mut = this.uses?.isReassigned(rustName) ? "mut " : "";
         this.declLoopDepth.set(rustName, this.loopDepth);
         this.push(`${pad}let ${mut}${rustName}: ${rustType(stmt.type)} = ${this.emitExpr(stmt.init)};`);
@@ -497,7 +504,7 @@ class Emitter {
           }
           return;
         }
-        this.push(`${pad}${stmt.target.rustName ?? stmt.target.name} = ${this.emitExpr(stmt.value)};`);
+        this.push(`${pad}${resolvedLocalName(stmt.target, "assignment target")} = ${this.emitExpr(stmt.value)};`);
         return;
       }
       case "if": {
@@ -552,7 +559,7 @@ class Emitter {
       }
       case "forOf": {
         const hasBreak = loopControl(stmt.body, "break");
-        const bindingName = stmt.rustName ?? stmt.name;
+        const bindingName = resolvedLocalName(stmt, "loop binding");
         const needsMut = !stmt.isConst && assignsLocal(stmt.body, stmt.name, bindingName);
         this.loopCounter += 1;
         const label = hasBreak ? `tsoroban_for_${this.loopCounter}` : undefined;
@@ -675,7 +682,7 @@ class Emitter {
         text = expr.value ? "true" : "false";
         break;
       case "ident":
-        text = this.emitIdent(expr.rustName ?? expr.name);
+        text = this.emitIdent(resolvedLocalName(expr));
         break;
       case "this":
         throw new Error("the validator rejects bare 'this'");
@@ -770,7 +777,7 @@ class Emitter {
 
   /** A place expression rooted at a local or a state read, with no clones. */
   private emitPlace(expr: Expr): string | undefined {
-    if (expr.kind === "ident") return expr.rustName ?? expr.name;
+    if (expr.kind === "ident") return resolvedLocalName(expr);
     if (expr.kind !== "prop" || expr.enumOf) return undefined;
     if (expr.object.kind === "this") return this.emitStateRead(this.field(expr.name));
     const base = this.emitPlace(expr.object);
@@ -786,7 +793,7 @@ class Emitter {
   private borrowRoot(expr: Expr): void {
     let current: Expr = expr;
     while (current.kind === "prop" && !current.enumOf) current = current.object;
-    if (current.kind === "ident") this.uses?.borrow(current.rustName ?? current.name);
+    if (current.kind === "ident") this.uses?.borrow(resolvedLocalName(current));
   }
 
   /** Emits an expression in a borrowed position (method receiver, &arg, store by reference). */
@@ -888,7 +895,7 @@ class Emitter {
           const innerCallee = inner.callee as Extract<Expr, { kind: "prop" }>;
           const handle = innerCallee.object as Extract<Expr, { kind: "ident" }>;
           const args = inner.args.map((arg) => `&${this.emitBorrowed(arg)}`).join(", ");
-          return `${handle.rustName ?? handle.name}.try_${innerCallee.name}(${args})`;
+          return `${resolvedLocalName(handle, "client handle")}.try_${innerCallee.name}(${args})`;
         }
         case "unwrapCall": {
           const resultArg = expr.args[0] as Expr;
@@ -905,7 +912,7 @@ class Emitter {
 
     if (callee.kind === "prop") {
       if (callee.object.kind === "ident") {
-        const handleName = callee.object.rustName ?? callee.object.name;
+        const handleName = resolvedLocalName(callee.object, "client handle");
         if (this.clientHandles.has(handleName)) {
           const args = expr.args.map((arg) => `&${this.emitBorrowed(arg)}`).join(", ");
           return `${handleName}.${callee.name}(${args})`;

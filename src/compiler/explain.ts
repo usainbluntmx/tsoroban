@@ -258,7 +258,7 @@ const CATALOG: DiagnosticHelp[] = [
     code: "TSB028",
     title: "@view method is not read-only",
     meaning:
-      "@view promises that the method only reads local state. A @view method that writes state (assignment, Map.set, Vec push/set) or calls tokenTransfer is rejected. Client calls are allowed because a view cannot verify another contract's behavior; the promise covers this contract's own storage and funds only.",
+      "@view promises that the method only reads local state. A @view method that writes state (assignment, Map.set, Vec push/set), calls tokenTransfer, or calls a @client method not marked read-only is rejected. TypeScript forbids decorators on interface members, so a read-only client method is marked with a leading comment containing @view (for example \"// @view\"); marked client calls are allowed even with contractAddress() as an argument. The promise is local: a marked callee is trusted by that marker.",
     hints: [
       "Remove @view if the method changes state or moves tokens.",
       "Read-only methods that call a @client method can keep @view; document that the callee may still change its own state.",
@@ -268,7 +268,7 @@ const CATALOG: DiagnosticHelp[] = [
     code: "TSB100",
     title: "Warning: missing or path-dependent requireAuth()",
     meaning:
-      "Path-sensitive check: a non-constructor method can reach an effect (state write, Map.set/Vec push, tokenTransfer, client call or tryCall) without requireAuth() having run on that path, including when an early return skips it. When no requireAuth() exists anywhere the message names the effect; when it exists but a path misses it, the message mentions the branch/early return.",
+      "Path-sensitive check: a non-constructor method can reach an effect (state write, Map.set/Vec push, tokenTransfer, client call or tryCall) without requireAuth() having run on that path, including when an early return skips it. When no requireAuth() exists anywhere the message names the effect; when it exists but a path misses it, the message says whether the effect runs before requireAuth() or only a branch/early return skipped it. Moving the contract's own funds includes tokenTransfer from contractAddress() or an unknown-origin address (state/struct field, Vec element, call result) and non-view @client calls receiving contractAddress(). State analysis keeps at most two states per point, so methods with many branches stay fast.",
     hints: [
       "Call who.requireAuth() (the Address that must approve the change) before the effect, on every path, before any early return.",
       "For tokenTransfer, authenticate the owner of the source address; when the source is contractAddress(), authenticate whoever is allowed to move the contract's own funds.",
@@ -280,7 +280,7 @@ const CATALOG: DiagnosticHelp[] = [
     code: "TSB101",
     title: "Warning: authorizing a caller-chosen parameter",
     meaning:
-      "Heuristic: the method calls requireAuth() only on an Address parameter (chosen by whoever calls), never compares it with state, and writes a non-Map, non-Vec state field without also keying a Map write by that address. A caller can pass their own address and authorize themselves. It is advisory: it does not block mainnet or the MCP gate for TSB100.",
+      "Heuristic: the method calls requireAuth() only on an Address parameter (chosen by whoever calls), writes a non-Map, non-Vec state field without keying a Map write by that address, and has no real guard comparing the parameter with state (directly or through a local alias) that rejects on mismatch or wraps the write. A caller can pass their own address and authorize themselves. It is advisory: it does not block mainnet or the MCP gate for TSB100.",
     hints: [
       "Compare the address with state (for example this.owner == who) before authorizing, or store per-address data keyed by it with Map.set(who, ...).",
       "If the method is intentionally open, mark it @public.",
