@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 441 tests, no network needed
+npm test                         # tsc + node:test, 460 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -123,6 +123,28 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - The generated crate has exactly three `#![allow(...)]` lines (non_snake_case,
   unused_assignments, unused_variables); do not add more — fix the emission instead, and keep
   `scripts/warnings-check.sh` green.
+- Compiler temporary names (`__k`, `__o`, `__v`) are covered by reserving the whole `__` prefix in
+  `nameLength` (`TSB026`, also applied to state fields); never emit a temporary outside that prefix
+  and never drop the reservation.
+- Integer literals go through `fits(value, type, negative)` with the unary sign applied by
+  `inferNegativeNumber`; keep `I64_ABS_MIN`/`I128_ABS_MIN` in sync so `i64::MIN`/`i128::MIN` parse
+  and out-of-range literals are `TSB003`. Emitting the raw magnitude with a leading `-` is valid
+  Rust (verified with rustc).
+- Build cache stamp (`.tsoroban-build.json`) also hashes `Cargo.toml`, `Cargo.lock` and
+  `rust-toolchain.toml`; changing any generated project file template must keep those hashes in
+  the stamp or builds silently reuse an old wasm.
+- `--network` is validated in `args.ts` (`isValidNetwork`) and again at the top of `runDeploy`;
+  adds exit 2 before reading the file or building.
+- Example logic pinned by `tests/review-round2.test.ts`: escrow reads instance fields once into
+  locals and rejects a non-positive amount in `fund` (`InvalidAmount = 4`, since constructors
+  cannot throw); registry caps scores at 100, `has()` checks `active`, `deactivate` frees a slot
+  and `register` reuses inactive entries; notes keeps `hasNote` pure and requires auth in `pin`;
+  vault's withdraw burns the destination's shares (documented in the source); `demo-fresh.sh`
+  never hides stderr for deploy/invoke/demo.
+- `movesOwnFunds` follows `contractAddress()` through locals (`contractAddressLocals` in FnState)
+  as well as the direct call.
+- `Cargo.lock` / `PINNED_RUST` rule: see below; `tests/expected/*.rs` goldens must be regenerated
+  after any example/emitter change and `scripts/rust-tests.sh` re-run when methods change.
 - Parser invariants: `parseStatement` may only return `undefined` after recording a diagnostic
   (or for an empty `;`); a `switch` clause unwraps a single nested block, and a bare block
   elsewhere is `TSB001`. `parse()` first reads TypeScript's own `parseDiagnostics` (falling back

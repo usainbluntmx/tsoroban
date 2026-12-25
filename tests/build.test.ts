@@ -172,6 +172,25 @@ describe("build: cached rebuilds", () => {
     assert.equal(calls.length, 4, "a tampered wasm must rebuild");
   });
 
+  it("invalidates the stamp when the Cargo.toml, Cargo.lock or toolchain hashes differ", () => {
+    const outRoot = tempDir();
+    const { runner, calls } = stubBuilder();
+    buildContract(COUNTER, "counter.ts", { outRoot, runner });
+    assert.equal(calls.length, 1);
+    const dir = join(outRoot, "counter");
+    const stampPath = join(dir, ".tsoroban-build.json");
+    for (const field of ["cargoTomlHash", "cargoLockHash", "toolchainHash"]) {
+      const stamp = JSON.parse(readFileSync(stampPath, "utf8")) as Record<string, unknown>;
+      stamp[field] = "0".repeat(64);
+      writeFileSync(stampPath, `${JSON.stringify(stamp)}\n`);
+      buildContract(COUNTER, "counter.ts", { outRoot, runner });
+    }
+    assert.equal(calls.length, 4, "each mismatched project-file hash must force a rebuild");
+    const cached = buildContract(COUNTER, "counter.ts", { outRoot, runner });
+    assert.equal(calls.length, 4, "a matching stamp stays cached");
+    assert.match(cached.toolOutput ?? "", /^cached build/);
+  });
+
   it("rebuilds when the stamp or the wasm is missing", () => {
     const outRoot = tempDir();
     const { runner, calls } = stubBuilder();

@@ -5,6 +5,7 @@ export enum Error {
   AlreadyFunded = 1,
   NotFunded = 2,
   AlreadyReleased = 3,
+  InvalidAmount = 4,
 }
 
 @event
@@ -35,6 +36,7 @@ export class Escrow {
   @instance funded: bool;
   @instance released: bool;
 
+  // A @constructor cannot throw in the subset, so the amount is checked in fund().
   @constructor
   init(buyer: Address, seller: Address, token: Address, amount: i128, deadline: u64): void {
     this.buyer = buyer;
@@ -48,33 +50,45 @@ export class Escrow {
 
   fund(): void {
     if (this.funded) throw Error.AlreadyFunded;
-    this.buyer.requireAuth();
-    tokenTransfer(this.token, this.buyer, contractAddress(), this.amount);
+    // Read the instance fields once into locals: fewer storage reads per call.
+    const buyer: Address = this.buyer;
+    const token: Address = this.token;
+    const amount: i128 = this.amount;
+    if (amount <= 0n) throw Error.InvalidAmount;
+    buyer.requireAuth();
+    tokenTransfer(token, buyer, contractAddress(), amount);
     this.funded = true;
-    emit(Funded, { buyer: this.buyer, amount: this.amount });
+    emit(Funded, { buyer: buyer, amount: amount });
   }
 
   release(): void {
     this.buyer.requireAuth();
     if (!this.funded) throw Error.NotFunded;
     if (this.released) throw Error.AlreadyReleased;
+    const seller: Address = this.seller;
+    const token: Address = this.token;
+    const amount: i128 = this.amount;
     this.released = true;
-    tokenTransfer(this.token, contractAddress(), this.seller, this.amount);
-    emit(Released, { to: this.seller, amount: this.amount });
+    tokenTransfer(token, contractAddress(), seller, amount);
+    emit(Released, { to: seller, amount: amount });
   }
 
   refund(): void {
     if (!this.funded) throw Error.NotFunded;
     if (this.released) throw Error.AlreadyReleased;
+    const buyer: Address = this.buyer;
+    const seller: Address = this.seller;
+    const token: Address = this.token;
+    const amount: i128 = this.amount;
     // Before the deadline only the seller can cancel and refund the buyer. From the deadline
     // on, the buyer can recover the funds even if the seller is gone (both branches authorize).
     if (now() < this.deadline) {
-      this.seller.requireAuth();
+      seller.requireAuth();
     } else {
-      this.buyer.requireAuth();
+      buyer.requireAuth();
     }
     this.released = true;
-    tokenTransfer(this.token, contractAddress(), this.buyer, this.amount);
-    emit(Refunded, { to: this.buyer, amount: this.amount });
+    tokenTransfer(token, contractAddress(), buyer, amount);
+    emit(Refunded, { to: buyer, amount: amount });
   }
 }

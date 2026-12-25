@@ -107,46 +107,46 @@ impl Vault {
 
     pub fn withdraw(env: Env, to: Address, amount: i128) -> Result<i128, ContractError> {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L42
+        // L44
         env.storage().instance().get::<DataKey, Address>(&DataKey::Owner).unwrap().require_auth();
-        // L43
+        // L45
         if amount <= 0 {
-            // L44
+            // L46
             return Err(ContractError::InvalidAmount);
         }
-        // L46
+        // L48
         let current: i128 = { let __k = DataKey::Shares(to.clone()); let __o: Option<i128> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(0) };
-        // L47
+        // L49
         if current < amount {
-            // L48
+            // L50
             return Err(ContractError::InvalidAmount);
         }
-        // L50
-        { let __k = DataKey::Shares(to.clone()); env.storage().persistent().set(&__k, &(current - amount)); env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); };
-        // L51
-        let token = TokenClient::new(&env, &env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap());
         // L52
-        token.transfer(&env.current_contract_address(), &to, &amount);
+        { let __k = DataKey::Shares(to.clone()); env.storage().persistent().set(&__k, &(current - amount)); env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); };
         // L53
+        let token = TokenClient::new(&env, &env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap());
+        // L54
+        token.transfer(&env.current_contract_address(), &to, &amount);
+        // L55
         return Ok(current - amount);
     }
 
     pub fn shareOf(env: Env, who: Address) -> i128 {
-        // L57
+        // L59
         return { let __k = DataKey::Shares(who); let __o: Option<i128> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(0) };
     }
 
     pub fn tokenBalance(env: Env) -> i128 {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L63
+        // L65
         let token = TokenClient::new(&env, &env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap());
-        // L64
+        // L66
         return token.balance(&env.current_contract_address());
     }
 
     pub fn tokenAddress(env: Env) -> Address {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L68
+        // L70
         return env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap();
     }
 }

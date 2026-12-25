@@ -141,11 +141,11 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 |---|---|---|---|---|
 | Counter | `examples/counter/counter.ts` | 974 B | `9cc55c85b19ad073ae45f00082e93c7509a92808dbc43b4f8d076f370b23318e` | `CD7OUES5TKGJLKR2FFZ7XRJH4NZOLSDJFP2LIJ5GSAHKB7HZCATUMT4E` |
 | Token | `examples/token/token.ts` | 3,254 B | `3c279114d7189ff4786b2db5f093114e526450ccb664165ea64f1a1ea2952cca` | `CB6T7R5HPAFFLCHLOP7NRNVZUCAB5JMI4AQHI5YH4O25N7LX3QGBQJUK` |
-| Escrow | `examples/escrow/escrow.ts` | 3,881 B | `d80ae6a74131ba168dd8df92776af9e093aa3ac6e35190dd4161a5878d4df6d5` | `CC3A6CT6QDUAMMZKJDKXTYONMIQXF7D4SG4YSKLXYNJ42GPSPON2IMLT` |
-| Registry | `examples/registry/registry.ts` | 3,779 B | `a00c82dd04f09ed1368eece19c7f5e6ca3ace0dfe6a9433b3558fd979922868b` | `CCHZMEKBC7BMDX2V6QH3NK24DPG5V2OQ72MLYYDANN5I6ICVPQIS4LJB` |
+| Escrow | `examples/escrow/escrow.ts` | 3,769 B | `13abffb755d410fc0b8f46b88d3218b3550bd10f461391ac18592c0d1d9ea9a5` | `CBYOX4XHUEDU5X2GZAZIHLY2LJBG7IMGJGU5PLBI7F4LZIEGU44SQTTC` |
+| Registry | `examples/registry/registry.ts` | 3,822 B | `543317013642a235ae42aa3509e1b24ab440f595092546e04aa94ac0666e5913` | `CBZXHRN445EPNHS7C2BLOA75ECLN2EGVZPFH2A4XWIDSGKTFPABQQVTJ` |
 | Order | `examples/order/order.ts` | 4,418 B | `de76728e39a99fedea838b0be30713859547d2c99f4eb95e62647adc17194c6a` | `CD57WQ7E2S7OIQRQK6X34AQ23NXTJH4FYNQCDGRNOAQAZR5IY4DZQXKU` |
 | Vault | `examples/vault/vault.ts` | 3,240 B | `1f60f9bfcf8e6d4277e191ca13b5d48a23aa7e1a5270d62546bd0bf402d5dd70` | `CDWRK6AQTYYUGHE66ODJZL4WXJCSH6NXKE3NGSCUEVHFUWHRSMZS7EBK` |
-| Notes | `examples/notes/notes.ts` | 6,511 B | `fc78100172560161664c3b507a57b5fddbef89f2146241ec7df42a3881b40e25` | `CAHFWZ3GPK7IGRNF2LLZR7S4BO4IOSZ6C7A7M247RU2LSDFUQCGPGEDJ` |
+| Notes | `examples/notes/notes.ts` | 6,718 B | `5fe938eff01843182a83a6d1099b9e7083043c463b5be09cdcde90d72753087d` | `CCRLHUEU4NR4P5ZTH3LN7IPHBT66S63OTHZYKJQ5KJRIECB42L32VJPK` |
 | Board | `examples/board/board.ts` | 4,515 B | `13180ccf7ece79392014cabef6eaea471fc06caccc9a7b8ecbcfb358bb698448` | `CAZYXGLCYQ76FY5HZIK6IZPNA6M64IT2ENBZP5H56FBCWVDT2BLZU2LM` |
 
 The on-chain wasm hash matches the local sha256 for every row
@@ -156,7 +156,7 @@ The token example is a compact showcase, not a complete SEP-41 token: it has bal
 `transfer_from`/`burn`, and the metadata fields have no getters yet.
 
 An open escrow funded with 250,000 TSO (token above) is left for inspection:
-`CC3A6CT6QDUAMMZKJDKXTYONMIQXF7D4SG4YSKLXYNJ42GPSPON2IMLT` (alias `tso-escrow`, buyer `dev`,
+`CBYOX4XHUEDU5X2GZAZIHLY2LJBG7IMGJGU5PLBI7F4LZIEGU44SQTTC` (alias `tso-escrow`, buyer `dev`,
 seller `alice`, deadline one week after deployment, funded with the token above). The demo reads it
 by default. Earlier deployments in this README are kept as history; `tso-escrow-open`
 (`CCDHGCAQ…`) is the retired escrow from before the refund fix.
@@ -174,19 +174,32 @@ Transactions from the verified runs:
 - escrow release smoke with 700 units (`tso-escrow-release`): tx
   `41b923cf812b57688ac28dd6202f9a4ef934128bc483424188e96ce01ef1a4af`; registry redeployed as
   `tso-registry`: `register` → `has` true → `bump` 3 → 8 → `scoreOf` 8 → `count` 1
+- current `tso-escrow` funded (250,000 TSO): tx `ba23a1c9c888a2571fd92b0704b6f75f510203c32da26644010df94541f5079e`;
+  a zero-amount escrow is rejected in `fund` with `Error(Contract, #4)` (InvalidAmount)
+- current `tso-registry` (capacity 10): `register` tx
+  `b941c1ed3c1987a4c4e78a0955934c31274821a021f26980d55bb7794f3b80f7`, `bump` by 100 caps at 100,
+  `deactivate` tx `b7c8646683d9068865d990ef617da42671fbe50a5f72eb20a0704cd6672e4613` (has → false,
+  count → 0), re-`register` tx `397fecb4ef743c0c0d42e4d6115c2b9b099eb436c8f8672e5b3a29a0c7ebd8ef`
+  (has → true, count → 1, score 7)
+- current `tso-notes`: `add` tx `66b1f43e914e9bca2126955e30eb64afc720c32f6adb94001810c0c2373b0306`; `hasNote(0)`
+  → true with `pinnedCount` still 0 (pure view); `pin(0)` tx
+  `b02598c6f61486e7cacba30eaab0dd0b0f428e7a2ca449fa4e31cfd7a2007ce9` → `pinnedCount` 1; `pin(5)`
+  fails with `Error(Contract, #2)` (NotFound)
 
 The flows exercised on testnet: `mint` → `balance` → `transfer` (with `Error(Contract, #2)` on
 insufficient balance and `Error(Auth, InvalidAction)` without the owner's signature), `fund` →
 `release` (buyer) and `refund` on the escrow — before the deadline `refund` requires the seller's
-signature, from the deadline on it requires the buyer's, and a second `release`/`refund` returns
-`#3 AlreadyReleased` —, `register` → `has` → `bump` (while loop, struct field reads, `@temporary`
-write) →
+signature, from the deadline on it requires the buyer's, a second `release`/`refund` returns
+`#3 AlreadyReleased`, and `fund` rejects a non-positive amount with `#4 InvalidAmount` —,
+`register` → `has` → `bump` (while loop, struct field reads, `@temporary` write, cap at 100) →
+`deactivate` (`has` false, `total` 0) → `register` again reusing the slot →
 `scoreOf` → `count` on the registry, `addLine` → `pay` → `ship` on the order (`statusOf` returns
 `Created` → `Paid` → `Shipped`, `lineStatus` returns the enum stored in the map), and `deposit` →
 `withdraw` on the vault (which calls the token contract through its generated `TokenClient`:
 share and `tokenBalance` move 1000 → 600, and the token records the vault's own balance), and
-`add` → `noteAt` → `hasNote` → `setTag` → `tagAt` on the notes (Vec state and locals, strings,
-`for` loops with `break`/`continue`); a `pay` with an amount larger than the balance returns
+`add` → `noteAt` → `hasNote` (pure view) → `pin` (auth + Vec push on state, rejects unknown indexes
+with `#2 NotFound`) → `setTag` → `tagAt` on the notes (Vec state and locals, strings, `for` loops
+with `break`/`continue`); a `pay` with an amount larger than the balance returns
 `Error(Contract, #3)` — the `tryCall` boolean turning the token's error into `TransferFailed`
 instead of a trap), and `describe`/`apply` on the board take a `Command` `@union` value
 (`Pause` for the unit variant; `{"Rename":"alpha"}` and `{"Add":["G...","5"]}` for payload
@@ -297,9 +310,10 @@ Honest list of what a judge will not find in this repository:
 - **Generated Rust tests are structural smoke tests.** `tsoroban test` emits
   `constructor_registers_the_contract`, `constructor_stores_state` (asserting the storage entries
   the constructor wrote) and one `try_<fn>` smoke call per exported function, then runs them with
-  `cargo test` on the host (61 tests across the eight examples). They prove deployability,
-  constructor storage and typed-client wiring; behaviour is still covered by the compiler suite
-  (441 tests, golden Rust files) and the on-chain runs above.
+  `cargo test` on the host (62 tests across the eight examples). They prove deployability,
+  constructor storage and typed-client wiring; they do not assert business logic or auth outcomes
+  yet (behaviour is covered on testnet); the compiler suite
+  (460 tests, golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`

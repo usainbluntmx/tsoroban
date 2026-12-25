@@ -42,6 +42,10 @@ const STAMP_FILE = ".tsoroban-build.json";
 interface BuildStamp {
   version: string;
   rustHash: string;
+  /** Hashes of the generated cargo project files that also affect the wasm. */
+  cargoTomlHash: string;
+  cargoLockHash: string;
+  toolchainHash: string;
   wasmFile: string;
   wasmSize: number;
   wasmHash: string;
@@ -67,6 +71,9 @@ function readStamp(dir: string): BuildStamp | undefined {
     if (
       typeof parsed.version === "string" &&
       typeof parsed.rustHash === "string" &&
+      typeof parsed.cargoTomlHash === "string" &&
+      typeof parsed.cargoLockHash === "string" &&
+      typeof parsed.toolchainHash === "string" &&
       typeof parsed.wasmFile === "string" &&
       typeof parsed.wasmSize === "number" &&
       typeof parsed.wasmHash === "string"
@@ -107,12 +114,24 @@ export function buildContract(source: string, file: string, options: BuildOption
   }
 
   const rustHash = sha256(Buffer.from(rust, "utf8"));
+  const projectHashes = {
+    cargoTomlHash: sha256(Buffer.from(readFileSync(join(project.dir, "Cargo.toml")))),
+    cargoLockHash: sha256(Buffer.from(readFileSync(join(project.dir, "Cargo.lock")))),
+    toolchainHash: sha256(Buffer.from(readFileSync(join(project.dir, "rust-toolchain.toml")))),
+  };
 
-  // Fast path: the generated Rust is byte-identical to the last successful build and the wasm
-  // still matches the recorded hash, so `stellar contract build` would reproduce the same bytes.
+  // Fast path: the generated Rust and cargo project files are byte-identical to the last
+  // successful build and the wasm still matches the recorded hash.
   if (options.force !== true) {
     const stamp = readStamp(project.dir);
-    if (stamp && stamp.version === VERSION && stamp.rustHash === rustHash) {
+    if (
+      stamp &&
+      stamp.version === VERSION &&
+      stamp.rustHash === rustHash &&
+      stamp.cargoTomlHash === projectHashes.cargoTomlHash &&
+      stamp.cargoLockHash === projectHashes.cargoLockHash &&
+      stamp.toolchainHash === projectHashes.toolchainHash
+    ) {
       const cachedPath = join(project.dir, stamp.wasmFile);
       if (existsSync(cachedPath)) {
         const bytes = readFileSync(cachedPath);
@@ -171,6 +190,7 @@ export function buildContract(source: string, file: string, options: BuildOption
   const stamp: BuildStamp = {
     version: VERSION,
     rustHash,
+    ...projectHashes,
     wasmFile: relative(project.dir, finalPath),
     wasmSize,
     wasmHash,

@@ -42,7 +42,7 @@ ESCROW_ALIAS="tso-escrow-$SUFFIX"
 echo "== deploy token from examples/token/token.ts"
 TOKEN_ID=$(node dist/src/cli.js deploy examples/token/token.ts --out "$OUT" --network "$NETWORK" \
   --source "$BUYER_ALIAS" --alias "$TOKEN_ALIAS" \
-  -- --admin "$BUYER" --decimals 7 --name "Judge Token" --symbol JDG 2>/dev/null \
+  -- --admin "$BUYER" --decimals 7 --name "Judge Token" --symbol JDG \
   | sed -n 's/^contract: //p')
 echo "token:  $TOKEN_ID (alias $TOKEN_ALIAS)"
 
@@ -50,17 +50,17 @@ echo "== deploy escrow from examples/escrow/escrow.ts"
 DEADLINE=$(($(date +%s) + 3600))
 ESCROW_ID=$(node dist/src/cli.js deploy examples/escrow/escrow.ts --out "$OUT" --network "$NETWORK" \
   --source "$BUYER_ALIAS" --alias "$ESCROW_ALIAS" \
-  -- --buyer "$BUYER" --seller "$SELLER" --token "$TOKEN_ID" --amount "$DEMO_AMOUNT" --deadline "$DEADLINE" 2>/dev/null \
+  -- --buyer "$BUYER" --seller "$SELLER" --token "$TOKEN_ID" --amount "$DEMO_AMOUNT" --deadline "$DEADLINE" \
   | sed -n 's/^contract: //p')
 echo "escrow: $ESCROW_ID (alias $ESCROW_ALIAS)"
 
 echo "== mint and fund"
 stellar contract invoke --id "$TOKEN_ALIAS" --network "$NETWORK" --source "$BUYER_ALIAS" --send=yes \
-  -- mint --to "$BUYER" --amount "$FUND_AMOUNT" >/dev/null 2>&1
+  -- mint --to "$BUYER" --amount "$FUND_AMOUNT" >/dev/null
 stellar contract invoke --id "$ESCROW_ALIAS" --network "$NETWORK" --source "$BUYER_ALIAS" --send=yes \
-  -- fund >/dev/null 2>&1
+  -- fund >/dev/null
 
 echo "== run the typed-client demo (releases the escrow)"
 echo ""
 TOKEN_ID="$TOKEN_ID" ESCROW_ID="$ESCROW_ID" DEMO_SOURCE="$BUYER_ALIAS" DEMO_SELLER="$SELLER" \
-  node demo/dist/index.js 2>/dev/null
+  node demo/dist/index.js

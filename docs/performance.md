@@ -27,7 +27,8 @@ Reproduce: `time node dist/src/cli.js --version`.
 `tsoroban build` (and `deploy`) records a stamp (`.tsoroban-build.json` in the project directory)
 with the version, sha256 of the emitted Rust, and the wasm size/hash. When the emitted Rust is
 byte-identical and the wasm still matches the recorded hash, `stellar contract build` is skipped.
-`--force` rebuilds unconditionally.
+`--force` rebuilds unconditionally. The stamp also records the hashes of `Cargo.toml`, `Cargo.lock` and
+`rust-toolchain.toml`, so a hand-edited profile or toolchain invalidates it.
 
 | Case | Wall time |
 |---|---|
@@ -49,8 +50,8 @@ and docs an agent needs.
 
 | `npm pack --dry-run` | Before | After |
 |---|---|---|
-| packed size | 176.9 kB | 145.5 kB |
-| unpacked size | 936.3 kB | 698.5 kB |
+| packed size | 176.9 kB | 151.6 kB |
+| unpacked size | 936.3 kB | 719.3 kB |
 | files | 107 | 69 |
 
 All three bins (`tsoroban`, `tsoroban-mcp`, `tsoroban-lsp`) live under `dist/src` and the packed
@@ -58,8 +59,8 @@ tarball was installed and exercised in a clean directory.
 
 ## CI
 
-- The `test` job runs 441 tests in ~15 s.
-- The `examples` job builds all eight crates, compiles them with `-D warnings`, and runs the 61
+- The `test` job runs 460 tests in ~15 s.
+- The `examples` job builds all eight crates, compiles them with `-D warnings`, and runs the 62
   generated Rust tests in ~2 minutes from a cold cargo cache (soroban-sdk compile dominates).
 - Workflow concurrency cancels superseded runs on the same ref.
 

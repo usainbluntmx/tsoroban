@@ -39,7 +39,8 @@ export interface ReleasedEvent {
 export const ContractError = {
   1 : { message: "AlreadyFunded" },
   2 : { message: "NotFunded" },
-  3 : { message: "AlreadyReleased" }
+  3 : { message: "AlreadyReleased" },
+  4 : { message: "InvalidAmount" }
 }
     export type ContractEvent = FundedEvent | RefundedEvent | ReleasedEvent;
 export type ContractError = { message: string };

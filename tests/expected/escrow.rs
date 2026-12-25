@@ -18,6 +18,7 @@ pub enum ContractError {
     AlreadyFunded = 1,
     NotFunded = 2,
     AlreadyReleased = 3,
+    InvalidAmount = 4,
 }
 
 #[contracttype]
@@ -63,89 +64,114 @@ pub struct Escrow;
 #[contractimpl]
 impl Escrow {
     pub fn __constructor(env: Env, buyer: Address, seller: Address, token: Address, amount: i128, deadline: u64) {
-        // L40
-        env.storage().instance().set(&DataKey::Buyer, &buyer);
-        // L41
-        env.storage().instance().set(&DataKey::Seller, &seller);
         // L42
-        env.storage().instance().set(&DataKey::Token, &token);
+        env.storage().instance().set(&DataKey::Buyer, &buyer);
         // L43
-        env.storage().instance().set(&DataKey::Amount, &amount);
+        env.storage().instance().set(&DataKey::Seller, &seller);
         // L44
-        env.storage().instance().set(&DataKey::Deadline, &deadline);
+        env.storage().instance().set(&DataKey::Token, &token);
         // L45
-        env.storage().instance().set(&DataKey::Funded, &false);
+        env.storage().instance().set(&DataKey::Amount, &amount);
         // L46
+        env.storage().instance().set(&DataKey::Deadline, &deadline);
+        // L47
+        env.storage().instance().set(&DataKey::Funded, &false);
+        // L48
         env.storage().instance().set(&DataKey::Released, &false);
     }
 
     pub fn fund(env: Env) -> Result<(), ContractError> {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L50
+        // L52
         if env.storage().instance().get::<DataKey, bool>(&DataKey::Funded).unwrap_or(false) {
-            // L50
+            // L52
             return Err(ContractError::AlreadyFunded);
         }
-        // L51
-        env.storage().instance().get::<DataKey, Address>(&DataKey::Buyer).unwrap().require_auth();
-        // L52
-        TokenClient::new(&env, &env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap()).transfer(&env.storage().instance().get::<DataKey, Address>(&DataKey::Buyer).unwrap(), &env.current_contract_address(), &env.storage().instance().get::<DataKey, i128>(&DataKey::Amount).unwrap_or(0));
-        // L53
-        env.storage().instance().set(&DataKey::Funded, &true);
         // L54
-        Funded { buyer: env.storage().instance().get::<DataKey, Address>(&DataKey::Buyer).unwrap(), amount: env.storage().instance().get::<DataKey, i128>(&DataKey::Amount).unwrap_or(0) }.publish(&env);
+        let buyer: Address = env.storage().instance().get::<DataKey, Address>(&DataKey::Buyer).unwrap();
+        // L55
+        let token: Address = env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap();
+        // L56
+        let amount: i128 = env.storage().instance().get::<DataKey, i128>(&DataKey::Amount).unwrap_or(0);
+        // L57
+        if amount <= 0 {
+            // L57
+            return Err(ContractError::InvalidAmount);
+        }
+        // L58
+        buyer.require_auth();
+        // L59
+        TokenClient::new(&env, &token).transfer(&buyer, &env.current_contract_address(), &amount);
+        // L60
+        env.storage().instance().set(&DataKey::Funded, &true);
+        // L61
+        Funded { buyer: buyer, amount: amount }.publish(&env);
         Ok(())
     }
 
     pub fn release(env: Env) -> Result<(), ContractError> {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L58
+        // L65
         env.storage().instance().get::<DataKey, Address>(&DataKey::Buyer).unwrap().require_auth();
-        // L59
+        // L66
         if !env.storage().instance().get::<DataKey, bool>(&DataKey::Funded).unwrap_or(false) {
-            // L59
+            // L66
             return Err(ContractError::NotFunded);
         }
-        // L60
+        // L67
         if env.storage().instance().get::<DataKey, bool>(&DataKey::Released).unwrap_or(false) {
-            // L60
+            // L67
             return Err(ContractError::AlreadyReleased);
         }
-        // L61
+        // L68
+        let seller: Address = env.storage().instance().get::<DataKey, Address>(&DataKey::Seller).unwrap();
+        // L69
+        let token: Address = env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap();
+        // L70
+        let amount: i128 = env.storage().instance().get::<DataKey, i128>(&DataKey::Amount).unwrap_or(0);
+        // L71
         env.storage().instance().set(&DataKey::Released, &true);
-        // L62
-        TokenClient::new(&env, &env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap()).transfer(&env.current_contract_address(), &env.storage().instance().get::<DataKey, Address>(&DataKey::Seller).unwrap(), &env.storage().instance().get::<DataKey, i128>(&DataKey::Amount).unwrap_or(0));
-        // L63
-        Released { to: env.storage().instance().get::<DataKey, Address>(&DataKey::Seller).unwrap(), amount: env.storage().instance().get::<DataKey, i128>(&DataKey::Amount).unwrap_or(0) }.publish(&env);
+        // L72
+        TokenClient::new(&env, &token).transfer(&env.current_contract_address(), &seller, &amount);
+        // L73
+        Released { to: seller, amount: amount }.publish(&env);
         Ok(())
     }
 
     pub fn refund(env: Env) -> Result<(), ContractError> {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L67
+        // L77
         if !env.storage().instance().get::<DataKey, bool>(&DataKey::Funded).unwrap_or(false) {
-            // L67
+            // L77
             return Err(ContractError::NotFunded);
         }
-        // L68
+        // L78
         if env.storage().instance().get::<DataKey, bool>(&DataKey::Released).unwrap_or(false) {
-            // L68
+            // L78
             return Err(ContractError::AlreadyReleased);
         }
-        // L71
+        // L79
+        let buyer: Address = env.storage().instance().get::<DataKey, Address>(&DataKey::Buyer).unwrap();
+        // L80
+        let seller: Address = env.storage().instance().get::<DataKey, Address>(&DataKey::Seller).unwrap();
+        // L81
+        let token: Address = env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap();
+        // L82
+        let amount: i128 = env.storage().instance().get::<DataKey, i128>(&DataKey::Amount).unwrap_or(0);
+        // L85
         if env.ledger().timestamp() < env.storage().instance().get::<DataKey, u64>(&DataKey::Deadline).unwrap_or(0) {
-            // L72
-            env.storage().instance().get::<DataKey, Address>(&DataKey::Seller).unwrap().require_auth();
+            // L86
+            seller.require_auth();
         } else {
-            // L74
-            env.storage().instance().get::<DataKey, Address>(&DataKey::Buyer).unwrap().require_auth();
+            // L88
+            buyer.require_auth();
         }
-        // L76
+        // L90
         env.storage().instance().set(&DataKey::Released, &true);
-        // L77
-        TokenClient::new(&env, &env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap()).transfer(&env.current_contract_address(), &env.storage().instance().get::<DataKey, Address>(&DataKey::Buyer).unwrap(), &env.storage().instance().get::<DataKey, i128>(&DataKey::Amount).unwrap_or(0));
-        // L78
-        Refunded { to: env.storage().instance().get::<DataKey, Address>(&DataKey::Buyer).unwrap(), amount: env.storage().instance().get::<DataKey, i128>(&DataKey::Amount).unwrap_or(0) }.publish(&env);
+        // L91
+        TokenClient::new(&env, &token).transfer(&env.current_contract_address(), &buyer, &amount);
+        // L92
+        Refunded { to: buyer, amount: amount }.publish(&env);
         Ok(())
     }
 }

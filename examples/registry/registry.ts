@@ -42,7 +42,9 @@ export class Registry {
 
   register(owner: Address, score: u32): void {
     owner.requireAuth();
-    if (this.profiles.has(owner)) {
+    const fallback: Profile = { owner: owner, score: 0, active: false };
+    const existing: Profile = this.profiles.get(owner) ?? fallback;
+    if (existing.active) {
       throw Error.NameTaken;
     }
     if (this.total >= this.capacity) {
@@ -72,8 +74,6 @@ export class Registry {
     }
     if (next > 100) {
       next = 100;
-    } else if (next == 100) {
-      next = 99;
     }
     this.profiles.set(owner, { owner: current.owner, score: next, active: true });
     this.lastScore = next;
@@ -82,6 +82,8 @@ export class Registry {
     return this.draft;
   }
 
+  // Marks the profile inactive, frees one slot of `capacity` and lets the owner register
+  // again later (register reactivates the entry). `total` always counts active profiles.
   deactivate(owner: Address): void {
     owner.requireAuth();
     const fallback: Profile = { owner: owner, score: 0, active: false };
@@ -107,7 +109,9 @@ export class Registry {
   }
 
   has(owner: Address): bool {
-    return this.profiles.has(owner);
+    const fallback: Profile = { owner: owner, score: 0, active: false };
+    const current: Profile = this.profiles.get(owner) ?? fallback;
+    return current.active;
   }
 
   count(): u32 {

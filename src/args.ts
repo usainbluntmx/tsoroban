@@ -47,7 +47,12 @@ const VALUE_FLAGS = new Set([
   "config-dir",
   "template",
 ]);
-const NETWORKS = new Set(["testnet", "mainnet", "futurenet", "localnet"]);
+export const NETWORKS: readonly string[] = ["testnet", "mainnet", "futurenet", "localnet"];
+const NETWORK_SET = new Set(NETWORKS);
+
+export function isValidNetwork(value: string): boolean {
+  return NETWORK_SET.has(value);
+}
 
 function isCommand(value: string): value is Command {
   return (COMMANDS as readonly string[]).includes(value);
@@ -188,7 +193,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   const network = flags["network"];
-  if (typeof network === "string" && !NETWORKS.has(network)) {
+  if (typeof network === "string" && !isValidNetwork(network)) {
     throw new UsageError(
       `unknown network '${network}' (expected testnet, mainnet, futurenet or localnet)`,
     );

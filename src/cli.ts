@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
-import { parseArgs, UsageError } from "./args.js";
+import { isValidNetwork, NETWORKS, parseArgs, UsageError } from "./args.js";
 import { explainDiagnostic, listDiagnosticCodes } from "./compiler/explain.js";
 import { initProject, type TemplateName } from "./compiler/init.js";
 import { formatDiagnostic, hasErrors } from "./diagnostics.js";
@@ -102,6 +102,12 @@ export async function runDeploy(
   const network = flags["network"];
   if (typeof network !== "string") {
     console.error("tsoroban: 'deploy' needs --network <testnet|mainnet|futurenet|localnet>");
+    return 2;
+  }
+  if (!isValidNetwork(network)) {
+    console.error(
+      `tsoroban: unknown network '${network}' (expected ${NETWORKS.join(", ")})`,
+    );
     return 2;
   }
   const source = flags["source"];

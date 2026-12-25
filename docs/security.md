@@ -85,7 +85,7 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (441 tests, no network) |
+| Subset + typing diagnostics | `npm test` (460 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
@@ -99,10 +99,12 @@ and what a reviewer still has to check. Read this before deploying, especially o
 - tsoroban is **not formally verified**; the compiler itself is the trusted component. Bugs in the
   emitter would be bugs in the deployed contract, so audit the generated Rust (it is small: 1–6
   KB of wasm, one file of Rust per contract) before mainnet use.
-- The compiler rejects TypeScript files with syntax errors (`TSB025`), Rust keywords or
-  colliding generated names (`TSB026`) and invalid `Symbol` literals (`TSB027`), and it never
-  silently drops a statement (`switch` case blocks are unwrapped; bare blocks are `TSB001`).
-  Structs derive `Clone, Debug, Eq, PartialEq` so they can live in unions and events.
+- The compiler rejects TypeScript files with syntax errors (`TSB025`), Rust keywords, names
+  starting with `__` (the compiler's temporary names) or colliding generated names (`TSB026`),
+  integer literals outside the target range with the unary sign applied (`TSB003`; `i64::MIN`
+  and `i128::MIN` are accepted), and invalid `Symbol` literals (`TSB027`), and it never silently
+  drops a statement (`switch` case blocks are unwrapped; bare blocks are `TSB001`). Structs
+  derive `Clone, Debug, Eq, PartialEq` so they can live in unions and events.
 - The generated Rust carries three documented crate-level `allow`s that exist only because
   TypeScript identifiers and locals do not follow Rust naming/lint conventions:
   `non_snake_case`, `unused_assignments` and `unused_variables`; nothing else is suppressed, and

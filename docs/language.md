@@ -45,7 +45,7 @@ export class Token {
 
 | Type | Notes |
 |---|---|
-| `u32`, `u64`, `i64`, `i128` | Integers only. `u32` uses plain literals (`42`); the wider types use bigint literals (`42n`). Floats are rejected. |
+| `u32`, `u64`, `i64`, `i128` | Integers only. `u32` uses plain literals (`42`); the wider types use bigint literals (`42n`). Floats are rejected. Literals are range-checked with any unary `-` applied, so `i64::MIN` (`-9223372036854775808n`) and `i128::MIN` are valid while out-of-range literals are `TSB003`; unsigned types reject negative literals. |
 | `bool` | `true` / `false` |
 | `Address` | Accounts (`G...`) and contracts (`C...`). `addr.requireAuth()` is the only auth primitive. |
 | `string`, `Symbol` | Soroban `String` and `Symbol`. String literals (`"text"`) become `String::from_str`; the same literal in a `Symbol` position becomes `Symbol::new`. |
@@ -443,7 +443,7 @@ Format: `file:line:col TSB### message`.
 | TSB023 | `Result` problem (`Result<T>` outside a local produced by `tryCall`, malformed `Result`/`InvokeError` use, non-`tryCall` initializer, `Result`/`InvokeError` stored in data) |
 | TSB024 | `unwrapCall` problem (wrong arity, first argument not a `Result<T>`, second argument not `Error.Variant`) |
 | TSB025 | TypeScript syntax error (`TS1005`, `TS1128`, ...) — the file is not valid TypeScript |
-| TSB026 | Reserved or conflicting name (not a Rust identifier, a Rust keyword, `env`/`DataKey`/`ContractError`/`Env`, or a generated `<Client>Client` struct) |
+| TSB026 | Reserved or conflicting name (not a Rust identifier, a Rust keyword, a name starting with `__` such as the compiler's `__k`/`__o`/`__v` temporaries, `env`/`DataKey`/`ContractError`/`Env`, or a generated `<Client>Client` struct) |
 | TSB027 | Invalid `Symbol` literal (not 1-32 characters from `a-z`, `A-Z`, `0-9`, `_`) |
 | TSB100 | Warning: missing or conditional `requireAuth()` (state write, `tokenTransfer`, or external call without it) |
 
@@ -451,14 +451,17 @@ Format: `file:line:col TSB### message`.
 
 - `examples/counter/counter.ts` — `@instance` state, one `increment`.
 - `examples/token/token.ts` — `@persistent` balances `Map`, an `@error` enum, `emit`, `requireAuth`.
-- `examples/escrow/escrow.ts` — `tokenTransfer` cross-contract call, deadline (`now()`), `refund`.
+- `examples/escrow/escrow.ts` — `tokenTransfer` cross-contract call, deadline (`now()`), `refund`
+  (seller before the deadline, buyer from the deadline on), `InvalidAmount` on a non-positive
+  amount, and instance fields read once into locals.
 - `examples/registry/registry.ts` — structs in a `Map` (field reads and literals), `Map.has`,
-  `while`, `else if`, `@temporary` state and events.
+  `deactivate`/re-`register`, score cap at 100, `while`, `else if`, `@temporary` state and events.
 - `examples/order/order.ts` — a user `enum Status` as state, struct field, event field and return
   type; `==`/`!=` on enums driving the state machine.
 - `examples/vault/vault.ts` — a `@client interface Token` compiled into `TokenClient`;
   `clientAt(Token, this.token)` handle used for `transfer` and `balance` calls.
 - `examples/notes/notes.ts` — string literals, `Vec<T>` state and locals (literals, `push`, `set`,
+  pure `hasNote` view, authenticated `pin`),
   `get ?? default`, `len`), `for` with `break` and `for...of` with `continue`, and typed `tryCall`
   results: `pay` switches over `Result<void>` and `InvokeError`, mapping the token's error `code`
   (#2 → `TransferFailed`, anything else → `BadAmount`) and `Abort` → `CallAborted`;

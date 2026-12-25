@@ -72,8 +72,6 @@ export class Notes {
 
   // Walks the notes with a for loop and stops at the requested index, then counts
   // the elements of a local Vec literal with a second loop that uses continue.
-  // @public: appends a marker to the pinned list as part of the demo, no funds involved.
-  @public
   hasNote(index: u32): bool {
     const notes: Vec<Note> = this.notes;
     let found: bool = false;
@@ -86,7 +84,6 @@ export class Notes {
     if (!found) {
       return false;
     }
-    this.pinned.push(index);
     const marks: Vec<u32> = [1, 2, 3];
     let total: u32 = 0;
     for (const mark of marks) {
@@ -96,6 +93,16 @@ export class Notes {
       total = total + mark;
     }
     return total == 4;
+  }
+
+  // Pinning writes state (a persistent Vec), so it is authenticated like add(); hasNote stays
+  // a pure view. Only an existing note index can be pinned.
+  pin(index: u32): void {
+    this.author.requireAuth();
+    if (index >= this.notes.len()) {
+      throw Error.NotFound;
+    }
+    this.pinned.push(index);
   }
 
   noteAt(index: u32): string {

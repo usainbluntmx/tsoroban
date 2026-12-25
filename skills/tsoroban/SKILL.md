@@ -154,7 +154,7 @@ export class Vault {
   selector, non-exhaustive, misordered default, wrong labels/payload bindings) · `TSB023` `Result`
   misuse (outside a `tryCall` local, malformed, stored in data) · `TSB024` `unwrapCall` misuse
 - `TSB025` TypeScript syntax error · `TSB026` reserved/conflicting name (Rust keyword, `env`,
-  `DataKey`, `ContractError`, rule: not a Rust identifier) · `TSB027` invalid `Symbol` literal
+  `DataKey`, `ContractError`, names starting with `__`, not a Rust identifier) · `TSB027` invalid `Symbol` literal
   (1-32 chars, `a-zA-Z0-9_` only)
 - `TSB100` warning: state-writing method with an Address never calls `requireAuth()`
 

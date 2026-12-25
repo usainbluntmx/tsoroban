@@ -37,7 +37,9 @@ export class Vault {
     return current + amount;
   }
 
-  // Custodial vault: only the owner can withdraw, to any destination.
+  // Custodial payout: the owner signs a withdrawal for `to`, which burns `to`'s shares and
+  // sends the matching underlying tokens to `to`. The owner cannot redirect a depositor's
+  // shares to a different address; a depositor's balance can only leave to the depositor.
   withdraw(to: Address, amount: i128): i128 {
     this.owner.requireAuth();
     if (amount <= 0n) {
