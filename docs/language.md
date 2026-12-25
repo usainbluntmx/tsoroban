@@ -47,10 +47,45 @@ export class Token {
 | `u32`, `u64`, `i64`, `i128` | Integers only. `u32` uses plain literals (`42`); the wider types use bigint literals (`42n`). Floats are rejected. |
 | `bool` | `true` / `false` |
 | `Address` | Accounts (`G...`) and contracts (`C...`). `addr.requireAuth()` is the only auth primitive. |
-| `string`, `Symbol` | Soroban `String` and `Symbol` |
+| `string`, `Symbol` | Soroban `String` and `Symbol`. String literals (`"text"`) become `String::from_str`; the same literal in a `Symbol` position becomes `Symbol::new`. |
 | `Map<K, V>` | Only as a `@persistent` state field. One ledger entry per key. `K` must be scalar. Methods: `get(k)` (must be unwrapped with `??`), `set(k, v)`, `has(k)`. |
+| `Vec<T>` | Soroban `Vec`: state field (any durability), local, parameter, return type, struct field, `Map` value. `T` is a value type (no `void`, no nested `Vec`, no `Map`, no client type). Literals: `[1, 2, 3]` where a `Vec<T>` is expected. Methods: `len()`, `isEmpty()`, `get(i)` (optional, unwrap with `??`), `push(x)` and `set(i, x)` (mutable local or state field). |
 | `enum` | Unit-only `#[contracttype]` enum (`enum Status { Created, Paid }`). No payload variants, no explicit values (the `@error` enum is separate). Values are `Status.Paid`; `==` and `!=` work. Usable as state, parameter, return, struct field, `Map` value and event field; not as a `Map` key. |
 | `interface` | `#[contracttype]` struct: fields may be scalar, struct, or `Address`. No recursion, no `Map`. Read fields with `value.field`; build values with a struct literal. |
+
+## Strings and Vec
+
+- String literals: `const label: string = "board";`, comparisons `this.label == "board"`, and
+  literals in `Symbol` positions (`emit(Event, { tag: "x" })`). Template literals and
+  concatenation are not supported.
+- `Vec<T>` literals: `const marks: Vec<u32> = [1, 2, 3];` (the expected type must be known; `[]`
+  gives an empty Vec). A `Vec` state field reads as an empty Vec when unset.
+- `this.items.push(x)` / `this.items.set(i, x)` on a state Vec compile to a read-modify-write block
+  (read, mutate, `set` back, extend the TTL). On a local they compile to `push_back` / `set` and the
+  local is emitted as `mut`. `push`/`set` need a mutable local or a state field: const locals,
+  parameters and struct fields cannot be mutated (`TSB001`). `Vec.get(i)` returns an optional value
+  and must be unwrapped with `??` (`TSB011`).
+- Element/index argument types are checked (`TSB003`); other method names are `TSB009`. A `Vec` of
+  client types is `TSB019`; `Vec<void>`, `Vec<Vec<...>>`, `Vec<Map<...>>` and `Vec` with the wrong
+  arity are `TSB007`.
+
+## Loops: for, break and continue
+
+```ts
+for (let i: u32 = 0; i < values.len(); i = i + 1) {
+  if ((values.get(i) ?? 0) == 0) continue;
+  if (total > 100) break;
+  total = total + (values.get(i) ?? 0);
+}
+```
+
+- A `for` header needs an initializer (a typed `let`/`const` or an assignment), a `bool` condition
+  and an assignment update (`i = i + 1`; `i++` is not supported). The body must be a block.
+- `break` and `continue` work inside `for` and `while`; outside a loop they are `TSB020`. Labels are
+  not supported.
+- Emitted Rust: a `for` becomes a labelled `loop` with an early-exit `break`, a labelled block
+  around the body (so `continue` skips to the update) and the update at the end; `while` keeps
+  plain `break`/`continue`.
 
 ## Cross-contract clients
 
@@ -85,12 +120,23 @@ send(from: Address, amount: i128): i128 {
 - Emitted Rust: a `#[derive(Clone)] pub struct NameClient<'a> { env: &'a Env, address: Address }`
   with `new(env, &address)` and one method per interface function that builds
   `soroban_sdk::vec![env, arg.into_val(env), ...]` and calls
-  `env.invoke_contract(&self.address, &Symbol::new(env, "name"), args)`. Each handle declaration
+  `env.invoke_contract(&self.address, &Symbol::new(env, "name"), args)`, plus a `try_<name>` that
+  returns `bool` through `try_invoke_contract`. Each handle declaration
   emits `let token = TokenClient::new(&env, &(address));`.
-- **Errors trap.** `invoke_contract` panics if the callee returns an error or traps; the subset has
-  no `Result` type or `try_*` client methods yet, so a failed cross-contract call reverts the
-  invocation. The older `tokenTransfer(token, from, to, amount)` builtin still exists and is
-  equivalent to a `transfer` client call.
+- **Handling failures.** A plain client call uses `invoke_contract`, which panics if the callee
+  returns an error or traps. Wrap the call in `tryCall(...)` to get a `bool` instead:
+
+  ```ts
+  const ok: bool = tryCall(token.transfer(from, to, amount));
+  if (!ok) throw Error.TransferFailed;
+  ```
+
+  `tryCall` accepts exactly one client method call (`TSB021`) and emits the generated
+  `try_<method>` on the client, built on `try_invoke_contract::<T, soroban_sdk::Error>` and
+  returning `matches!(..., Ok(Ok(_)))`. The subset has no `Result` type, so `tryCall` reports
+  success/failure without the callee's error value. The older
+  `tokenTransfer(token, from, to, amount)` builtin still exists and is equivalent to a `transfer`
+  client call.
 
 ## Enums
 
@@ -175,6 +221,40 @@ returns still extend it. Persistent and temporary entries are extended only when
   `who.requireAuth()` itself. The compiler warns (`TSB100`) when a state-writing method that takes
   an `Address` never calls it.
 
+## Strings and Vec
+
+- String literals: `const label: string = "board";`, comparisons `this.label == "board"`, and
+  literals in `Symbol` positions (`emit(Event, { tag: "x" })`). Template literals and
+  concatenation are not supported.
+- `Vec<T>` literals: `const marks: Vec<u32> = [1, 2, 3];` (the expected type must be known; `[]`
+  gives an empty Vec). A `Vec` state field reads as an empty Vec when unset.
+- `this.items.push(x)` / `this.items.set(i, x)` on a state Vec compile to a read-modify-write block
+  (read, mutate, `set` back, extend the TTL). On a local they compile to `push_back` / `set` and the
+  local is emitted as `mut`. `push`/`set` need a mutable local or a state field: const locals,
+  parameters and struct fields cannot be mutated (`TSB001`). `Vec.get(i)` returns an optional value
+  and must be unwrapped with `??` (`TSB011`).
+- Element/index argument types are checked (`TSB003`); other method names are `TSB009`. A `Vec` of
+  client types is `TSB019`; `Vec<void>`, `Vec<Vec<...>>`, `Vec<Map<...>>` and `Vec` with the wrong
+  arity are `TSB007`.
+
+## Loops: for, break and continue
+
+```ts
+for (let i: u32 = 0; i < values.len(); i = i + 1) {
+  if ((values.get(i) ?? 0) == 0) continue;
+  if (total > 100) break;
+  total = total + (values.get(i) ?? 0);
+}
+```
+
+- A `for` header needs an initializer (a typed `let`/`const` or an assignment), a `bool` condition
+  and an assignment update (`i = i + 1`; `i++` is not supported). The body must be a block.
+- `break` and `continue` work inside `for` and `while`; outside a loop they are `TSB020`. Labels are
+  not supported.
+- Emitted Rust: a `for` becomes a labelled `loop` with an early-exit `break`, a labelled block
+  around the body (so `continue` skips to the update) and the update at the end; `while` keeps
+  plain `break`/`continue`.
+
 ## Cross-contract clients
 
 ```ts
@@ -208,12 +288,23 @@ send(from: Address, amount: i128): i128 {
 - Emitted Rust: a `#[derive(Clone)] pub struct NameClient<'a> { env: &'a Env, address: Address }`
   with `new(env, &address)` and one method per interface function that builds
   `soroban_sdk::vec![env, arg.into_val(env), ...]` and calls
-  `env.invoke_contract(&self.address, &Symbol::new(env, "name"), args)`. Each handle declaration
+  `env.invoke_contract(&self.address, &Symbol::new(env, "name"), args)`, plus a `try_<name>` that
+  returns `bool` through `try_invoke_contract`. Each handle declaration
   emits `let token = TokenClient::new(&env, &(address));`.
-- **Errors trap.** `invoke_contract` panics if the callee returns an error or traps; the subset has
-  no `Result` type or `try_*` client methods yet, so a failed cross-contract call reverts the
-  invocation. The older `tokenTransfer(token, from, to, amount)` builtin still exists and is
-  equivalent to a `transfer` client call.
+- **Handling failures.** A plain client call uses `invoke_contract`, which panics if the callee
+  returns an error or traps. Wrap the call in `tryCall(...)` to get a `bool` instead:
+
+  ```ts
+  const ok: bool = tryCall(token.transfer(from, to, amount));
+  if (!ok) throw Error.TransferFailed;
+  ```
+
+  `tryCall` accepts exactly one client method call (`TSB021`) and emits the generated
+  `try_<method>` on the client, built on `try_invoke_contract::<T, soroban_sdk::Error>` and
+  returning `matches!(..., Ok(Ok(_)))`. The subset has no `Result` type, so `tryCall` reports
+  success/failure without the callee's error value. The older
+  `tokenTransfer(token, from, to, amount)` builtin still exists and is equivalent to a `transfer`
+  client call.
 
 ## Enums
 
@@ -271,17 +362,19 @@ me(owner: Address): u32 {
 ## Statements
 
 Supported: `const`/`let` with a type annotation, assignments to state fields or locals, `if`/`else`
-(including `else if`), `while`, `return`, `throw`, and expression statements (calls). Not supported:
+(including `else if`), `while`, `for (init; test; update)`, `break`, `continue`, `return`, `throw`,
+and expression statements (calls). Not supported:
 `for`, `try`/`catch`, `switch`, `do`, `async`, closures, classes, `new`, template literals, spread,
 `?.`, ternaries. Object literals are allowed only as `emit(...)` payloads or as struct literals
 with a known struct type.
 
 ## Expressions
 
-Allowed: integer and boolean literals, identifiers, `this.<field>`, struct field reads
+Allowed: integer, boolean and string literals, array literals `[1, 2]` in `Vec<T>` positions, identifiers, `this.<field>`, struct field reads
 `value.<field>`, enum variant references `Status.Paid`, `clientAt(Client, address)` in a client
-handle declaration, client method calls `handle.method(...)`, struct literals with a known type,
-calls to the builtins below,
+handle declaration, client method calls `handle.method(...)`, `tryCall(handle.method(...))`,
+`v.len()`, `v.isEmpty()`, `v.get(i)`, `v.push(x)`, `v.set(i, x)`, struct literals with a known
+type, calls to the builtins below,
 `this.<map>.<get|set|has>`, `addr.requireAuth()`, arithmetic `+ - * / %`, comparisons
 `< <= > >= === !== == !=`, logical `&& ||`, unary `! -`, and `??` on `Map.get` results.
 
@@ -331,7 +424,7 @@ Format: `file:line:col TSB### message`.
 | TSB004 | Missing type annotation (parameter, method return, local) |
 | TSB005 | Identifier longer than 30 characters |
 | TSB006 | `throw` problem (unknown variant, missing `@error` enum, enum not named `Error`) |
-| TSB007 | `Map` misuse (wrong durability, non-scalar key, arity, Map in a parameter/struct/event) |
+| TSB007 | `Map`/`Vec` misuse (wrong durability, non-scalar key, arity, invalid element/value type, collections in a parameter/struct/event where not allowed) |
 | TSB008 | `requireAuth()` on a non-`Address` |
 | TSB009 | Unsupported statement/expression/method call, field access on a non-struct, or an object literal with no known struct type |
 | TSB010 | Missing or duplicate `@contract` class |
@@ -343,7 +436,9 @@ Format: `file:line:col TSB### message`.
 | TSB016 | Invalid `@error` value (missing, zero, duplicate, non-integer) |
 | TSB017 | Struct literal problem (missing field, unknown field, duplicate field) |
 | TSB018 | User enum problem (empty enum, or a variant written with a value) |
-| TSB019 | Cross-contract client problem (client type outside a handle, handle without `clientAt`, reassigned handle, empty client interface) |
+| TSB019 | Cross-contract client problem (client type outside a handle, handle without `clientAt`, reassigned handle, empty client interface, client in a `Vec` or struct) |
+| TSB020 | Loop control problem (`break`/`continue` outside a loop) |
+| TSB021 | `tryCall` misuse (not a single client method call on a handle) |
 | TSB100 | Warning: state-writing method with an `Address` parameter never calls `requireAuth()` |
 
 ## Examples
@@ -357,6 +452,9 @@ Format: `file:line:col TSB### message`.
   type; `==`/`!=` on enums driving the state machine.
 - `examples/vault/vault.ts` — a `@client interface Token` compiled into `TokenClient`;
   `clientAt(Token, this.token)` handle used for `transfer` and `balance` calls.
+- `examples/notes/notes.ts` — string literals, `Vec<T>` state and locals (literals, `push`, `set`,
+  `get ?? default`, `len`), `for` loops with `break`/`continue`, and `tryCall` around a token
+  transfer so a failed call becomes `Error.TransferFailed`.
 
 ## CLI
 

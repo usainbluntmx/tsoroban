@@ -37,6 +37,7 @@ describe("emit: golden files", () => {
     ["registry/registry.ts", "registry"],
     ["order/order.ts", "order"],
     ["vault/vault.ts", "vault"],
+    ["notes/notes.ts", "notes"],
   ] as const) {
     it(`matches tests/expected/${golden}.rs`, () => {
       assert.equal(emitExample(example), expected(golden));

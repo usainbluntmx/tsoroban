@@ -1,0 +1,142 @@
+// A notes board that exercises the newer parts of the subset:
+// string literals, Vec<T> (state, locals, literals and methods), for loops with
+// break/continue, and a cross-contract call wrapped in tryCall so a failed token
+// transfer becomes a contract error instead of a trap.
+
+@client
+export interface Token {
+  transfer(from: Address, to: Address, amount: i128): void;
+  balance(owner: Address): i128;
+}
+
+@error
+export enum Error {
+  TooMany = 1,
+  NotFound = 2,
+  TransferFailed = 3,
+}
+
+enum Kind {
+  Text,
+  Link,
+}
+
+interface Note {
+  author: Address;
+  kind: Kind;
+  body: string;
+}
+
+@event
+export interface Added {
+  author: Address;
+  index: u32;
+}
+
+@contract
+export class Notes {
+  @instance author: Address;
+  @instance label: string;
+  @instance token: Address;
+  @persistent notes: Vec<Note>;
+  @persistent tags: Vec<string>;
+  @persistent pinned: Vec<u32>;
+
+  @constructor
+  init(author: Address, label: string, token: Address): void {
+    this.author = author;
+    this.label = label;
+    this.token = token;
+  }
+
+  add(author: Address, body: string, kind: Kind): u32 {
+    author.requireAuth();
+    if (this.notes.len() >= 10) {
+      throw Error.TooMany;
+    }
+    const note: Note = { author: author, kind: kind, body: body };
+    this.notes.push(note);
+    this.tags.push(body);
+    emit(Added, { author: author, index: this.notes.len() - 1 });
+    return this.notes.len();
+  }
+
+  labelOf(): string {
+    if (this.label == "notes") {
+      return "notes";
+    }
+    return this.label;
+  }
+
+  // Walks the notes with a for loop and stops at the requested index, then counts
+  // the elements of a local Vec literal with a second loop that uses continue.
+  hasNote(index: u32): bool {
+    const notes: Vec<Note> = this.notes;
+    let found: bool = false;
+    for (let i: u32 = 0; i < notes.len(); i = i + 1) {
+      if (i == index) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      return false;
+    }
+    this.pinned.push(index);
+    const marks: Vec<u32> = [1, 2, 3];
+    let hits: u32 = 0;
+    for (let k: u32 = 0; k < marks.len(); k = k + 1) {
+      if ((marks.get(k) ?? 0) == 2) {
+        hits = hits + 1;
+        continue;
+      }
+      hits = hits + 1;
+    }
+    return hits == 3;
+  }
+
+  noteAt(index: u32): string {
+    const fallback: Note = { author: this.author, kind: Kind.Text, body: "" };
+    const notes: Vec<Note> = this.notes;
+    const note: Note = notes.get(index) ?? fallback;
+    return note.body;
+  }
+
+  setTag(index: u32, tag: string): void {
+    this.author.requireAuth();
+    if (index >= this.tags.len()) {
+      throw Error.NotFound;
+    }
+    this.tags.set(index, tag);
+  }
+
+  tagAt(index: u32): string {
+    const tags: Vec<string> = this.tags;
+    return tags.get(index) ?? "";
+  }
+
+  noteCount(): u32 {
+    return this.notes.len();
+  }
+
+  pinnedCount(): u32 {
+    return this.pinned.len();
+  }
+
+  // tryCall returns false when the token call fails instead of trapping; the contract
+  // then throws its own error and the whole invocation reverts cleanly.
+  pay(from: Address, to: Address, amount: i128): bool {
+    from.requireAuth();
+    const token: Token = clientAt(Token, this.token);
+    const ok: bool = tryCall(token.transfer(from, to, amount));
+    if (!ok) {
+      throw Error.TransferFailed;
+    }
+    return true;
+  }
+
+  balanceOf(owner: Address): i128 {
+    const token: Token = clientAt(Token, this.token);
+    return token.balance(owner);
+  }
+}

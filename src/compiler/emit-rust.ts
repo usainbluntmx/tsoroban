@@ -31,6 +31,8 @@ class Emitter {
   private currentFn: IRFunction | undefined;
   private uses: UseTracker | undefined;
   private clientHandles = new Set<string>();
+  private loopStack: ({ kind: "while" } | { kind: "for"; label: string; stepLabel: string })[] = [];
+  private loopCounter = 0;
 
   constructor(private readonly ir: ContractIR) {}
 
@@ -99,6 +101,7 @@ class Emitter {
     const types = new Set<string>();
     const visit = (type: TypeRef | undefined): void => {
       if (!type) return;
+      if (type.name === "Vec") types.add("Vec");
       const name = rustType(type);
       if (["Address", "String", "Symbol"].includes(name)) types.add(name);
       for (const arg of type.args) visit(arg);
@@ -121,7 +124,23 @@ class Emitter {
         visit(method.returnType);
       }
     }
-    for (const typeName of ["Address", "String", "Symbol"]) {
+    const walkLocals = (stmts: Stmt[]): void => {
+      for (const stmt of stmts) {
+        if (stmt.kind === "var") {
+          visit(stmt.type);
+        } else if (stmt.kind === "if") {
+          walkLocals(stmt.then);
+          if (stmt.else) walkLocals(stmt.else);
+        } else if (stmt.kind === "while") {
+          walkLocals(stmt.body);
+        } else if (stmt.kind === "for") {
+          if (stmt.init && stmt.init.kind === "var") visit(stmt.init.type);
+          walkLocals(stmt.body);
+        }
+      }
+    };
+    for (const fn of this.ir.functions) walkLocals(fn.body);
+    for (const typeName of ["Address", "String", "Symbol", "Vec"]) {
       if (types.has(typeName)) items.add(typeName);
     }
     return [...items].sort((a, b) => {
@@ -220,6 +239,14 @@ class Emitter {
           `        self.env.invoke_contract(&self.address, &Symbol::new(self.env, "${method.name}"), args)`,
         );
         this.push("    }");
+        this.push("");
+        const inner = method.returnType.name === "void" ? "()" : rustType(method.returnType);
+        this.push(`    pub fn try_${method.name}(${signature}) -> bool {`);
+        this.push(`        let args = soroban_sdk::vec![${args}];`);
+        this.push(
+          `        matches!(self.env.try_invoke_contract::<${inner}, soroban_sdk::Error>(&self.address, &Symbol::new(self.env, "${method.name}"), args), Ok(Ok(_)))`,
+        );
+        this.push("    }");
       }
       this.push("}");
       this.push("");
@@ -263,6 +290,8 @@ class Emitter {
   private emitFunction(fn: IRFunction): void {
     this.currentFn = fn;
     this.clientHandles = new Set<string>();
+    this.loopStack = [];
+    this.loopCounter = 0;
     this.uses = new UseTracker(this.collectTracked(fn), fn.body);
 
     const params = fn.params.map((param) => `${param.name}: ${rustType(param.type)}`);
@@ -307,6 +336,11 @@ class Emitter {
           if (stmt.else) walk(stmt.else);
         } else if (stmt.kind === "while") {
           walk(stmt.body);
+        } else if (stmt.kind === "for") {
+          if (stmt.init && stmt.init.kind === "var" && !isCopy(stmt.init.type)) {
+            tracked.set(stmt.init.name, stmt.init.type);
+          }
+          walk(stmt.body);
         }
       }
     };
@@ -336,6 +370,13 @@ class Emitter {
             if (exprTouches(stmt.test, isInstance)) return true;
             if (count(stmt.body)) return true;
             break;
+          case "for":
+            if (stmt.init && stmt.init.kind === "var" && exprTouches(stmt.init.init, isInstance)) {
+              return true;
+            }
+            if (exprTouches(stmt.test, isInstance)) return true;
+            if (count(stmt.body)) return true;
+            break;
           case "return":
             if (stmt.value && exprTouches(stmt.value, isInstance)) return true;
             break;
@@ -353,9 +394,9 @@ class Emitter {
 
   // ---------- statements ----------
 
-  private emitStmt(stmt: Stmt, indent: number): void {
+  private emitStmt(stmt: Stmt, indent: number, mark = true): void {
     const pad = " ".repeat(indent);
-    this.mark(stmt.line, pad);
+    if (mark) this.mark(stmt.line, pad);
     switch (stmt.kind) {
       case "var": {
         const client = this.ir.clients.find((candidate) => candidate.name === stmt.type.name);
@@ -405,8 +446,38 @@ class Emitter {
       }
       case "while": {
         this.push(`${pad}while ${this.emitExpr(stmt.test)} {`);
+        this.loopStack.push({ kind: "while" });
         for (const inner of stmt.body) this.emitStmt(inner, indent + 4);
+        this.loopStack.pop();
         this.push(`${pad}}`);
+        return;
+      }
+      case "for": {
+        if (stmt.init) this.emitStmt(stmt.init, indent, false);
+        this.loopCounter += 1;
+        const label = `tsoroban_for_${this.loopCounter}`;
+        const stepLabel = `tsoroban_step_${this.loopCounter}`;
+        this.push(`${pad}'${label}: loop {`);
+        this.push(`${pad}    if !(${this.emitExpr(stmt.test)}) {`);
+        this.push(`${pad}        break '${label};`);
+        this.push(`${pad}    }`);
+        this.push(`${pad}    '${stepLabel}: {`);
+        this.loopStack.push({ kind: "for", label, stepLabel });
+        for (const inner of stmt.body) this.emitStmt(inner, indent + 8);
+        this.loopStack.pop();
+        this.push(`${pad}    }`);
+        if (stmt.update) this.emitStmt(stmt.update, indent + 4);
+        this.push(`${pad}}`);
+        return;
+      }
+      case "break": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        this.push(`${pad}${top && top.kind === "for" ? `break '${top.label};` : "break;"}`);
+        return;
+      }
+      case "continue": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        this.push(`${pad}${top && top.kind === "for" ? `break '${top.stepLabel};` : "continue;"}`);
         return;
       }
       case "return": {
@@ -472,6 +543,18 @@ class Emitter {
         }
         return `${this.emitExpr(expr.left)}.unwrap_or(${this.emitExpr(expr.right)})`;
       }
+      case "string": {
+        const text = escapeRustString(expr.value);
+        return expr.asSymbol
+          ? `soroban_sdk::Symbol::new(&env, "${text}")`
+          : `soroban_sdk::String::from_str(&env, "${text}")`;
+      }
+      case "array": {
+        const elements = expr.elements.map((element) => this.emitExpr(element));
+        return elements.length === 0
+          ? "soroban_sdk::vec![&env]"
+          : `soroban_sdk::vec![&env, ${elements.join(", ")}]`;
+      }
       case "unary": {
         if (expr.op === "!") return `(!${this.emitExpr(expr.operand)})`;
         const operand = expr.operand;
@@ -510,6 +593,25 @@ class Emitter {
     return `({ let __k = DataKey::${field.rustVariant}; let __o: Option<${valueType}> = env.storage().${storage}().get(&__k); if __o.is_some() { env.storage().${storage}().extend_ttl(&__k, ${PERSISTENT_THRESHOLD}, ${PERSISTENT_BUMP}); } __o.${unwrap} })`;
   }
 
+  private emitStateVecCall(field: IRStateField, method: string, args: Expr[]): string {
+    const storage = storagePath(field.durability);
+    const read = this.emitStateRead(field);
+    if (method === "push" || method === "set") {
+      const call =
+        method === "push"
+          ? `__v.push_back(${this.emitExpr(args[0] as Expr)});`
+          : `__v.set(${this.emitExpr(args[0] as Expr)}, ${this.emitExpr(args[1] as Expr)});`;
+      const ttl =
+        field.durability === "instance"
+          ? ""
+          : ` env.storage().${storage}().extend_ttl(&DataKey::${field.rustVariant}, ${PERSISTENT_THRESHOLD}, ${PERSISTENT_BUMP});`;
+      return `({ let mut __v = ${read}; ${call} env.storage().${storage}().set(&DataKey::${field.rustVariant}, &__v);${ttl} })`;
+    }
+    const rustMethod = method;
+    const callArgs = args.map((arg) => this.emitExpr(arg)).join(", ");
+    return `(${read}).${rustMethod}(${callArgs})`;
+  }
+
   private emitMapKey(field: IRStateField, keyExpr: Expr): string {
     return `DataKey::${field.rustVariant}(${this.emitExpr(keyExpr)})`;
   }
@@ -544,6 +646,13 @@ class Emitter {
           return "env.current_contract_address()";
         case "clientAt":
           throw new Error("clientAt is only emitted as a client handle declaration");
+        case "tryCall": {
+          const inner = expr.args[0] as Extract<Expr, { kind: "call" }>;
+          const innerCallee = inner.callee as Extract<Expr, { kind: "prop" }>;
+          const handle = innerCallee.object as Extract<Expr, { kind: "ident" }>;
+          const args = inner.args.map((arg) => `&${this.emitExpr(arg)}`).join(", ");
+          return `${handle.name}.try_${innerCallee.name}(${args})`;
+        }
         case "now":
           return "env.ledger().timestamp()";
         default:
@@ -558,6 +667,25 @@ class Emitter {
       }
       if (callee.name === "requireAuth") {
         return `${this.emitExpr(callee.object)}.require_auth()`;
+      }
+      if (["len", "isEmpty", "get", "push", "set"].includes(callee.name)) {
+        const receiver = callee.object;
+        const stateField =
+          receiver.kind === "prop" && receiver.object.kind === "this"
+            ? this.ir.state.find(
+                (candidate) => candidate.name === (receiver as Extract<Expr, { kind: "prop" }>).name,
+              )
+            : undefined;
+        if (stateField && stateField.type.name === "Vec") {
+          return this.emitStateVecCall(stateField, callee.name, expr.args);
+        }
+        // Map state fields keep their own get/set/has emission below.
+        if (!stateField || !stateField.isMap) {
+          const base = receiver.kind === "ident" ? receiver.name : this.emitExpr(receiver);
+          const method = callee.name === "push" ? "push_back" : callee.name;
+          const args = expr.args.map((arg) => this.emitExpr(arg)).join(", ");
+          return `(${base}).${method}(${args})`;
+        }
       }
       if (callee.object.kind === "prop" && callee.object.object.kind === "this") {
         const field = this.field(callee.object.name);
@@ -590,7 +718,36 @@ function storagePath(durability: Durability): string {
 function defaultFor(type: TypeRef): string {
   if (["u32", "u64", "i64", "i128"].includes(type.name)) return "unwrap_or(0)";
   if (type.name === "bool") return "unwrap_or(false)";
+  if (type.name === "Vec") return "unwrap_or(soroban_sdk::Vec::new(&env))";
   return "unwrap()";
+}
+
+function escapeRustString(value: string): string {
+  let out = "";
+  for (const char of value) {
+    switch (char) {
+      case "\\":
+        out += "\\\\";
+        break;
+      case '"':
+        out += '\\"';
+        break;
+      case "\n":
+        out += "\\n";
+        break;
+      case "\r":
+        out += "\\r";
+        break;
+      case "\t":
+        out += "\\t";
+        break;
+      default: {
+        const code = char.codePointAt(0) as number;
+        out += code < 0x20 ? `\\u{${code.toString(16)}}` : char;
+      }
+    }
+  }
+  return out;
 }
 
 function rustOp(op: string): string {
@@ -687,6 +844,11 @@ class UseTracker {
           this.countExpr(stmt.test);
           this.countStmts(stmt.body);
           break;
+        case "for":
+          if (stmt.init) this.countStmts([stmt.init]);
+          this.countExpr(stmt.test);
+          this.countStmts(stmt.body);
+          break;
         case "return":
           if (stmt.value) this.countExpr(stmt.value);
           break;
@@ -727,6 +889,46 @@ class UseTracker {
       case "object":
         for (const prop of expr.props) this.countExpr(prop.value);
         return;
+      case "array":
+        for (const element of expr.elements) this.countExpr(element);
+        return;
+      default:
+        return;
+    }
+  }
+
+  private scanExprMutations(expr: Expr): void {
+    switch (expr.kind) {
+      case "call": {
+        const callee = expr.callee;
+        if (
+          callee.kind === "prop" &&
+          callee.object.kind === "ident" &&
+          (callee.name === "push" || callee.name === "set")
+        ) {
+          this.reassigned.add(callee.object.name);
+        }
+        if (callee.kind === "prop") this.scanExprMutations(callee.object);
+        for (const arg of expr.args) this.scanExprMutations(arg);
+        return;
+      }
+      case "binary":
+        this.scanExprMutations(expr.left);
+        this.scanExprMutations(expr.right);
+        return;
+      case "nullish":
+        this.scanExprMutations(expr.left);
+        this.scanExprMutations(expr.right);
+        return;
+      case "unary":
+        this.scanExprMutations(expr.operand);
+        return;
+      case "object":
+        for (const prop of expr.props) this.scanExprMutations(prop.value);
+        return;
+      case "array":
+        for (const element of expr.elements) this.scanExprMutations(element);
+        return;
       default:
         return;
     }
@@ -737,13 +939,31 @@ class UseTracker {
       switch (stmt.kind) {
         case "assign":
           if (stmt.target.kind === "local") this.reassigned.add(stmt.target.name);
+          this.scanExprMutations(stmt.value);
+          break;
+        case "var":
+          this.scanExprMutations(stmt.init);
+          break;
+        case "expr":
+          this.scanExprMutations(stmt.expr);
           break;
         case "if":
+          this.scanExprMutations(stmt.test);
           this.findReassignments(stmt.then);
           if (stmt.else) this.findReassignments(stmt.else);
           break;
         case "while":
+          this.scanExprMutations(stmt.test);
           this.findReassignments(stmt.body);
+          break;
+        case "for":
+          if (stmt.init) this.findReassignments([stmt.init]);
+          if (stmt.update) this.findReassignments([stmt.update]);
+          this.scanExprMutations(stmt.test);
+          this.findReassignments(stmt.body);
+          break;
+        case "return":
+          if (stmt.value) this.scanExprMutations(stmt.value);
           break;
         default:
           break;

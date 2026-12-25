@@ -106,6 +106,9 @@ export function containsThrow(stmts: Stmt[]): boolean {
       case "while":
         if (containsThrow(stmt.body)) return true;
         break;
+      case "for":
+        if (containsThrow(stmt.body)) return true;
+        break;
       default:
         break;
     }
@@ -221,6 +224,12 @@ function scanStmts(stmts: Stmt[], features: IRFeatures): void {
         scanExpr(stmt.test, features);
         scanStmts(stmt.body, features);
         break;
+      case "for": {
+        if (stmt.init) scanStmts([stmt.init], features);
+        scanExpr(stmt.test, features);
+        scanStmts(stmt.body, features);
+        break;
+      }
       case "return":
         if (stmt.value) scanExpr(stmt.value, features);
         break;

@@ -125,4 +125,27 @@ VAULT_BAL=$(invoke tso-vault -- tokenBalance 2>/dev/null | tail -1 | tr -d '"')
 echo "vault token balance after withdraw: $VAULT_BAL"
 test "$VAULT_BAL" = "600"
 
-echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID vault=$VAULT_ID"
+echo "== notes (Vec, strings, for, tryCall)"
+NOTES_ID=$(deploy examples/notes/notes.ts tso-notes --author "$DEPLOYER_ADDR" --label "board" --token "$TOKEN_ID")
+echo "notes: $NOTES_ID"
+ADDED=$(invoke tso-notes --send=yes -- add --author "$DEPLOYER_ADDR" --body "hello" --kind Text 2>/dev/null | tail -1 | tr -d '"')
+echo "notes count after add: $ADDED"
+test "$ADDED" = "1"
+NOTE=$(invoke tso-notes -- noteAt --index 0 2>/dev/null | tail -1 | tr -d '"')
+echo "note 0: $NOTE"
+test "$NOTE" = "hello"
+HAS=$(invoke tso-notes -- hasNote --index 0 2>/dev/null | tail -1 | tr -d '"')
+echo "hasNote(0): $HAS"
+test "$HAS" = "true"
+invoke tso-notes --send=yes -- setTag --index 0 --tag "pinned" >/dev/null
+TAG=$(invoke tso-notes -- tagAt --index 0 2>/dev/null | tail -1 | tr -d '"')
+echo "tag 0: $TAG"
+test "$TAG" = "pinned"
+PAID=$(invoke tso-notes --send=yes -- pay --from "$DEPLOYER_ADDR" --to "$DEPLOYER_ADDR" --amount 1 2>/dev/null | tail -1 | tr -d '"')
+echo "pay ok: $PAID"
+test "$PAID" = "true"
+FAILED=$(invoke tso-notes --send=yes -- pay --from "$DEPLOYER_ADDR" --to "$DEPLOYER_ADDR" --amount 999999999999999999 2>&1 | grep -c "Error(Contract, #3)" || true)
+echo "pay failure surfaced as TransferFailed: $FAILED"
+test "$FAILED" -ge 1
+
+echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID vault=$VAULT_ID notes=$NOTES_ID"

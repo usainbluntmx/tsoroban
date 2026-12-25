@@ -31,9 +31,19 @@ impl<'a> TokenClient<'a> {
         self.env.invoke_contract(&self.address, &Symbol::new(self.env, "transfer"), args)
     }
 
+    pub fn try_transfer(&self, from: &Address, to: &Address, amount: &i128) -> bool {
+        let args = soroban_sdk::vec![self.env, from.into_val(self.env), to.into_val(self.env), amount.into_val(self.env)];
+        matches!(self.env.try_invoke_contract::<(), soroban_sdk::Error>(&self.address, &Symbol::new(self.env, "transfer"), args), Ok(Ok(_)))
+    }
+
     pub fn balance(&self, owner: &Address) -> i128 {
         let args = soroban_sdk::vec![self.env, owner.into_val(self.env)];
         self.env.invoke_contract(&self.address, &Symbol::new(self.env, "balance"), args)
+    }
+
+    pub fn try_balance(&self, owner: &Address) -> bool {
+        let args = soroban_sdk::vec![self.env, owner.into_val(self.env)];
+        matches!(self.env.try_invoke_contract::<i128, soroban_sdk::Error>(&self.address, &Symbol::new(self.env, "balance"), args), Ok(Ok(_)))
     }
 }
 

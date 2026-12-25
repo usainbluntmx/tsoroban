@@ -17,11 +17,11 @@ Requirements: Node >= 20, Rust stable with the `wasm32v1-none` target, Stellar C
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 289 tests, no network needed
+npm test                         # tsc + node:test, 321 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
-bash scripts/verify-examples.sh  # builds the six examples with stellar contract build
+bash scripts/verify-examples.sh  # builds the seven examples with stellar contract build
 bash scripts/rust-tests.sh       # generates and runs the Rust host tests (cargo test)
 bash scripts/demo-fresh.sh       # self-contained: own keys, deploys, funds, releases (~40 s)
 ```
@@ -64,6 +64,13 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - Generated Rust tests live in `src/compiler/emit-tests.ts`; `tests/expected/registry-tests.rs` is
   their golden file. The module must only use `try_*` client variants (never `.unwrap()` on an
   invocation) and stays behind `#[cfg(test)]` so the wasm and the golden `*.rs` files are untouched.
+- Loop emission: a `for` becomes a labelled `loop` + a labelled step block so `continue` reaches the
+  update; `emitStmt` uses an internal loop stack (`while` keeps plain `break`/`continue`).
+- `Vec<T>`: array literals emit `soroban_sdk::vec![&env, ...]`; state `push`/`set` emit a
+  read-modify-write block; a local Vec used as receiver is emitted by name, never as a clone
+  (mutating a clone would lose the change); `UseTracker` marks `push`/`set` receivers as `mut`.
+- `tryCall(handle.method(...))` emits the generated `try_<method>` on the client struct
+  (`try_invoke_contract::<T, soroban_sdk::Error>` → `bool`).
 - `npm test`, `bash scripts/verify-examples.sh` and `bash scripts/rust-tests.sh` must stay green
   before any commit.
 

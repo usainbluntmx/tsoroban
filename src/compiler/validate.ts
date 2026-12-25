@@ -19,11 +19,13 @@ import {
   isInteger,
   isMap,
   isScalar,
+  isVec,
   sameType,
   type TypeRef,
 } from "./types.js";
 
 const OPTION = "Option";
+const NOT_VEC = Symbol("not-a-vec-call");
 const MAX_NAME = 30;
 const U32_MAX = 4294967295n;
 const U64_MAX = 18446744073709551615n;
@@ -52,6 +54,7 @@ function isOption(type: TypeRef): boolean {
 interface Local {
   type: TypeRef;
   isConst: boolean;
+  isParam?: boolean;
 }
 
 interface FnState {
@@ -62,6 +65,7 @@ interface FnState {
   hasRequireAuth: boolean;
   writesState: boolean;
   hasAddressParam: boolean;
+  loopDepth: number;
 }
 
 export function validate(ast: SubsetAST): Diagnostic[] {
@@ -212,6 +216,25 @@ class Validator {
         this.error("TSB007", at, `nested Map values are not supported in ${where}`);
         return false;
       }
+      if (isVec(value)) {
+        return this.validateTypeRef(value, at, where);
+      }
+      return true;
+    }
+    if (isVec(type)) {
+      if (type.args.length !== 1) {
+        this.error("TSB007", at, `Vec needs exactly one type argument in ${where}`);
+        return false;
+      }
+      const element = type.args[0] as TypeRef;
+      if (this.clients.has(element.name)) {
+        this.error("TSB019", at, `client type '${element.name}' cannot be a Vec element in ${where}`);
+        return false;
+      }
+      if (element.name === "void" || isMap(element) || isVec(element) || !this.isValueType(element)) {
+        this.error("TSB007", at, `invalid Vec element type '${describe(element)}' in ${where}`);
+        return false;
+      }
       return true;
     }
     if (!this.isValueType(type)) {
@@ -224,6 +247,7 @@ class Validator {
   private isValueType(type: TypeRef): boolean {
     if (isScalar(type)) return true;
     if (type.name === "void") return true;
+    if (isVec(type)) return true;
     if (this.enums.has(type.name)) return true;
     if (this.structs.has(type.name)) return true;
     if (this.events.has(type.name)) return true;
@@ -365,9 +389,7 @@ class Validator {
           this.error("TSB007", field, `Map is not allowed in event '${event.name}'`);
           continue;
         }
-        if (!this.isValueType(field.type)) {
-          this.error("TSB002", field, `unknown type '${describe(field.type)}' in event '${event.name}'`);
-        }
+        this.validateTypeRef(field.type, field, `event '${event.name}'`);
       }
     }
   }
@@ -487,6 +509,9 @@ class Validator {
           this.error("TSB007", field, `invalid Map value type in '${field.name}'`);
           continue;
         }
+        if (isVec(value)) {
+          this.validateTypeRef(value, field, `Map value in '${field.name}'`);
+        }
         continue;
       }
       if (field.type.name === "void") {
@@ -549,7 +574,7 @@ class Validator {
 
     const locals = new Map<string, Local>();
     for (const param of method.params) {
-      locals.set(param.name, { type: param.type, isConst: false });
+      locals.set(param.name, { type: param.type, isConst: false, isParam: true });
     }
     const state: FnState = {
       method,
@@ -559,6 +584,7 @@ class Validator {
       hasRequireAuth: false,
       writesState: false,
       hasAddressParam: method.params.some((param) => param.type.name === "Address"),
+      loopDepth: 0,
     };
 
     this.validateStmts(method.body, state);
@@ -619,7 +645,28 @@ class Validator {
         if (type && type.name !== "bool") {
           this.error("TSB003", stmt.test, `while condition must be bool, got ${describe(type)}`);
         }
+        state.loopDepth += 1;
         this.validateStmts(stmt.body, state);
+        state.loopDepth -= 1;
+        return;
+      }
+      case "for": {
+        if (stmt.init) this.validateStmt(stmt.init, state);
+        const type = this.infer(stmt.test, undefined, state);
+        if (type && type.name !== "bool") {
+          this.error("TSB003", stmt.test, `for condition must be bool, got ${describe(type)}`);
+        }
+        if (stmt.update) this.validateStmt(stmt.update, state);
+        state.loopDepth += 1;
+        this.validateStmts(stmt.body, state);
+        state.loopDepth -= 1;
+        return;
+      }
+      case "break":
+      case "continue": {
+        if (state.loopDepth === 0) {
+          this.error("TSB020", stmt, `'${stmt.kind}' can only be used inside a for or while loop`);
+        }
         return;
       }
       case "return": {
@@ -758,6 +805,10 @@ class Validator {
       this.error("TSB019", stmt, `client handle '${stmt.target.name}' cannot be reassigned`);
       return;
     }
+    if (local.isParam) {
+      this.error("TSB001", stmt, `cannot assign to parameter '${stmt.target.name}'; use a local variable`);
+      return;
+    }
     if (local.isConst) {
       this.error("TSB001", stmt, `cannot assign to const variable '${stmt.target.name}'`);
       return;
@@ -804,6 +855,33 @@ class Validator {
           return undefined;
         }
         return { name: "bool", args: [] };
+      }
+      case "string": {
+        if (expected && expected.name === "Symbol") {
+          expr.asSymbol = true;
+          return { name: "Symbol", args: [] };
+        }
+        if (expected && expected.name !== "string") {
+          this.error("TSB003", expr, `expected ${describe(expected)}, got a string literal`);
+          return undefined;
+        }
+        return { name: "string", args: [] };
+      }
+      case "array": {
+        if (!expected || !isVec(expected)) {
+          this.error(
+            "TSB009",
+            expr,
+            "array literals need a known Vec<T> type: annotate the variable, parameter or return type",
+          );
+          return undefined;
+        }
+        const element = expected.args[0] as TypeRef;
+        expr.elements.forEach((item, index) => {
+          const actual = this.infer(item, element, state);
+          this.expectType(actual, element, item, "TSB003", `element ${index + 1} of ${describe(expected)}`);
+        });
+        return expected;
       }
       case "ident": {
         const local = state.locals.get(expr.name);
@@ -1091,6 +1169,30 @@ class Validator {
             "clientAt(Client, address) can only initialize a local handle: const c: Token = clientAt(Token, address)",
           );
           return undefined;
+        case "tryCall": {
+          if (expr.args.length !== 1) {
+            this.error("TSB021", expr, "tryCall takes exactly one client method call");
+            return undefined;
+          }
+          const inner = expr.args[0] as Expr;
+          if (
+            inner.kind !== "call" ||
+            inner.callee.kind !== "prop" ||
+            inner.callee.object.kind !== "ident"
+          ) {
+            this.error("TSB021", inner, "tryCall expects a call like tryCall(token.transfer(from, to, amount))");
+            return undefined;
+          }
+          const handle = inner.callee.object;
+          const local = state.locals.get(handle.name);
+          if (!local || !this.isClientType(local.type)) {
+            this.error("TSB021", inner, "tryCall expects a call on a client handle created with clientAt(...)");
+            return undefined;
+          }
+          const result = this.inferClientCall(inner, inner.callee.name, local.type.name, state);
+          if (!result) return undefined;
+          return { name: "bool", args: [] };
+        }
         case "emit":
           return this.inferEmit(expr, state);
         case "tokenTransfer": {
@@ -1139,6 +1241,9 @@ class Validator {
           return this.inferClientCall(expr, callee.name, local.type.name, state);
         }
       }
+      // Vec methods: len, isEmpty, get, push, set
+      const vecResult = this.tryInferVecCall(expr, callee, state);
+      if (vecResult !== NOT_VEC) return vecResult;
       // Map field methods: this.<field>.get/set/has(...)
       if (
         callee.object.kind === "prop" &&
@@ -1235,6 +1340,100 @@ class Validator {
     return undefined;
   }
 
+  private tryInferVecCall(
+    expr: Extract<Expr, { kind: "call" }>,
+    callee: Extract<Expr, { kind: "prop" }>,
+    state: FnState,
+  ): TypeRef | undefined | typeof NOT_VEC {
+    if (!["len", "isEmpty", "get", "push", "set"].includes(callee.name)) return NOT_VEC;
+    const receiver = callee.object;
+    let receiverType: TypeRef | undefined;
+    let mutable = false;
+    if (receiver.kind === "prop" && receiver.object.kind === "this") {
+      const field = this.fields.get(receiver.name);
+      if (!field) return NOT_VEC;
+      if (!isVec(field.type)) return NOT_VEC;
+      if (state.inConstructor) {
+        this.error("TSB014", expr, `a @constructor cannot read state ('${receiver.name}')`);
+        return undefined;
+      }
+      receiverType = field.type;
+      mutable = true;
+    } else if (receiver.kind === "ident") {
+      const local = state.locals.get(receiver.name);
+      if (!local) return NOT_VEC;
+      if (!isVec(local.type)) return NOT_VEC;
+      receiverType = local.type;
+      mutable = !local.isConst && !local.isParam;
+    } else {
+      receiverType = this.infer(receiver, undefined, state);
+      if (!receiverType || !isVec(receiverType)) return NOT_VEC;
+      mutable = false;
+    }
+    if (!isVec(receiverType)) return NOT_VEC;
+    const element = receiverType.args[0] as TypeRef;
+    const u32 = { name: "u32", args: [] };
+    switch (callee.name) {
+      case "len":
+        if (expr.args.length !== 0) {
+          this.error("TSB009", expr, "Vec.len() takes no arguments");
+          return undefined;
+        }
+        return u32;
+      case "isEmpty":
+        if (expr.args.length !== 0) {
+          this.error("TSB009", expr, "Vec.isEmpty() takes no arguments");
+          return undefined;
+        }
+        return { name: "bool", args: [] };
+      case "get": {
+        if (expr.args.length !== 1) {
+          this.error("TSB009", expr, "Vec.get(index) takes one index");
+          return undefined;
+        }
+        const arg = expr.args[0] as Expr;
+        const actual = this.infer(arg, u32, state);
+        this.expectType(actual, u32, arg, "TSB003", "index of Vec.get");
+        return optionOf(element);
+      }
+      case "push": {
+        if (expr.args.length !== 1) {
+          this.error("TSB009", expr, "Vec.push(value) takes one value");
+          return undefined;
+        }
+        if (!mutable) {
+          this.error("TSB001", expr, "Vec.push needs a mutable local or a state field");
+          return undefined;
+        }
+        const arg = expr.args[0] as Expr;
+        const actual = this.infer(arg, element, state);
+        this.expectType(actual, element, arg, "TSB003", "value of Vec.push");
+        if (receiver.kind === "prop" && receiver.object.kind === "this") state.writesState = true;
+        return { name: "void", args: [] };
+      }
+      case "set": {
+        if (expr.args.length !== 2) {
+          this.error("TSB009", expr, "Vec.set(index, value) takes an index and a value");
+          return undefined;
+        }
+        if (!mutable) {
+          this.error("TSB001", expr, "Vec.set needs a mutable local or a state field");
+          return undefined;
+        }
+        const indexArg = expr.args[0] as Expr;
+        const valueArg = expr.args[1] as Expr;
+        const actualIndex = this.infer(indexArg, u32, state);
+        this.expectType(actualIndex, u32, indexArg, "TSB003", "index of Vec.set");
+        const actualValue = this.infer(valueArg, element, state);
+        this.expectType(actualValue, element, valueArg, "TSB003", "value of Vec.set");
+        if (receiver.kind === "prop" && receiver.object.kind === "this") state.writesState = true;
+        return { name: "void", args: [] };
+      }
+      default:
+        return NOT_VEC;
+    }
+  }
+
   private inferClientCall(
     expr: Extract<Expr, { kind: "call" }>,
     methodName: string,
@@ -1296,7 +1495,17 @@ class Validator {
         this.error("TSB012", objectArg, `event '${event.name}' has no field '${prop.name}'`);
         continue;
       }
-      const actual = this.infer(prop.value, undefined, state);
+      const rawActual = this.infer(prop.value, undefined, state);
+      let actual = rawActual;
+      if (
+        prop.value.kind === "string" &&
+        field.type.name === "Symbol" &&
+        rawActual &&
+        rawActual.name === "string"
+      ) {
+        prop.value.asSymbol = true;
+        actual = { name: "Symbol", args: [] };
+      }
       if (actual && !sameType(actual, field.type)) {
         this.error(
           "TSB012",

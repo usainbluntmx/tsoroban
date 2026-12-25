@@ -18,6 +18,18 @@ export interface BoolLiteral extends Position {
   value: boolean;
 }
 
+export interface StringLiteral extends Position {
+  kind: "string";
+  value: string;
+  /** Set by the validator when the literal fills a Symbol position. */
+  asSymbol?: boolean;
+}
+
+export interface ArrayLiteral extends Position {
+  kind: "array";
+  elements: Expr[];
+}
+
 export interface Ident extends Position {
   kind: "ident";
   name: string;
@@ -75,6 +87,8 @@ export interface ErrorRef extends Position {
 export type Expr =
   | NumberLiteral
   | BoolLiteral
+  | StringLiteral
+  | ArrayLiteral
   | Ident
   | ThisExpr
   | PropAccess
@@ -118,6 +132,22 @@ export interface WhileStmt extends Position {
   body: Stmt[];
 }
 
+export interface ForStmt extends Position {
+  kind: "for";
+  init?: VarDecl | AssignStmt;
+  test: Expr;
+  update?: AssignStmt;
+  body: Stmt[];
+}
+
+export interface BreakStmt extends Position {
+  kind: "break";
+}
+
+export interface ContinueStmt extends Position {
+  kind: "continue";
+}
+
 export interface ReturnStmt extends Position {
   kind: "return";
   value?: Expr;
@@ -138,6 +168,9 @@ export type Stmt =
   | AssignStmt
   | IfStmt
   | WhileStmt
+  | ForStmt
+  | BreakStmt
+  | ContinueStmt
   | ReturnStmt
   | ThrowStmt
   | ExprStmt;

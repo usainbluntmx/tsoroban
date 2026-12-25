@@ -18,6 +18,7 @@
 - [registry](examples/registry/registry.ts): structs in a Map, `Map.has`, `while`, `@temporary`
 - [order](examples/order/order.ts): user enum as state/struct/event/return, enum comparisons
 - [vault](examples/vault/vault.ts): `@client interface` + `clientAt` cross-contract calls
+- [notes](examples/notes/notes.ts): string literals, `Vec<T>`, `for`/`break`/`continue`, `tryCall`
 
 ## Agent interface
 

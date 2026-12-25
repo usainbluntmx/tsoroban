@@ -62,9 +62,9 @@ Other ways to run it:
 ```bash
 npm run demo                  # releases the open escrow below with the local `dev` identity
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
-bash scripts/verify-examples.sh   # compiles the six examples and checks the wasm artifacts
-bash scripts/deploy-examples.sh   # deploys the six examples to testnet and smoke tests them
-bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the six examples
+bash scripts/verify-examples.sh   # compiles the seven examples and checks the wasm artifacts
+bash scripts/deploy-examples.sh   # deploys the seven examples to testnet and smoke tests them
+bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the seven examples
 node dist/src/cli.js test examples/registry/registry.ts
 ```
 
@@ -111,6 +111,7 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 | Registry | `examples/registry/registry.ts` | 3,791 B | `fbf316a50b0953175d351c5801b1cb44fce39cc36b49c9659d586ab8fe371fe8` | `CCOIYFPXMIV2GOGTPO4TLUVZN4SGLWUEGCMCVCSDZNS3MZG34SS2FT3P` |
 | Order | `examples/order/order.ts` | 4,418 B | `de76728e39a99fedea838b0be30713859547d2c99f4eb95e62647adc17194c6a` | `CD57WQ7E2S7OIQRQK6X34AQ23NXTJH4FYNQCDGRNOAQAZR5IY4DZQXKU` |
 | Vault | `examples/vault/vault.ts` | 3,240 B | `1f60f9bfcf8e6d4277e191ca13b5d48a23aa7e1a5270d62546bd0bf402d5dd70` | `CDWRK6AQTYYUGHE66ODJZL4WXJCSH6NXKE3NGSCUEVHFUWHRSMZS7EBK` |
+| Notes | `examples/notes/notes.ts` | 5,650 B | `f6576e2c744bca75a84a5150e6d52d34f4d3cdf0813381d320b3fbe87ab587f4` | `CBUP6LN55ULCUGQPOHKM7TMRT7MM4WIOTDRFIFMHDTENSGDHYFW5PMV6` |
 
 The on-chain wasm hash matches the local sha256 for every row
 (`stellar contract info hash --contract-id <id> --network testnet`).
@@ -133,7 +134,11 @@ release), `register` → `has` → `bump` (while loop, struct field reads, `@tem
 `scoreOf` → `count` on the registry, `addLine` → `pay` → `ship` on the order (`statusOf` returns
 `Created` → `Paid` → `Shipped`, `lineStatus` returns the enum stored in the map), and `deposit` →
 `withdraw` on the vault (which calls the token contract through its generated `TokenClient`:
-share and `tokenBalance` move 1000 → 600, and the token records the vault's own balance).
+share and `tokenBalance` move 1000 → 600, and the token records the vault's own balance), and
+`add` → `noteAt` → `hasNote` → `setTag` → `tagAt` on the notes (Vec state and locals, strings,
+`for` loops with `break`/`continue`); a `pay` with an amount larger than the balance returns
+`Error(Contract, #3)` — the `tryCall` boolean turning the token's error into `TransferFailed`
+instead of a trap.
 
 ## Demo
 
@@ -207,26 +212,26 @@ the repository for agents.
 
 Honest list of what a judge will not find in this repository:
 
-- **Subset limits.** No floating point, no `for` loops, no `try/catch`, no `switch`, no string
-  literals, no generics beyond `Map<K, V>`, no async, no `?.` or ternaries.
+- **Subset limits.** No floating point, no `try/catch`, no `switch`, no template literals or string
+  concatenation, no `for...of`, no generics beyond `Map<K, V>` and `Vec<T>`, no async, no `?.` or
+  ternaries. `Vec<T>` elements cannot be `Vec`/`Map`/`void`/client types.
 - **Enums are unit variants only.** `enum Status { Created, Paid }` compiles to a `#[contracttype]`
   Rust enum with `Clone, Debug, Eq, PartialEq`; there are no payload variants and no explicit variant
   values. Enum state has no default, so the constructor must set it.
 - **Structs are read-only values.** Fields can be read (`profile.score`) and literal values built,
   but there is no `profile.score = x` and no per-field storage: a change rewrites the whole struct
   through `Map.set` or a state assignment.
-- **Cross-contract clients trap on error.** `@client interface Token { ... }` plus
-  `const c: Token = clientAt(Token, address)` generates a typed Rust client over
-  `env.invoke_contract`; a callee that returns an error or traps panics the caller's invocation,
-  and the TypeScript subset has no `try_` variant or `Result` type to handle it. Client methods
-  take and return value types (scalars, `Address`, `string`, `Symbol`, structs, enums, `void`) —
-  no `Map`, no `Vec`.
+- **Cross-contract errors are a boolean.** A plain client call traps when the callee fails;
+  `tryCall(token.transfer(...))` returns `bool` (success/failure) so the contract can `throw` its
+  own error, but the subset has no `Result` type and therefore no access to the callee's error
+  value. Client methods take and return value types (scalars, `Address`, `string`, `Symbol`,
+  structs, enums, `Vec`, `void`) — no `Map`.
 - **Generated Rust tests are structural smoke tests.** `tsoroban test` emits
   `constructor_registers_the_contract`, `constructor_stores_state` (asserting the storage entries
   the constructor wrote) and one `try_<fn>` smoke call per exported function, then runs them with
-  `cargo test` on the host (39 tests across the six examples). They prove deployability,
+  `cargo test` on the host (51 tests across the seven examples). They prove deployability,
   constructor storage and typed-client wiring; behaviour is still covered by the compiler suite
-  (289 tests, golden Rust files) and the on-chain runs above.
+  (321 tests, golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
 - **No editor/LSP plugin.** `src/runtime/tsoroban.d.ts` gives editor types for the subset only.
 - **Not published to npm yet.** The package is installable from the repository (`npm install -g .`,
@@ -260,7 +265,7 @@ src/
     stdio.ts        tsoroban-mcp entry point (stdio transport)
 examples/
   counter/counter.ts   token/token.ts   escrow/escrow.ts   registry/registry.ts
-  order/order.ts       vault/vault.ts
+  order/order.ts       vault/vault.ts    notes/notes.ts
 demo/
   index.ts          typed-client demo: reads balances, releases the escrow
   clients/          bindings generated from the deployed contract specs
@@ -288,8 +293,10 @@ tests/
 ## Roadmap
 
 1. **v0.1** — `check`, `build`, `test`, `deploy`, typed-client demo, structs, user enums,
-   cross-contract client bindings, generated Rust tests, six deployed examples (done).
-2. Publish the package to npm; more types (`Vec`, payload enums) and mainnet.
+   cross-contract client bindings, string literals, `Vec<T>`, `for`/`break`/`continue`, `tryCall`,
+   generated Rust tests, seven deployed examples (done).
+2. Publish the package to npm; payload enums (`enum Action { Move(Address, i128) }`) and a
+   `Result`-style cross-contract error value; mainnet.
 3. Agent tooling: MCP server (`tsoroban mcp`) and skill (`skills/tsoroban`) (done); expand the
    tools.
 

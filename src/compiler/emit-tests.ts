@@ -1,6 +1,6 @@
 import type { Stmt } from "./ast.js";
 import type { ContractIR, IREnum, IRFunction, IRStateField, IRStruct } from "./ir.js";
-import { isScalar, rustType, type TypeRef } from "./types.js";
+import { isScalar, isVec, rustType, type TypeRef } from "./types.js";
 
 /**
  * Generates the `#[cfg(test)]` Rust test module for a contract.
@@ -180,6 +180,7 @@ class TestsEmitter {
   // ---------- values ----------
 
   private rustTypeOf(type: TypeRef): string {
+    if (isVec(type)) return `soroban_sdk::${rustType(type)}`;
     const name = rustType(type);
     switch (name) {
       case "Address":
@@ -229,6 +230,7 @@ class TestsEmitter {
       case "string":
         return 'soroban_sdk::String::from_str(&env, "s")';
       default:
+        if (isVec(type)) return "soroban_sdk::Vec::new(&env)";
         if (this.enums.has(type.name)) return this.enumVariant(type, "first");
         return this.structLiteral(type, (fieldType) => this.defaultValue(fieldType));
     }
@@ -254,6 +256,7 @@ class TestsEmitter {
       case "string":
         return `soroban_sdk::String::from_str(&env, "arg${index}")`;
       default:
+        if (isVec(type)) return "soroban_sdk::Vec::new(&env)";
         if (this.enums.has(type.name)) return this.enumVariant(type, "last");
         return this.structLiteral(type, (fieldType) => this.defaultValue(fieldType));
     }

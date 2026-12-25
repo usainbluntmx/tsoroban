@@ -163,9 +163,11 @@ describe("parse: rejections (TSB001 / TSB004 / TSB006 / TSB010)", () => {
   const cases: [string, string, string][] = [
     ["imports", 'import { x } from "y";\n@contract\nexport class C {}', "TSB001"],
     ["arrow functions", "const f = () => 1;", "TSB001"],
-    ["for loops", "@contract\nexport class C { f(): void { for (let i: u32 = 0; i < 3; i = i + 1) {} } }", "TSB001"],
+    ["for loop without an update", "@contract\nexport class C { f(): void { for (let i: u32 = 0; i < 3; ) {} } }", "TSB001"],
+    ["for loop with an i++ update", "@contract\nexport class C { f(): void { for (let i: u32 = 0; i < 3; i++) {} } }", "TSB001"],
+    ["a labelled loop", "@contract\nexport class C { f(): void { outer: for (let i: u32 = 0; i < 3; i = i + 1) { break; } } }", "TSB001"],
     ["try/catch", "@contract\nexport class C { f(): void { try { } catch { } } }", "TSB001"],
-    ["string literals", '@contract\nexport class C { f(): u32 { return "x"; } }', "TSB001"],
+    ["a template literal", "@contract\nexport class C { f(): string { return `x`; } }", "TSB001"],
     ["constructor keyword", "@contract\nexport class C { constructor() {} }", "TSB001"],
     ["class without @contract", "export class C { @instance x: u32; }", "TSB001"],
     ["method without return type", "@contract\nexport class C { f(x: u32) { } }", "TSB004"],

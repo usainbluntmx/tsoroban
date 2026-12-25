@@ -39,6 +39,10 @@ export function isMap(type: TypeRef): boolean {
   return type.name === "Map";
 }
 
+export function isVec(type: TypeRef): boolean {
+  return type.name === "Vec";
+}
+
 /** Default value used when reading an unset numeric or bool storage entry. */
 export function zeroDefault(type: TypeRef): string | undefined {
   if (isInteger(type)) return "0";
@@ -49,6 +53,9 @@ export function zeroDefault(type: TypeRef): string | undefined {
 /** Rust type name for a TypeRef (structs and Map keep their name). */
 export function rustType(type: TypeRef): string {
   if (type.name === "string") return "String";
+  if (type.name === "Vec" && type.args.length === 1) {
+    return `Vec<${rustType(type.args[0] as TypeRef)}>`;
+  }
   return type.name;
 }
 

@@ -1,6 +1,7 @@
 import ts from "typescript";
 import type { Diagnostic, Severity } from "../diagnostics.js";
 import type {
+  AssignStmt,
   AssignTarget,
   ClientDecl,
   ClientMethodDecl,
@@ -18,6 +19,7 @@ import type {
   StructDecl,
   SubsetAST,
   UserEnumDecl,
+  VarDecl,
   VariantDecl,
 } from "./ast.js";
 import type { Durability } from "./types.js";
@@ -263,6 +265,22 @@ export function parse(source: string, file: string): ParseResult {
       if (!right) return undefined;
       return { kind: "binary", op, left, right, ...pos(node) };
     }
+    if (ts.isStringLiteral(node)) {
+      return { kind: "string", value: node.text, ...pos(node) };
+    }
+    if (ts.isArrayLiteralExpression(node)) {
+      const elements: Expr[] = [];
+      for (const element of node.elements) {
+        if (ts.isSpreadElement(element) || ts.isOmittedExpression(element)) {
+          err("TSB001", pos(element), "spread and elided array elements are not supported");
+          return undefined;
+        }
+        const parsed = parseExpression(element);
+        if (!parsed) return undefined;
+        elements.push(parsed);
+      }
+      return { kind: "array", elements, ...pos(node) };
+    }
     if (ts.isObjectLiteralExpression(node)) {
       const props: { name: string; value: Expr }[] = [];
       for (const property of node.properties) {
@@ -306,6 +324,46 @@ export function parse(source: string, file: string): ParseResult {
     return out;
   }
 
+  function parseVarStatement(
+    list: ts.VariableDeclarationList,
+    at: Position,
+  ): VarDecl | undefined {
+    if (list.declarations.length !== 1) {
+      return err("TSB001", at, "declare one variable per statement");
+    }
+    const declaration = list.declarations[0] as ts.VariableDeclaration;
+    if (!ts.isIdentifier(declaration.name)) {
+      return err("TSB001", pos(declaration), "destructuring declarations are not supported");
+    }
+    const typeNode = parseType(declaration.type, pos(declaration));
+    if (!typeNode) return undefined;
+    if (!declaration.initializer) {
+      return err("TSB001", pos(declaration), "a variable needs an initializer");
+    }
+    const init = parseExpression(declaration.initializer);
+    if (!init) return undefined;
+    return {
+      kind: "var",
+      name: declaration.name.text,
+      isConst: (list.flags & ts.NodeFlags.Const) !== 0,
+      type: typeFromNode(typeNode),
+      init,
+      ...at,
+    };
+  }
+
+  function parseLocalAssign(node: ts.Expression, at: Position): AssignStmt | undefined {
+    if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) {
+      return err("TSB001", at, "a loop update must be an assignment like 'i = i + 1'");
+    }
+    if (!ts.isIdentifier(node.left)) {
+      return err("TSB009", pos(node.left), "unsupported assignment target");
+    }
+    const value = parseExpression(node.right);
+    if (!value) return undefined;
+    return { kind: "assign", target: { kind: "local", name: node.left.text }, value, ...at };
+  }
+
   function parseBranch(node: ts.Statement): Stmt[] | undefined {
     if (ts.isBlock(node)) return parseBlock(node);
     const parsed = parseStatement(node);
@@ -317,29 +375,7 @@ export function parse(source: string, file: string): ParseResult {
       return undefined;
     }
     if (ts.isVariableStatement(node)) {
-      const list = node.declarationList;
-      if (list.declarations.length !== 1) {
-        return err("TSB001", pos(node), "declare one variable per statement");
-      }
-      const declaration = list.declarations[0] as ts.VariableDeclaration;
-      if (!ts.isIdentifier(declaration.name)) {
-        return err("TSB001", pos(declaration), "destructuring declarations are not supported");
-      }
-      const typeNode = parseType(declaration.type, pos(declaration));
-      if (!typeNode) return undefined;
-      if (!declaration.initializer) {
-        return err("TSB001", pos(declaration), "a variable needs an initializer");
-      }
-      const init = parseExpression(declaration.initializer);
-      if (!init) return undefined;
-      return {
-        kind: "var",
-        name: declaration.name.text,
-        isConst: (list.flags & ts.NodeFlags.Const) !== 0,
-        type: typeFromNode(typeNode),
-        init,
-        ...pos(node),
-      };
+      return parseVarStatement(node.declarationList, pos(node));
     }
     if (ts.isExpressionStatement(node)) {
       const expression = node.expression;
@@ -384,6 +420,32 @@ export function parse(source: string, file: string): ParseResult {
         return err("TSB001", pos(node.statement), "a while body must be a block");
       }
       return { kind: "while", test, body: parseBlock(node.statement), ...pos(node) };
+    }
+    if (ts.isForStatement(node)) {
+      if (!node.initializer || !node.condition || !node.incrementor) {
+        return err("TSB001", pos(node), "a for loop needs an initializer, a condition and an update");
+      }
+      let init: VarDecl | AssignStmt | undefined;
+      if (ts.isVariableDeclarationList(node.initializer)) {
+        init = parseVarStatement(node.initializer, pos(node.initializer));
+      } else {
+        init = parseLocalAssign(node.initializer, pos(node.initializer));
+      }
+      if (!init) return undefined;
+      const test = parseExpression(node.condition);
+      if (!test) return undefined;
+      const update = parseLocalAssign(node.incrementor, pos(node.incrementor));
+      if (!update) return undefined;
+      if (!ts.isBlock(node.statement)) {
+        return err("TSB001", pos(node.statement), "a for body must be a block");
+      }
+      return { kind: "for", init, test, update, body: parseBlock(node.statement), ...pos(node) };
+    }
+    if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
+      if (node.label) {
+        return err("TSB001", pos(node), "labelled break and continue are not supported");
+      }
+      return ts.isBreakStatement(node) ? { kind: "break", ...pos(node) } : { kind: "continue", ...pos(node) };
     }
     if (ts.isReturnStatement(node)) {
       if (!node.expression) return { kind: "return", ...pos(node) };
