@@ -359,9 +359,11 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
     contract vouched for it. A path is vouched when at least one of these holds there: a stored
     address signed (`this.owner.requireAuth()`) and the method did not overwrite that field first;
     the signer was compared with a state address and rejected on mismatch (`if (who !=
-    this.owner) throw ...`); the signer has a stored balance that is checked and debited
-    (`this.bal.get(who) ?? 0n` compared with the amount, `this.bal.set(who, ...)`); or the signer
-    is in a state `Map` whitelist the path checks (`Map.has` or `Map.get(...) ?? false`). That
+    this.owner) throw ...`); the signer has a stored balance that is checked and debited for the
+    same address, on the same path and before the payout (`this.bal.get(who) ?? 0n` compared
+    with the amount, then `this.bal.set(who, ...)`; a debit inside one branch of an `if`, on
+    another key, or after the transfer does not count); or the signer is in a state `Map`
+    whitelist the path checks (`Map.has` or `Map.get(...) ?? false`). That
     covers the normal vault/staking withdraw, an owner payout and a whitelisted claim. Everything
     else warns: signing a value that came from a parameter, a struct field, a `Vec` element or a
     `switch` binding; paying a parameter as the source; paying from a state field that holds

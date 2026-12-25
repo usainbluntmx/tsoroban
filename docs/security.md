@@ -53,9 +53,11 @@ and what a reviewer still has to check. Read this before deploying, especially o
   that payout on this path? A path is vouched when a stored address signed and the method did not
   overwrite the field first (`this.owner.requireAuth()`), when the signer was compared with a
   state address and rejected on mismatch on that path (`if (who != this.owner) throw ...`), when
-  the signer has a stored balance that is checked and debited (`get(...) ?? 0` compared with the
-  amount plus a `Map.set`), or when the signer is in a state `Map` whitelist checked on the path
-  (`has` or `get(...) ?? false`). Paths are merged by intersection of the facts they proved, so a
+  the signer has a stored balance that is checked and then debited on the same path for the same
+  address before the payout (`get(...) ?? 0` compared with the amount, then `Map.set(who, ...)`
+  with the signer or an alias of it; the debit is tracked per path as a `debit:map=key` fact,
+  so a debit inside one branch, on another key or after the transfer does not count), or when the
+  signer is in a state `Map` whitelist checked on the path (`has` or `get(...) ?? false`). Paths are merged by intersection of the facts they proved, so a
   voucher that only holds on one branch does not count (`if (flag) { owner.requireAuth(); } else
   { who.requireAuth(); }` warns). Signers reached through parameters, struct fields, `Vec`
   elements, `switch` bindings or locals that alias them are tracked as the same name; locals that
@@ -141,7 +143,7 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (629 tests, no network) |
+| Subset + typing diagnostics | `npm test` (639 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
@@ -152,7 +154,7 @@ and what a reviewer still has to check. Read this before deploying, especially o
 | Literal state writes and Vec get ?? roundtrip on the host | `node scripts/literal-state-check.mjs` (CI) |
 | Static behavior expectations are conservative | `npm test` (`tests/review-round7.test.ts`, `tests/review-round10.test.ts`) and `node scripts/behavior-fixtures-check.mjs` (CI, 12 host-abort/growing-loop/V5 fixtures) |
 | `??` fallback only runs when the value is missing | `npm test` (`tests/review-round10.test.ts`) and the differential fuzzer (non-leaf `??` fallbacks) |
-| Own funds paid without a stored voucher (TSB103) block the gate | `npm test` (`tests/review-round10.test.ts`, `tests/review-round12.test.ts`: 19 drain variants must warn, 8 legitimate payouts must stay clean, the vault withdraw passes the mainnet gate) |
+| Own funds paid without a stored voucher (TSB103) block the gate | `npm test` (`tests/review-round10.test.ts`, `tests/review-round12.test.ts`: 19 drain variants must warn, 8 legitimate payouts must stay clean, the vault withdraw passes the mainnet gate; `tests/review-round13.test.ts`: balance vouchers need a same-path debit for the signer before the payout) |
 | A per-method `// @allow TSB103: reason` opts one method out | `npm test` (`tests/review-round12.test.ts`) |
 | Generated auth tests catch removed auth | `node scripts/auth-mutation-check.mjs` (CI: strips `require_auth()` on a throwing and a no-throw contract, test must fail) |
 | On-chain hash == local sha256 | `stellar contract info hash --contract-id <id> --network testnet` |

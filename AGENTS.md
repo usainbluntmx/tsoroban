@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 629 tests, no network needed
+npm test                         # tsc + node:test, 639 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -246,8 +246,11 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   entitlement), `state:x`, `alias:x=y`, `ent:x=y` and `trusted` (settled when an `auth:` meets an
   `ok:`); facts merge by intersection on every join, so a voucher on only one branch does not
   count. `dirty` tracks state fields overwritten with non-state values (`this.owner = to` makes
-  the field no longer trusted). A balance check only proves an entitlement when the same Map is
-  debited (`writtenMaps`). `// @allow TSB103: reason` (or `TSB101`), alone on the line immediately
+  the field no longer trusted), `ent:x=y` with `entmap:x=map` (balance, from `?? 0`) or
+  `entwl:x=map` (whitelist, from `?? false`), and `debit:map=key` for every `this.map.set(key, ...)`
+  on the path. A balance check proves `okbal:x=map`, which only settles `trusted` when a matching
+  `debit:map=x` is present (same path, same address, before the payout; `settleTrust` runs again
+  after each expression so a later debit counts). `// @allow TSB103: reason` (or `TSB101`), alone on the line immediately
   above a method, suppresses that warning (`MethodDecl.allowedWarnings`, parsed in parse.ts);
   nothing else can suppress TSB100. TSB101 (`authParamFinding`, with `paramAliases`/`ownLocals`)
   stays advisory for scalar state writes. Both TSB100 and TSB103 block mainnet/MCP

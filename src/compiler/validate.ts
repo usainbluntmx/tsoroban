@@ -142,8 +142,6 @@ interface FlowContext {
   isAddressTyped: (expr: Expr) => boolean;
   /** True when values of this type may carry an Address inside (Address, Vec, struct, enum). */
   typeMayCarryAddress: (type: TypeRef) => boolean;
-  /** Map state fields written with set() in this method (a balance check only counts when debited). */
-  writtenMaps: Set<string>;
   /** True when `this.<field>` is a Map state field. */
   isMapField: (field: string) => boolean;
 }
@@ -433,11 +431,32 @@ function comesFromState(expr: Expr, state: FlowState): boolean {
   return false;
 }
 
-/** `this.map.get(who) ?? 0n` / `?? false`, or a local holding it: the address it belongs to. */
-function entitlementOf(expr: Expr, state: FlowState, ctx: FlowContext): string | undefined {
+/** A stored entitlement: the address it belongs to, the Map it lives in and whether it is a balance. */
+interface Entitlement {
+  owner: string;
+  map: string;
+  /** True for `this.map.get(who) ?? 0n` (a balance that must be debited); false for `?? false` whitelists. */
+  balance: boolean;
+}
+
+function factValue(state: FlowState, prefix: string): string | undefined {
+  for (const fact of state.facts) if (fact.startsWith(prefix)) return fact.slice(prefix.length);
+  return undefined;
+}
+
+/**
+ * `this.map.get(who) ?? 0n` / `?? false`, or a local holding it. A balance entitlement only vouches
+ * for a payout when the same Map is debited for the same address on that path (see settleTrust).
+ */
+function entitlementOf(expr: Expr, state: FlowState, ctx: FlowContext): Entitlement | undefined {
   if (expr.kind === "ident") {
-    const prefix = `ent:${expr.rustName ?? expr.name}=`;
-    for (const fact of state.facts) if (fact.startsWith(prefix)) return fact.slice(prefix.length);
+    const name = expr.rustName ?? expr.name;
+    const owner = factValue(state, `ent:${name}=`);
+    if (owner === undefined) return undefined;
+    const balanceMap = factValue(state, `entmap:${name}=`);
+    if (balanceMap !== undefined) return { owner, map: balanceMap, balance: true };
+    const whitelistMap = factValue(state, `entwl:${name}=`);
+    if (whitelistMap !== undefined) return { owner, map: whitelistMap, balance: false };
     return undefined;
   }
   if (expr.kind !== "nullish" || expr.left.kind !== "call" || expr.left.callee.kind !== "prop") return undefined;
@@ -446,9 +465,15 @@ function entitlementOf(expr: Expr, state: FlowState, ctx: FlowContext): string |
   if (!ctx.isMapField(callee.object.name) || state.dirty.has(callee.object.name)) return undefined;
   const falsy = (expr.right.kind === "bool" && !expr.right.value) || (expr.right.kind === "number" && Number(expr.right.raw) === 0);
   if (!falsy) return undefined;
-  if (expr.right.kind === "number" && !ctx.writtenMaps.has(callee.object.name)) return undefined;
   const key = expr.left.args[0];
-  return key ? factName(key, state) : undefined;
+  const owner = key ? factName(key, state) : undefined;
+  if (owner === undefined) return undefined;
+  return { owner, map: callee.object.name, balance: expr.right.kind === "number" };
+}
+
+/** `ok:x` for a state comparison or a whitelist; `okbal:x=map` for a balance check (needs a debit). */
+function entitlementFact(entitlement: Entitlement): string {
+  return entitlement.balance ? `okbal:${entitlement.owner}=${entitlement.map}` : `ok:${entitlement.owner}`;
 }
 
 /** Addresses proven stored/entitled when `test` evaluates to `outcome`. */
@@ -467,35 +492,47 @@ function provenBy(test: Expr, outcome: boolean, state: FlowState, ctx: FlowConte
       if (equality !== outcome) return none;
       const pick = (a: Expr, b: Expr): string | undefined => (comesFromState(b, state) ? factName(a, state) : undefined);
       const name = pick(test.left, test.right) ?? pick(test.right, test.left);
-      return name === undefined ? none : new Set([name]);
+      return name === undefined ? none : new Set([`ok:${name}`]);
     }
     // balance >= amount (or the rejected balance < amount) entitles the owner of the balance.
     const op = outcome ? test.op : ({ "<": ">=", "<=": ">", ">": "<=", ">=": "<" } as Record<string, string>)[test.op];
     const balance = op === ">=" || op === ">" ? test.left : op === "<=" || op === "<" ? test.right : undefined;
-    const name = balance ? entitlementOf(balance, state, ctx) : undefined;
-    return name === undefined ? none : new Set([name]);
+    const entitlement = balance ? entitlementOf(balance, state, ctx) : undefined;
+    return entitlement === undefined ? none : new Set([entitlementFact(entitlement)]);
   }
   if (outcome) {
-    const name = entitlementOf(test, state, ctx);
-    if (name !== undefined) return new Set([name]);
+    const entitlement = entitlementOf(test, state, ctx);
+    if (entitlement !== undefined) return new Set([entitlementFact(entitlement)]);
     if (test.kind === "call" && test.callee.kind === "prop" && test.callee.name === "has" && test.callee.object.kind === "prop" && test.callee.object.object.kind === "this" && !state.dirty.has(test.callee.object.name)) {
       const key = test.args[0] ? factName(test.args[0], state) : undefined;
-      if (key !== undefined) return new Set([key]);
+      if (key !== undefined) return new Set([`ok:${key}`]);
     }
   }
   return none;
 }
 
 function settleTrust(state: FlowState): void {
-  for (const fact of state.facts) {
-    if (fact.startsWith("auth:") && state.facts.has(`ok:${fact.slice(5)}`)) state.facts.add("trusted");
+  for (const fact of [...state.facts]) {
+    if (!fact.startsWith("auth:")) continue;
+    const signer = fact.slice(5);
+    if (state.facts.has(`ok:${signer}`)) {
+      state.facts.add("trusted");
+      continue;
+    }
+    // A balance entitlement vouches only when the Map was debited for that same address on this path.
+    const prefix = `okbal:${signer}=`;
+    for (const balanceFact of state.facts) {
+      if (balanceFact.startsWith(prefix) && state.facts.has(`debit:${balanceFact.slice(prefix.length)}=${signer}`)) {
+        state.facts.add("trusted");
+      }
+    }
   }
 }
 
 function refineStates(test: Expr, outcome: boolean, states: FlowState[], ctx: FlowContext): FlowState[] {
   return states.map((state) => {
     const next = cloneState(state);
-    for (const name of provenBy(test, outcome, state, ctx)) next.facts.add(`ok:${name}`);
+    for (const fact of provenBy(test, outcome, state, ctx)) next.facts.add(fact);
     settleTrust(next);
     return next;
   });
@@ -512,8 +549,11 @@ function bindLocal(next: FlowState, name: string, value: Expr | undefined, befor
   if (comesFromState(value, before)) next.facts.add(`state:${name}`);
   const alias = factName(value, before);
   if (alias !== undefined && !mentions(alias)) next.facts.add(`alias:${name}=${alias}`);
-  const owner = entitlementOf(value, before, ctx);
-  if (owner !== undefined && !mentions(owner)) next.facts.add(`ent:${name}=${owner}`);
+  const entitlement = entitlementOf(value, before, ctx);
+  if (entitlement !== undefined && !mentions(entitlement.owner)) {
+    next.facts.add(`ent:${name}=${entitlement.owner}`);
+    next.facts.add(`${entitlement.balance ? "entmap" : "entwl"}:${name}=${entitlement.map}`);
+  }
   if (value.kind === "object") {
     for (const property of value.props) {
       const inner = factName(property.value, before);
@@ -533,6 +573,25 @@ function stateFieldsWritten(expr: Expr, ctx: FlowContext): string[] {
     },
   });
   return fields;
+}
+
+/**
+ * `this.map.set(key, ...)` debits on this path: a balance entitlement is only trusted for the key
+ * that is written (Y1: the debit must happen on the same path and for the signer's address).
+ */
+function stateDebits(expr: Expr, state: FlowState, ctx: FlowContext): string[] {
+  const debits: string[] = [];
+  walkExpr(expr, {
+    onExpr: (node) => {
+      if (node.kind !== "call" || node.callee.kind !== "prop" || node.callee.name !== "set") return;
+      const target = node.callee.object;
+      if (target.kind !== "prop" || target.object.kind !== "this" || !ctx.isMapField(target.name)) return;
+      const key = node.args[0];
+      const name = key ? factName(key, state) : undefined;
+      if (name !== undefined) debits.push(`debit:${target.name}=${name}`);
+    },
+  });
+  return debits;
 }
 
 function applyAuthFacts(expr: Expr, state: FlowState): void {
@@ -561,8 +620,9 @@ function hasUntrustedPayout(expr: Expr, state: FlowState, ctx: FlowContext): boo
     return sourceMayBeOwn(source, state);
   };
   const paysOwnBalance = (amount: Expr | undefined): boolean => {
-    const owner = amount ? entitlementOf(amount, state, ctx) : undefined;
-    return owner !== undefined && state.facts.has(`auth:${owner}`);
+    const entitlement = amount ? entitlementOf(amount, state, ctx) : undefined;
+    if (entitlement === undefined || !state.facts.has(`auth:${entitlement.owner}`)) return false;
+    return !entitlement.balance || state.facts.has(`debit:${entitlement.map}=${entitlement.owner}`);
   };
   let found = false;
   walkExpr(expr, {
@@ -623,6 +683,8 @@ function applyExprEffects(
   const next = states.map((before) => {
     const state = cloneState(before);
     for (const field of written) state.dirty.add(field);
+    for (const debit of stateDebits(expr, before, ctx)) state.facts.add(debit);
+    settleTrust(state);
     if (!auth) return state;
     const authorized = cloneState(state);
     authorized.authorized = true;
@@ -2054,14 +2116,6 @@ class Validator {
         }
       },
     });
-    const writtenMaps = new Set<string>();
-    walkStatements(method.body, {
-      onExpr: (expr) => {
-        if (expr.kind !== "call" || expr.callee.kind !== "prop" || expr.callee.name !== "set") return;
-        const target = expr.callee.object;
-        if (target.kind === "prop" && target.object.kind === "this") writtenMaps.add(target.name);
-      },
-    });
     const typeMayCarryAddress = (type: TypeRef): boolean =>
       type.name === "Address" ||
       isVec(type) ||
@@ -2102,7 +2156,6 @@ class Validator {
       },
       isAddressTyped,
       typeMayCarryAddress,
-      writtenMaps,
       isMapField: (fieldName) => {
         const field = this.fields.get(fieldName);
         return field !== undefined && isMap(field.type);
