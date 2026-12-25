@@ -33,7 +33,7 @@ export interface BuildOptions {
   force?: boolean;
   /** Refuse to build on any validation warning. */
   denyWarnings?: boolean;
-  /** Refuse to build on security warnings (TSB100); advisory warnings such as TSB101 pass. */
+  /** Refuse to build on security warnings (TSB100, TSB103); advisory warnings such as TSB101 pass. */
   denyAuthWarnings?: boolean;
   /** Injectable Stellar CLI runner for tests. */
   runner?: BuildToolRunner;
@@ -94,7 +94,7 @@ export function buildContract(source: string, file: string, options: BuildOption
     return { diagnostics: check.diagnostics, ok: false };
   }
   const warnings = check.diagnostics.filter((d) => d.severity === "warning");
-  const authWarnings = warnings.filter((d) => d.code === "TSB100");
+  const authWarnings = warnings.filter((d) => d.code === "TSB100" || d.code === "TSB103");
   if (
     (options.denyWarnings === true && warnings.length > 0) ||
     (options.denyAuthWarnings === true && authWarnings.length > 0)
@@ -103,7 +103,7 @@ export function buildContract(source: string, file: string, options: BuildOption
       diagnostics: check.diagnostics,
       ok: false,
       toolOutput:
-        "refusing to build: validation produced warnings; fix them, mark the method @public (or @view), or drop --deny-warnings",
+        "refusing to build: validation produced security warnings (TSB100/TSB103); fix them or drop --deny-warnings",
     };
   }
 

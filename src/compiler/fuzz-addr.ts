@@ -23,7 +23,8 @@ type AExpr =
   | { kind: "not"; operand: AExpr }
   | { kind: "bin"; op: "&&" | "||"; left: AExpr; right: AExpr }
   | { kind: "add"; left: AExpr; right: AExpr }
-  | { kind: "len" };
+  | { kind: "len" }
+  | { kind: "rosterEmpty" };
 
 type AStmt =
   | { kind: "setBalance"; who: AExpr; value: AExpr }
@@ -80,16 +81,19 @@ class AddrGenerator {
 
   private boolExpr(depth: number): AExpr {
     if (depth <= 0 || this.rng() < 0.4) {
-      if (this.rng() < 0.65) return { kind: "eq", left: this.addrExpr(), right: this.addrExpr() };
+      const leaf = this.rng();
+      if (leaf < 0.55) return { kind: "eq", left: this.addrExpr(), right: this.addrExpr() };
+      if (leaf < 0.75) return { kind: "rosterEmpty" };
       return { kind: "has", who: this.addrExpr() };
     }
     const roll = this.rng();
     if (roll < 0.4) return { kind: "eq", left: this.addrExpr(), right: this.addrExpr() };
     if (roll < 0.6) return { kind: "not", operand: this.boolExpr(depth - 1) };
-    if (roll < 0.9) {
+    if (roll < 0.82) {
       const op = this.pick(["&&", "||"] as const);
       return { kind: "bin", op, left: this.boolExpr(depth - 1), right: this.boolExpr(depth - 1) };
     }
+    if (roll < 0.92) return { kind: "rosterEmpty" };
     return { kind: "has", who: this.addrExpr() };
   }
 
@@ -163,6 +167,8 @@ function renderExpr(expr: AExpr): string {
       return `(${renderExpr(expr.left)} + ${renderExpr(expr.right)})`;
     case "len":
       return "this.roster.len()";
+    case "rosterEmpty":
+      return "this.roster.isEmpty()";
   }
 }
 
@@ -267,6 +273,8 @@ function evalExpr(expr: AExpr, st: AddrState): AVal {
     }
     case "len":
       return { t: "int", v: BigInt(st.roster.length) };
+    case "rosterEmpty":
+      return { t: "bool", v: st.roster.length === 0 };
   }
 }
 

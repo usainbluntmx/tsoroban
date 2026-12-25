@@ -224,7 +224,8 @@ class TestsEmitter {
 
   private argumentLabel(plan: BehaviorPlan, args: string[]): string {
     if (plan.isDefault) return "default arguments";
-    return `arguments (${args.join(", ")})`;
+    // The label ends up in a format string: braces must be doubled.
+    return `arguments (${args.join(", ")})`.replace(/[{}]/g, "$&$&");
   }
 
   private emitErrorTest(

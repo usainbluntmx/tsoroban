@@ -520,4 +520,307 @@ export class Big {
 }
 `,
   },
+  {
+    name: "vec-empty-isempty",
+    source: `@contract
+export class Vacios {
+  @persistent list: Vec<u32>;
+  @persistent mapa: Map<u32, Vec<u32>>;
+  @instance n: u32;
+
+  @constructor
+  init(list: Vec<u32>): void {
+    this.list = [];
+    this.n = 0;
+  }
+
+  @public
+  vacia(list: Vec<u32>): bool {
+    const local: Vec<u32> = [];
+    this.mapa.set(1, []);
+    return this.list.isEmpty() && local.isEmpty() && list.isEmpty();
+  }
+
+  @public
+  clear(): void {
+    this.list = [];
+  }
+
+  @public
+  regrow(x: u32): u32 {
+    let v: Vec<u32> = [];
+    v.push(x);
+    v.set(0, x + 1);
+    return v.get(0) ?? 0;
+  }
+
+  @view
+  first(): u32 {
+    return this.list.get(0) ?? this.n;
+  }
+}
+`,
+  },
+  {
+    name: "fallback-laziness",
+    source: `@client
+export interface Oracle {
+  fetch(k: u32): u32;
+}
+
+@contract
+export class Laziness {
+  @instance n: u32;
+  @instance tk: Address;
+  @persistent precios: Map<u32, u32>;
+  @persistent deltas: Map<u32, i64>;
+
+  @constructor
+  init(tk: Address): void {
+    this.tk = tk;
+    this.n = 3;
+  }
+
+  @public
+  fromCall(k: u32): u32 {
+    const o: Oracle = clientAt(Oracle, this.tk);
+    return this.precios.get(k) ?? o.fetch(k);
+  }
+
+  @public
+  fromBinary(k: u32, x: u32): u32 {
+    return this.precios.get(k) ?? (10 / x);
+  }
+
+  @public
+  fromUnary(k: u32): i64 {
+    const base: i64 = 2n;
+    return this.deltas.get(k) ?? -base;
+  }
+
+  @public
+  fromState(k: u32): u32 {
+    return this.precios.get(k) ?? this.n;
+  }
+
+  @public
+  fromLocal(k: u32): u32 {
+    const fallback: u32 = 7;
+    return this.precios.get(k) ?? fallback;
+  }
+}
+`,
+  },
+  {
+    name: "language-surface",
+    source: `@client
+export interface Token {
+  transfer(from: Address, to: Address, amount: i128): void;
+  // @view
+  balance(owner: Address): i128;
+}
+
+@error
+export enum Error {
+  Bad = 1,
+  NotFound = 2,
+}
+
+enum Status {
+  Created,
+  Paid,
+}
+
+@union
+export interface Cmd {
+  Set(value: u32): void;
+  Clear: void;
+}
+
+interface Profile {
+  score: u32;
+  active: bool;
+}
+
+@event
+export interface Changed {
+  who: Address;
+  value: u32;
+}
+
+@contract
+export class Surface {
+  @instance owner: Address;
+  @instance n: u32;
+  @instance flag: bool;
+  @instance status: Status;
+  @instance label: string;
+  @instance tag: Symbol;
+  @instance tk: Address;
+  @persistent list: Vec<u32>;
+  @persistent names: Vec<string>;
+  @persistent mapa: Map<u32, u32>;
+  @persistent profiles: Map<Address, Profile>;
+  @temporary scratch: u64;
+
+  @constructor
+  init(owner: Address, tk: Address): void {
+    this.owner = owner;
+    this.tk = tk;
+    this.n = 0;
+    this.flag = false;
+    this.status = Status.Created;
+    this.label = "surface";
+    this.tag = "v1";
+    this.list = [];
+    this.names = [];
+    this.scratch = 0n;
+  }
+
+  @public
+  typed(a: u32, b: u64, c: i64, d: i128, who: Address, t: string, m: Symbol, p: Profile, v: Vec<u32>): i128 {
+    who.requireAuth();
+    const sum: i128 = d + 1n;
+    const mix: i64 = c - 2n;
+    const zero: i64 = 0n;
+    const wide: u64 = b + 1n;
+    const word: string = t;
+    const sym: Symbol = m;
+    const score: u32 = p.score;
+    const ok: bool = p.active == true;
+    const empty: bool = v.isEmpty();
+    const size: u32 = v.len();
+    const first: u32 = v.get(0) ?? 0;
+    const has: u32 = this.mapa.get(a) ?? 1;
+    const there: bool = this.mapa.has(a);
+    const now_: u64 = now();
+    if (ok == false && there == false) {
+      this.scratch = wide;
+    }
+    if (mix < zero) {
+      this.n = this.n + 1;
+    }
+    if (empty == false || size > 0) {
+      this.scratch = this.scratch + now_;
+    }
+    this.n = a + first + has + score;
+    this.flag = !ok;
+    this.label = word;
+    this.tag = sym;
+    this.scratch = this.scratch + 1n;
+    return sum + d;
+  }
+
+  @public
+  collections(x: u32): u32 {
+    this.list.push(x);
+    this.list.set(0, x + 1);
+    this.mapa.set(x, x);
+    this.names.push("n");
+    const local: Vec<u32> = [1, 2, 3];
+    let total: u32 = 0;
+    for (const item of local) {
+      if (item == 2) continue;
+      total = total + item;
+    }
+    for (let i: u32 = 0; i < local.len(); i = i + 1) {
+      if (i == 0) continue;
+      total = total + (local.get(i) ?? 0);
+    }
+    let w: u32 = 0;
+    while (w < 2) {
+      w = w + 1;
+      if (w == 1) continue;
+      break;
+    }
+    const any: bool = this.list.isEmpty() || this.names.isEmpty();
+    const prof: Profile = { score: total, active: any };
+    this.profiles.set(this.owner, prof);
+    return total + w;
+  }
+
+  @public
+  dispatch(cmd: Cmd): u32 {
+    switch (cmd) {
+      case Cmd.Set(value):
+        this.n = value;
+      case Cmd.Clear: {
+        this.n = 0;
+      }
+    }
+    switch (this.status) {
+      case Status.Created:
+        return this.n;
+      case Status.Paid:
+        return this.n + 1;
+      default:
+        return this.n;
+    }
+  }
+
+  @public
+  pay(to: Address, amount: i128): bool {
+    this.owner.requireAuth();
+    if (amount <= 0n) {
+      throw Error.Bad;
+    }
+    const token: Token = clientAt(Token, this.tk);
+    const res: Result<void> = tryCall(token.transfer(contractAddress(), to, amount));
+    switch (res) {
+      case Result.Ok:
+        return true;
+      case Result.Err(err):
+        switch (err) {
+          case InvokeError.Contract(code):
+            if (code == 1) {
+              throw Error.Bad;
+            }
+            throw Error.NotFound;
+          case InvokeError.Abort:
+            throw Error.NotFound;
+        }
+    }
+  }
+
+  @public
+  short(to: Address, amount: i128): i128 {
+    this.owner.requireAuth();
+    const token: Token = clientAt(Token, this.tk);
+    const res: Result<i128> = tryCall(token.balance(to));
+    const bal: i128 = unwrapCall(res, Error.NotFound);
+    tokenTransfer(this.tk, contractAddress(), to, amount);
+    emit(Changed, { who: to, value: this.n });
+    return bal;
+  }
+
+  @public
+  reported(to: Address): i128 {
+    const token: Token = clientAt(Token, this.tk);
+    const res: Result<i128> = tryCall(token.balance(to));
+    switch (res) {
+      case Result.Ok(amount):
+        return amount;
+      case Result.Err(_):
+        return 0n;
+    }
+  }
+
+  // @view: reads state only plus the @view-marked client method
+  @view
+  peek(): u32 {
+    if (this.label == "surface") {
+      return this.mapa.get(0) ?? this.n;
+    }
+    return this.n;
+  }
+
+  // @view: reads the token through its @view-marked method
+  @view
+  extBalance(who: Address): i128 {
+    const token: Token = clientAt(Token, this.tk);
+    return token.balance(who);
+  }
+}
+`,
+  },
 ];

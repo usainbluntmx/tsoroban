@@ -77,8 +77,8 @@ npm run demo                  # releases the open escrow below with the local `d
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
 bash scripts/verify-examples.sh   # compiles the eight examples and checks the wasm artifacts
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
-node scripts/property-check.mjs   # compile 14 accepted corpus contracts with cargo check (CI)
-node scripts/behavior-fixtures-check.mjs # tsoroban test on U1/U2 host-abort fixtures (CI)
+node scripts/property-check.mjs   # compile 17 accepted corpus contracts with cargo check (CI)
+node scripts/behavior-fixtures-check.mjs # tsoroban test on U1/U2/V5 host-abort fixtures (CI)
 node scripts/differential-fuzz.mjs  # 240 random functions × 3 inputs vs JS model on host (CI)
 node scripts/literal-state-check.mjs # roundtrip numeric literal state writes and Vec get ?? on the host
 node scripts/auth-mutation-check.mjs # generated auth tests must fail when require_auth() is stripped
@@ -129,8 +129,10 @@ node dist/src/cli.js deploy examples/token/token.ts --out out --network testnet 
 
 `build` and `deploy` reuse the previous wasm when the emitted Rust is byte-identical and the wasm
 still matches its recorded sha256 (`--force` rebuilds unconditionally). `--deny-warnings` turns any
-warning into a failure; mainnet deploys and the MCP tools deny **TSB100** by default (`deploy
---allow-warnings` overrides); the advisory `TSB101` never blocks them.
+warning into a failure; mainnet deploys and the MCP tools deny **TSB100** (missing/path-dependent
+`requireAuth()`) and **TSB103** (authorizing a caller-chosen address and paying out the contract's
+own funds) by default (`deploy --allow-warnings` overrides); the advisory `TSB101` never blocks
+them.
 
 See [docs/language.md](docs/language.md) for the accepted TypeScript subset, the Rust mapping and
 the `TSB###` diagnostics, [`docs/security.md`](docs/security.md) for the trust model and
@@ -336,15 +338,16 @@ Honest list of what a judge will not find in this repository:
   examples generate 133 tests on the host: 37 default-argument behavior assertions, 17 generated
   argument cases and 79 registration, state, smoke and auth tests. The static pass
   (`src/compiler/static-eval.ts`) is conservative: switches, loops that may run, unknown branches,
-  external calls, `Address` parameters, `Vec` returns and payload enums are skipped; it also
-  aborts a single case when its simulated path could trap on the host (integer
-  overflow/underflow, division by zero, `Vec.set` out of range, reading an unset non-default
-  state entry, `requireAuth()` twice in one call), clones values like the language does (a local
-  `Vec` copy is independent of state), and has a step budget. CI's mutation check cannot catch a
+  `Address` parameters, `Vec` returns and payload enums are skipped, and a `@client` call or
+  `unwrapCall` counts as a possible abort; it also aborts a single case when its simulated path
+  could trap on the host (integer overflow/underflow, division by zero, `Vec.set` out of range,
+  reading an unset non-default state entry, `requireAuth()` twice in one call, a trap while
+  evaluating an `emit(...)` payload), clones values like the language does (a local `Vec` copy is
+  independent of state, and pushing an unknown element makes it unknown), and has a step budget. CI's mutation check cannot catch a
   method that fails for another reason before `requireAuth()` with default arguments. Methods
   that can throw before `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no
   auth-rejection test (they have error tests instead). Business logic beyond these deterministic
-  paths is covered by the compiler suite (564 tests with golden Rust files) and the on-chain runs
+  paths is covered by the compiler suite (583 tests with golden Rust files) and the on-chain runs
   above.
 - **Differential fuzzing against a reference model.** `scripts/differential-fuzz.mjs` (CI) generates
   deterministic random contracts (`src/compiler/fuzz-gen.ts` and `src/compiler/fuzz-addr.ts`,
@@ -355,13 +358,14 @@ Honest list of what a judge will not find in this repository:
   copies, `u32` contracts only because `Vec` indices and `len()` are `u32`), `while`/`for`/
   `for...of`, `break`/`continue`, and sibling branches reusing the same local name. Address
   contracts cover equality against state and `contractAddress()`, `Map<Address, u32>`,
-  `Vec<Address>`, and `requireAuth()` on the stored owner under a real `Env` without
-  `mock_all_auths()`, so the host must abort exactly the paths where the model reaches it. A
-  JavaScript reference model evaluates the same AST and predicts a value or a host trap; every
-  function is called with 3 inputs on a fresh contract instance. Default: 8 contracts × 30
-  functions × 3 calls = **240 functions, 720 host executions (227 traps, 493 values, 0 differences
-  with the default seed)**. Any mismatch fails `cargo test` and the script; it does not cover
-  `switch`, structs, enums or `@client` calls yet.
+  `Vec<Address>`, `isEmpty()` and `requireAuth()` on the stored owner under a real `Env` without
+  `mock_all_auths()`, so the host must abort exactly the paths where the model reaches it. `??`
+  fallbacks mix plain leaves with subtraction, division and state reads, which checks that the
+  fallback only runs when the value is missing. A JavaScript reference model evaluates the same
+  AST and predicts a value or a host trap; every function is called with 3 inputs on a fresh
+  contract instance. Default: 8 contracts × 30 functions × 3 calls = **240 functions, 720 host
+  executions (259 traps, 461 values, 0 differences with the default seed)**. Any mismatch fails
+  `cargo test` and the script; it does not cover `switch`, structs, enums or `@client` calls yet.
 - **No mainnet deployment.** Everything is on testnet.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`

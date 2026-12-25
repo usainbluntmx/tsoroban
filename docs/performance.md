@@ -59,15 +59,15 @@ tarball was installed and exercised in a clean directory.
 
 ## CI
 
-- The `test` job runs 564 tests in ~15 s.
+- The `test` job runs 583 tests in ~15 s.
 - The `examples` job builds all eight crates, compiles them with `-D warnings`, and runs the 133
   generated Rust tests (missing-auth rejections plus deterministic error/value assertions) in ~2 minutes from a cold
-  cargo cache (soroban-sdk compile dominates), and runs the compile property: 14 extra crates
+  cargo cache (soroban-sdk compile dominates), and runs the compile property: 17 extra crates
   compile via `cargo check` against the shared target dir, the literal-state roundtrip check
   (numeric literals written to storage and read back on the host) and the auth mutation check on
   a throwing and a no-throw contract (baseline cargo test passes, stripped `require_auth()` makes
-  the missing-auth test fail), plus `behavior-fixtures-check` (eight `tsoroban test` fixtures for
-  the U1/U2 host-abort and growing-loop cases).
+  the missing-auth test fail), plus `behavior-fixtures-check` (twelve `tsoroban test` fixtures for
+  the U1/U2/V5 host-abort and growing-loop cases).
 - Workflow concurrency cancels superseded runs on the same ref.
 
 ## Considered and declined: repeated state-read elimination (CSE)

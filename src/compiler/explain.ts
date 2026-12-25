@@ -290,10 +290,21 @@ const CATALOG: DiagnosticHelp[] = [
     code: "TSB101",
     title: "Warning: authorizing a caller-chosen parameter",
     meaning:
-      "Heuristic: the method calls requireAuth() only on an Address parameter (chosen by whoever calls), writes a non-Map, non-Vec state field without keying a Map write by that address, and has no real guard comparing the parameter with state (directly or through a local alias) that rejects on mismatch or wraps the write. A caller can pass their own address and authorize themselves. It is advisory: it does not block mainnet or the MCP gate for TSB100.",
+      "Heuristic: the method calls requireAuth() only on an Address parameter (chosen by whoever calls), writes a non-Map, non-Vec state field without keying a Map write by that address, and has no real guard comparing the parameter with state (directly or through a local alias) that rejects on mismatch or wraps the write. A caller can pass their own address and authorize themselves. It is advisory: it does not block mainnet or the MCP gate. When the same pattern moves the contract's own funds it is reported as TSB103 instead, which does block the gate.",
     hints: [
       "Compare the address with state (for example this.owner == who) before authorizing, or store per-address data keyed by it with Map.set(who, ...).",
       "If the method is intentionally open, mark it @public.",
+    ],
+  },
+  {
+    code: "TSB103",
+    title: "Warning: own funds sent to a caller-chosen address",
+    meaning:
+      "The method authorizes an Address parameter without comparing it with state and then moves the contract's own funds to an address it controls: tokenTransfer with contractAddress() (or a local holding it) as the source, or a non-view @client call that receives contractAddress() directly, through a local, or inside a struct/Vec literal. Whoever calls can pass their own address, authorize it and take the funds. Authorizing a stored owner/admin address, or comparing the parameter with state before authorizing, clears the warning. It does not depend on @public: like the TSB100 own-funds case, mainnet deploys and the MCP tools refuse it by default.",
+    hints: [
+      "Authorize a stored address (for example this.owner.requireAuth()) or compare the parameter with state: if (to != this.owner) throw Error.NotOwner; before to.requireAuth().",
+      "A Map write keyed by the parameter is not a guard: writing per-address data does not check the caller.",
+      "deploy --allow-warnings overrides the mainnet gate only if paying the caller's own address is intentional.",
     ],
   },
 ];

@@ -11,7 +11,7 @@ builds the wasm with the official Stellar toolchain. The deployed contract is a 
 - Language reference: [`docs/language.md`](docs/language.md)
 - Security model (trust boundaries, storage/auth/TTL, keys, residual risk): [`docs/security.md`](docs/security.md)
 - Performance notes (measured optimizations, declined CSE with data): [`docs/performance.md`](docs/performance.md)
-- Language reference and diagnostics list (`TSB001`-`TSB028` + `TSB100`/`TSB101`): [`docs/language.md`](docs/language.md)
+- Language reference and diagnostics list (`TSB001`-`TSB028` + `TSB100`-`TSB103`): [`docs/language.md`](docs/language.md)
 - Public README (what, who for, how to run): [`README.md`](README.md)
 
 ## How to run
@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 564 tests, no network needed
+npm test                         # tsc + node:test, 583 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -164,10 +164,17 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   always exits) proves x is not the contract and clears the mark. Client call arguments are only
   checked when the argument is Address-typed (`FlowContext.isAddressTyped`); the own-funds message
   is generic (does not say "through tokenTransfer").
-- Emitter storage writes: `setTypes` pins `set::<DataKey, T>` when the value is purely numeric
-  (integer literals default to i32 otherwise); `scripts/literal-state-check.mjs` (CI) roundtrips
-  every scalar type plus Map.set literals and `Vec` get ?? on the host. `nullish` on a state-tested
-  `Vec.get(i) ?? x` emits `emitStateRead(...).get(i).unwrap_or(x)` (Map goes through emitMapGet).
+- Emitter storage writes: `setTypes` pins `set::<DataKey, T>` when the value is purely numeric or
+  an empty `[]` Vec literal; `scripts/literal-state-check.mjs` (CI) roundtrips every scalar type
+  plus Map.set literals and `Vec` get ?? on the host.
+- `??` is lazy: `emitFallback(option, right)` keeps `unwrap_or(...)` when the fallback is a plain
+  leaf (literal, local, parameter) and emits `{ let __f = option; match __f { Some(__x) => __x,
+  None => fallback } }` when it is a call, arithmetic, unary or state read. `Map.get` goes through
+  `emitMapGet(call, fallbackExpr)` and state `Vec.get` through `emitFallback` too. Never go back to
+  a bare `unwrap_or` for non-leaf fallbacks: the fallback would run (and possibly trap or call
+  another contract) even when the value exists.
+- `Vec.isEmpty()` maps to `is_empty()` in both emitter paths (state/local and the call path); the
+  method name is never emitted verbatim.
 - Generated missing-auth tests: `matches!(result, Err(Err(_)))` when `returnsResult`, else
   `result.is_err()` (SDK reports host auth errors as Err(Ok(Error(Context, InvalidAction))) for
   no-throw methods). `auth-mutation-check.mjs` covers both fixtures; methods failing before auth
@@ -188,10 +195,11 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - Static-eval must clone values on reads/assignments (`cloneValue`) so local Vec copies do not
   alias state, keep a step budget (`MAX_SIM_STEPS`), and set `mayTrap` for host aborts (negative or
   >u32 integer intermediates, /0 or %0, `Vec.set` on state, reading an unset non-default state
-  field, `requireAuth()` more than once in a call). A trap only drops the case being simulated;
-  the other argument vectors still produce plans (`u2-underflow` now emits `f_returns_value_1`
-  with `x = 1`). `scripts/behavior-fixtures-check.mjs` (CI) runs `tsoroban test` on the U1/U2
-  fixtures and must stay green.
+  field, `requireAuth()` more than once in a call, any `@client` call or `unwrapCall`, a trap while
+  evaluating an `emit(...)` payload, an unknown element pushed into a local Vec — the Vec becomes
+  unknown). A trap only drops the case being simulated; the other argument vectors still produce
+  plans (`u2-underflow` emits `f_returns_value_1` with `x = 1`). `scripts/behavior-fixtures-check.mjs`
+  (CI) runs `tsoroban test` on the U1/U2/V5 fixtures and must stay green.
 - Differential fuzzing: `src/compiler/fuzz-gen.ts` generates deterministic random integer
   contracts (kinds rotate `u32` / `i64` / `i128`) and `src/compiler/fuzz-addr.ts` generates
   Address contracts; both predict each call with a JS reference model and
@@ -202,8 +210,10 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   every arithmetic op, `/` and `%` by zero trap, `MIN / -1` and `MIN % -1` trap for signed kinds,
   JS BigInt truncation and remainder signs match Rust, state starts from the constructor per fresh
   registration, local `Vec` copy, `for...of` snapshot, `for` update runs on `continue`, `??`
-  fallbacks are side-effect-free leaves (the emitter evaluates them eagerly), and no constant-only
-  arithmetic or literal-zero divisor is generated. Signed-kind literals must be bigint (`5n`);
+  fallbacks are lazy (the model only evaluates them when the key is missing, matching the emitted
+  `match`; they mix plain leaves with subtraction, division and state reads), `isEmpty()` maps to
+  `is_empty()`, and no constant-only arithmetic or literal-zero divisor is generated. Signed-kind
+  literals must be bigint (`5n`);
   `Vec` get/set/len are `u32`-only so signed contracts have no `Vec` state and loop counters stay
   `u32`. Address model rules: ids 0-2 are `Address::generate` accounts, id 3 is the contract
   (`contractAddress()`), the owner is account 0, and those harnesses never call `mock_all_auths`,
@@ -226,10 +236,18 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - TSB100 is path-sensitive (`containsEffect` + `analyzeStatement` returning fall states and a
   violation flag; `return` ends a path, `throw` reverts without violation, early bare `return` is
   fine; `@view` rejects state writes/tokenTransfer with TSB028, `@public` still warns on own funds).
-  TSB101 (`authParamFinding`) is advisory: mainnet/MCP deny only TSB100 (`denyAuthWarnings`);
-  `--deny-warnings` denies all warnings.
+  `authParamFinding` returns `{ param, funds }`: `funds` (TSB103) fires when an authorized
+  `Address` parameter reaches a payout of the contract's own funds (`tokenTransfer` source or the
+  first argument of a non-view `@client` call is `contractAddress()`, a local holding it, or a
+  struct/Vec literal carrying it; `ownLocals`/`ownAggregates` follow simple locals). TSB103 is not
+  silenced by `@public`, is not cleared by a `Map` keyed by the parameter, and blocks mainnet/MCP
+  together with TSB100 (`denyAuthWarnings` checks both codes). TSB101 stays advisory for scalar
+  state writes. `--deny-warnings` denies all warnings.
 - Reserved names: `None`/`Some`/`Ok`/`Err`, contract name and declared type names (via `valueName`),
-  and `String`/`Symbol`/`Address`/`Vec`/`TokenClient`/`IntoVal`/`Val` as types. The emitter calls
+  and `String`/`Symbol`/`Address`/`Vec`/`TokenClient`/`IntoVal`/`Val` as types. Contract methods
+  named `new` or `try_<m>` when `m` exists are TSB026 (they collide with the SDK client's
+  constructor and `try_` wrapper); a `@client` method named `new` is a TS construct signature and
+  fails the parser (TSB001). The emitter calls
   `soroban_sdk::token::TokenClient` fully qualified (no `token::TokenClient` import) so a `@client
   interface Token` does not collide with the SDK import.
 - `scripts/property-check.mjs` (CI, examples job) compiles `src/compiler/property-corpus.ts` with

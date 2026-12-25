@@ -24,7 +24,7 @@ export interface DeployOptions {
   force?: boolean;
   /** Refuse to deploy on any validation warning. */
   denyWarnings?: boolean;
-  /** Refuse to deploy on security warnings (TSB100). */
+  /** Refuse to deploy on security warnings (TSB100, TSB103). */
   denyAuthWarnings?: boolean;
   /** Injectable for tests; defaults to the real buildContract. */
   buildRunner?: (source: string, file: string, options: BuildOptions) => BuildOutcome;

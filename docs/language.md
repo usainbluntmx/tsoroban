@@ -69,6 +69,9 @@ export class Token {
   local is emitted as `mut`. `push`/`set` need a mutable local or a state field: const locals,
   parameters and struct fields cannot be mutated (`TSB001`). `Vec.get(i)` returns an optional value
   and must be unwrapped with `??` (`TSB011`).
+- `isEmpty()` compiles to `is_empty()` on state, local and parameter Vecs. `[]` in a `Vec<T>`
+  position emits a typed empty Vec, so `this.list = []`, `this.map.set(k, [])` and a constructor
+  assignment all compile.
 - Element/index argument types are checked (`TSB003`); other method names are `TSB009`. A `Vec` of
   client types is `TSB019`; `Vec<void>`, `Vec<Vec<...>>`, `Vec<Map<...>>` and `Vec` with the wrong
   arity are `TSB007`.
@@ -350,8 +353,15 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
     (comparing with state, directly or via a local alias, and rejecting on mismatch or guarding the
     write) and a scalar state field is written (without also keying a `Map` write by it); it never
     blocks mainnet or the MCP gate.
+  - `TSB103` is the security version of that finding: the method authorizes an `Address` parameter
+    without comparing it with state and then moves the contract's own funds to the caller's side —
+    `tokenTransfer` with `contractAddress()` (or a local holding it) as the source, or a non-view
+    `@client` call whose first argument is `contractAddress()`, a local holding it, or a struct/Vec
+    literal carrying it. A `Map` write keyed by the parameter is not a guard. `@public` does **not**
+    silence it and it blocks mainnet deploys and the MCP tools like `TSB100`; authorizing a stored
+    owner/admin address or guarding with `if (to != this.owner) throw ...` clears it.
   - `--deny-warnings` on `build`/`deploy` makes all warnings fatal; mainnet deploys and the MCP
-    tools deny `TSB100` by default (`deploy --allow-warnings` overrides).
+    tools deny `TSB100`/`TSB103` by default (`deploy --allow-warnings` overrides).
 - **`switch` is not a JavaScript switch**: cases do not fall through, `break` is rejected
   (`TSB020`), bindings are fresh per case and the match must be exhaustive (`TSB022`). The same
   source would mean something different to `tsc`/Node; read it as a match expression.
@@ -376,7 +386,14 @@ handle declaration, client method calls `handle.method(...)`, `tryCall(handle.me
 `v.len()`, `v.isEmpty()`, `v.get(i)`, `v.push(x)`, `v.set(i, x)`, struct literals with a known
 type, calls to the builtins below,
 `this.<map>.<get|set|has>`, `addr.requireAuth()`, arithmetic `+ - * / %`, comparisons
-`< <= > >= === !== == !=`, logical `&& ||`, unary `! -`, and `??` on `Map.get` results.
+`< <= > >= === !== == !=`, logical `&& ||`, unary `! -`, and `??` on `Map.get` / `Vec.get` results.
+
+- **`??` evaluates the fallback only when the value is missing** (`None`), like TypeScript's
+  nullish coalescing: `this.prices.get(k) ?? oracle.fetch(k)` does not call the oracle when the
+  price exists, and `v.get(i) ?? (10 / x)` does not divide when the element exists. The emitter
+  uses `{ let __f = ...; match __f { Some(__x) => __x, None => ... } }` for fallbacks that are
+  calls, arithmetic, unary expressions or state reads, and the shorter `unwrap_or(...)` for plain
+  leaves (literals, locals, parameters). The old eager `unwrap_or` ran the fallback every time.
 
 ### Builtins
 
@@ -508,12 +525,13 @@ Format: `file:line:col TSB### message`.
 | TSB023 | `Result` problem (`Result<T>` outside a local produced by `tryCall`, malformed `Result`/`InvokeError` use, non-`tryCall` initializer, `Result`/`InvokeError` stored in data) |
 | TSB024 | `unwrapCall` problem (wrong arity, first argument not a `Result<T>`, second argument not `Error.Variant`) |
 | TSB025 | TypeScript syntax error (`TS1005`, `TS1128`, ...) — the file is not valid TypeScript |
-| TSB026 | Reserved or conflicting name (not a Rust identifier, a Rust keyword, a name starting with `__` such as the compiler's `__k`/`__o`/`__v` temporaries, `None`/`Some`/`Ok`/`Err`, `env`/`DataKey`/`ContractError`/`Env`, a name equal to the contract or to a declared type, or a generated `<Client>Client` struct) |
+| TSB026 | Reserved or conflicting name (not a Rust identifier, a Rust keyword, a name starting with `__` such as the compiler's `__k`/`__o`/`__v` temporaries, `None`/`Some`/`Ok`/`Err`, `env`/`DataKey`/`ContractError`/`Env`, a name equal to the contract or to a declared type, a generated `<Client>Client` struct, a method named `new` or a method `try_<m>` when `m` also exists — they collide with the SDK client's constructor and `try_` wrapper) |
 | TSB027 | Invalid `Symbol` literal (not 1-32 characters from `a-z`, `A-Z`, `0-9`, `_`) |
 | TSB028 | `@view` method writes state, calls `tokenTransfer`, or calls a `@client` method not marked `// @view` |
 | TSB100 | Warning: missing or path-dependent `requireAuth()` (an early `return`, branch or loop can reach an effect without it; own funds include `@client` calls receiving `contractAddress()`/unknown origins) |
 | TSB101 | Warning (advisory): authorizes an `Address` parameter without a real guard against state and writes a scalar state field |
 | TSB102 | Warning: a `@client` method comment mentions `@view` but is not a valid marker (`// @view` / `// @view: ...` / `/** @view */` on the immediately preceding line); the method is a normal call |
+| TSB103 | Warning (security gate): authorizes a caller-chosen `Address` parameter without a guard against state and sends the contract's own funds (`tokenTransfer`/non-view `@client` call from `contractAddress()`); not silenced by `@public`, blocks mainnet and the MCP tools |
 
 ## Examples
 
@@ -576,4 +594,4 @@ constructor arguments go after `--`, exactly like `stellar contract deploy`.
 - `lsp` (or the `tsoroban-lsp` bin) is a minimal Language Server Protocol server over stdio for
   editors: `initialize` (full-text document sync), `textDocument/didOpen` / `didChange` / `didClose`
   and `textDocument/publishDiagnostics` carrying the same `TSB###` diagnostics as `check` (errors
-  and the `TSB100`/`TSB101` warnings).
+  and the `TSB100`-`TSB103` warnings).

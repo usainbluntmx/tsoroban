@@ -60,7 +60,8 @@ type Expr =
   | { kind: "mapget"; ty: FuzzIntType; key: Expr; fallback: Expr }
   | { kind: "maphas"; ty: "bool"; key: Expr }
   | { kind: "vecget"; ty: FuzzIntType; vec: VecRef; index: Expr; fallback: Expr }
-  | { kind: "veclen"; ty: FuzzIntType; vec: VecRef };
+  | { kind: "veclen"; ty: FuzzIntType; vec: VecRef }
+  | { kind: "vecisempty"; ty: "bool"; vec: VecRef };
 
 type Stmt =
   | { kind: "var"; name: string; ty: ScalarType; init: Expr }
@@ -182,6 +183,34 @@ class Generator {
     return this.pick(choices);
   }
 
+  /**
+   * A `??` fallback. Plain leaves keep `unwrap_or`; the others (subtraction that can underflow,
+   * division that can hit zero, a state read) must only run when the value is missing, so the
+   * emitter uses a lazy match — and the reference model skips them too.
+   */
+  private fallbackExpr(): Expr {
+    if (this.rng() < 0.55) return this.safeExpr();
+    const coin = this.rng();
+    // At least one operand is non-constant: a literal-only expression would be typed i128 by the
+    // subset (no expected type) instead of the contract's integer type.
+    const operand = (): Expr => {
+      const candidate = this.safeExpr();
+      return this.isConstExpr(candidate) ? this.nonConstExpr() : candidate;
+    };
+    if (coin < 0.4) {
+      return { kind: "bin", ty: this.intType, op: "-", left: operand(), right: operand() };
+    }
+    if (coin < 0.7) {
+      // Never a literal-zero divisor: rustc folds constant divisions before runtime checks.
+      const denom: Expr =
+        this.rng() < 0.5
+          ? this.nonConstExpr()
+          : { kind: "num", ty: this.intType, value: 1 + this.int(9) };
+      return { kind: "bin", ty: this.intType, op: "/", left: operand(), right: denom };
+    }
+    return { kind: "state", ty: this.intType, name: this.pick(["a", "b"]) };
+  }
+
   /** Denominator built from arguments/literals: never a compile-time-proven zero. */
   private denomExpr(_depth: number): Expr {
     const arg = (): Expr => ({ kind: "arg", ty: this.intType, name: this.pick(["x", "y", "z"]) });
@@ -230,6 +259,7 @@ class Generator {
       if (locals.length > 0 && this.rng() < 0.5) {
         return { kind: "local", ty: "bool", name: this.pick(locals) };
       }
+      if (this.hasVec && this.rng() < 0.3) return { kind: "vecisempty", ty: "bool", vec: this.vecRef() };
       return { kind: "bool", ty: "bool", value: this.rng() < 0.5 };
     }
     const roll = this.rng();
@@ -248,6 +278,7 @@ class Generator {
       const op = this.pick(["&&", "||"]);
       return { kind: "bin", ty: "bool", op, left: this.boolExpr(depth - 1), right: this.boolExpr(depth - 1) };
     }
+    if (this.hasVec && this.rng() < 0.5) return { kind: "vecisempty", ty: "bool", vec: this.vecRef() };
     return { kind: "maphas", ty: "bool", key: this.intExpr(depth - 1) };
   }
 
@@ -272,7 +303,7 @@ class Generator {
         kind: "mapget",
         ty: this.intType,
         key: this.intExpr(depth - 1),
-        fallback: this.safeExpr(),
+        fallback: this.fallbackExpr(),
       };
     }
     if (this.hasVec && roll < 0.78) {
@@ -281,7 +312,7 @@ class Generator {
         ty: this.intType,
         vec: this.vecRef(),
         index: this.intExpr(depth - 1),
-        fallback: this.safeExpr(),
+        fallback: this.fallbackExpr(),
       };
     }
     if (this.hasVec && roll < 0.88) return { kind: "veclen", ty: this.intType, vec: this.vecRef() };
@@ -511,6 +542,8 @@ function renderExpr(expr: Expr, intType: FuzzIntType): string {
       return `(${expr.vec.kind === "state" ? "this.list" : expr.vec.name}.get(${renderExpr(expr.index, intType)}) ?? ${renderExpr(expr.fallback, intType)})`;
     case "veclen":
       return `${expr.vec.kind === "state" ? "this.list" : expr.vec.name}.len()`;
+    case "vecisempty":
+      return `${expr.vec.kind === "state" ? "this.list" : expr.vec.name}.isEmpty()`;
   }
 }
 
@@ -711,6 +744,17 @@ function evalExpr(expr: Expr, st: ModelState): Val {
       const item = vec.items[Number(index.v)];
       if (item !== undefined) return { t: "int", v: item };
       return evalExpr(expr.fallback, st);
+    }
+    case "vecisempty": {
+      const items =
+        expr.vec.kind === "state"
+          ? st.list
+          : (() => {
+              const value = evalLocal(expr.vec.name, st);
+              if (value.t !== "vec") throw new Error("not a vec");
+              return value.items;
+            })();
+      return { t: "bool", v: items.length === 0 };
     }
     case "veclen": {
       const items =

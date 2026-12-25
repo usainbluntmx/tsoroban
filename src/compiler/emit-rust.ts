@@ -746,12 +746,15 @@ class Emitter {
             ? this.field(vecRecv.name)
             : undefined;
         if (vecField && !vecField.isMap) {
-          text = `${this.emitStateRead(vecField)}.get(${this.emitExpr(vecCall!.args[0] as Expr)}).unwrap_or(${this.emitExpr(expr.right)})`;
+          text = this.emitFallback(
+            `${this.emitStateRead(vecField)}.get(${this.emitExpr(vecCall!.args[0] as Expr)})`,
+            expr.right,
+          );
         } else if (isMapGet(expr.left)) {
           const call = expr.left as Extract<Expr, { kind: "call" }>;
-          text = this.emitMapGet(call, this.emitExpr(expr.right));
+          text = this.emitMapGet(call, expr.right);
         } else {
-          text = `${this.emitExpr(expr.left)}.unwrap_or(${this.emitExpr(expr.right)})`;
+          text = this.emitFallback(this.emitExpr(expr.left), expr.right);
         }
         break;
       }
@@ -831,13 +834,16 @@ class Emitter {
   private setTypes(value: Expr, type: TypeRef): string {
     let numeric = false;
     let typed = false;
+    let empty = false;
     walkExpr(value, {
       onExpr: (node) => {
         if (node.kind === "number") numeric = true;
+        // An empty Vec literal has no element to infer its type from.
+        if (node.kind === "array" && node.elements.length === 0) empty = true;
         if (node.kind === "ident" || node.kind === "prop" || node.kind === "call") typed = true;
       },
     });
-    return numeric && !typed ? `::<DataKey, ${rustType(type)}>` : "";
+    return empty || (numeric && !typed) ? `::<DataKey, ${rustType(type)}>` : "";
   }
 
   /** Emits an expression in a borrowed position (method receiver, &arg, store by reference). */
@@ -895,7 +901,7 @@ class Emitter {
           : ` env.storage().${storage}().extend_ttl(&DataKey::${field.rustVariant}, ${PERSISTENT_THRESHOLD}, ${PERSISTENT_BUMP});`;
       return `{ let mut __v = ${read}; ${call} env.storage().${storage}().set(&DataKey::${field.rustVariant}, &__v);${ttl} }`;
     }
-    const rustMethod = method;
+    const rustMethod = method === "isEmpty" ? "is_empty" : method;
     const callArgs = args.map((arg) => this.emitExpr(arg)).join(", ");
     return `${this.asReceiver(read)}.${rustMethod}(${callArgs})`;
   }
@@ -904,13 +910,27 @@ class Emitter {
     return `DataKey::${field.rustVariant}(${this.emitExpr(keyExpr)})`;
   }
 
-  private emitMapGet(expr: Extract<Expr, { kind: "call" }>, fallback: string): string {
+  /** `a ?? b` evaluates b only when a is missing; plain leaves keep the shorter unwrap_or. */
+  private emitFallback(option: string, right: Expr): string {
+    let lazy = false;
+    walkExpr(right, {
+      onExpr: (node) => {
+        if (node.kind === "call" || node.kind === "binary" || node.kind === "unary") lazy = true;
+        if (node.kind === "prop" && node.object.kind === "this") lazy = true;
+      },
+    });
+    const fallback = this.emitExpr(right);
+    if (!lazy) return `${option}.unwrap_or(${fallback})`;
+    return `{ let __f = ${option}; match __f { Some(__x) => __x, None => ${fallback} } }`;
+  }
+
+  private emitMapGet(expr: Extract<Expr, { kind: "call" }>, fallback: Expr): string {
     const callee = expr.callee as Extract<Expr, { kind: "prop" }>;
     const object = callee.object as Extract<Expr, { kind: "prop" }>;
     const field = this.field(object.name);
     const key = this.emitMapKey(field, expr.args[0] as Expr);
     const valueType = rustType(field.valueType as TypeRef);
-    return `{ let __k = ${key}; let __o: Option<${valueType}> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, ${PERSISTENT_THRESHOLD}, ${PERSISTENT_BUMP}); } __o.unwrap_or(${fallback}) }`;
+    return `{ let __k = ${key}; let __o: Option<${valueType}> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, ${PERSISTENT_THRESHOLD}, ${PERSISTENT_BUMP}); } ${this.emitFallback("__o", fallback)} }`;
   }
 
   private emitCall(expr: Extract<Expr, { kind: "call" }>): string {
@@ -979,7 +999,8 @@ class Emitter {
         // Map state fields keep their own get/set/has emission below.
         if (!stateField || !stateField.isMap) {
           const base = this.emitBorrowed(receiver);
-          const method = callee.name === "push" ? "push_back" : callee.name;
+          const method =
+            callee.name === "push" ? "push_back" : callee.name === "isEmpty" ? "is_empty" : callee.name;
           const args = expr.args.map((arg) => this.emitExpr(arg)).join(", ");
           return `${base}.${method}(${args})`;
         }

@@ -700,19 +700,87 @@ function containsOwnFundsAlias(expr: Expr, state: FlowState): boolean {
   return false;
 }
 
-/** R3 heuristic: authorizing a caller-chosen parameter before writing a global scalar. */
-interface AuthParamFinding {
-  param: string;
+/** True when the expression is contractAddress() or a local that holds it. */
+function isOwnAddressExpr(expr: Expr, ownLocals: Set<string>): boolean {
+  if (isContractAddressCall(expr)) return true;
+  return expr.kind === "ident" && ownLocals.has(expr.rustName ?? expr.name);
 }
 
-function authParamFinding(method: MethodDecl, fields: Map<string, StateField>): AuthParamFinding | undefined {
+/** True when the expression contains contractAddress() or a local that holds it (struct/Vec literals). */
+function carriesOwnAddress(
+  expr: Expr,
+  ownLocals: Set<string>,
+  ownAggregates: Set<string>,
+): boolean {
+  let found = false;
+  walkExpr(expr, {
+    onExpr: (node) => {
+      if (node.kind === "ident") {
+        const name = node.rustName ?? node.name;
+        if (ownLocals.has(name) || ownAggregates.has(name)) found = true;
+        return;
+      }
+      if (isContractAddressCall(node)) found = true;
+    },
+  });
+  return found;
+}
+
+/**
+ * A transfer out of this contract: `tokenTransfer(token, own, ...)` or a non-view @client call that
+ * receives our own address directly, through a local that holds it, or inside a struct/Vec literal.
+ */
+function sendsOwnFunds(
+  expr: Expr,
+  ownLocals: Set<string>,
+  ownAggregates: Set<string>,
+  ctx: FlowContext,
+): boolean {
+  if (expr.kind !== "call") return false;
+  const callee = expr.callee;
+  if (callee.kind === "ident") {
+    if (callee.name !== "tokenTransfer") return false;
+    const source = expr.args[1];
+    return source !== undefined && isOwnAddressExpr(source, ownLocals);
+  }
+  if (callee.kind !== "prop" || callee.object.kind !== "ident") return false;
+  const handle = callee.object.rustName ?? callee.object.name;
+  const clientName = ctx.clientHandles.get(handle);
+  if (!clientName || ctx.clientMethodIsView(clientName, callee.name)) return false;
+  // Only the first argument (the source by convention): `token.transfer(from, contractAddress(), x)`
+  // deposits into the contract and must not be mistaken for a payout.
+  const first = expr.args[0];
+  if (first === undefined) return false;
+  if (first.kind === "object" || first.kind === "array") {
+    return carriesOwnAddress(first, ownLocals, ownAggregates);
+  }
+  if (first.kind === "ident" && ownAggregates.has(first.rustName ?? first.name)) return true;
+  return isOwnAddressExpr(first, ownLocals);
+}
+
+/** R3/R5 heuristic: authorizing a caller-chosen parameter before a state write or an own-funds transfer. */
+interface AuthParamFinding {
+  param: string;
+  /** The effect is a transfer out of the contract (a security warning, not merely advisory). */
+  funds: boolean;
+}
+
+function authParamFinding(
+  method: MethodDecl,
+  fields: Map<string, StateField>,
+  ctx: FlowContext,
+): AuthParamFinding | undefined {
   const addressParams = method.params.filter((param) => param.type.name === "Address");
   if (addressParams.length === 0) return undefined;
   const paramNames = new Set(addressParams.map((param) => param.name));
   const authorized = new Set<string>();
   const stateAliases = new Set<string>();
+  const ownLocals = new Set<string>();
+  const ownAggregates = new Set<string>();
   let writesScalarState = false;
+  let sendsFunds = false;
   let mapKeyedByParam = false;
+  let stateAuth = false;
 
   const isStateExpr = (expr: Expr): boolean => {
     if (expr.kind === "prop" && !expr.enumOf && expr.object.kind === "this") return true;
@@ -729,16 +797,23 @@ function authParamFinding(method: MethodDecl, fields: Map<string, StateField>): 
     return name;
   };
 
-  // Pass 1: aliases of state fields, authorized parameters, scalar writes, Map writes keyed by param.
+  // Pass 1: aliases of state fields, locals holding contractAddress(), authorized parameters,
+  // scalar writes, own-funds transfers and Map writes keyed by an authorized parameter.
   walkStatements(method.body, {
     onStmt: (stmt) => {
-      if (stmt.kind === "var") {
-        const localName = stmt.rustName ?? stmt.name;
-        if (
-          (stmt.init.kind === "prop" && !stmt.init.enumOf && stmt.init.object.kind === "this") ||
-          (stmt.init.kind === "ident" && stateAliases.has(stmt.init.rustName ?? stmt.init.name))
-        ) {
-          stateAliases.add(localName);
+      if (stmt.kind === "var" || stmt.kind === "assign") {
+        const init = stmt.kind === "var" ? stmt.init : stmt.target.kind === "state" ? undefined : stmt.value;
+        const targetName =
+          stmt.kind === "var" ? (stmt.rustName ?? stmt.name) : stmt.target.kind === "state" ? undefined : (stmt.target.rustName ?? stmt.target.name);
+        if (targetName !== undefined && init !== undefined) {
+          if (init.kind === "prop" && !init.enumOf && init.object.kind === "this") stateAliases.add(targetName);
+          if (init.kind === "ident" && stateAliases.has(init.rustName ?? init.name)) stateAliases.add(targetName);
+          if (isOwnAddressExpr(init, ownLocals)) ownLocals.add(targetName);
+          else if (init.kind === "object" || init.kind === "array") {
+            if (carriesOwnAddress(init, ownLocals, ownAggregates)) ownAggregates.add(targetName);
+          } else if (init.kind === "ident" && ownAggregates.has(init.rustName ?? init.name)) {
+            ownAggregates.add(targetName);
+          }
         }
       }
       if (stmt.kind === "assign" && stmt.target.kind === "state") {
@@ -747,8 +822,10 @@ function authParamFinding(method: MethodDecl, fields: Map<string, StateField>): 
       }
     },
     onExpr: (expr) => {
+      if (sendsOwnFunds(expr, ownLocals, ownAggregates, ctx)) sendsFunds = true;
       if (expr.kind !== "call" || expr.callee.kind !== "prop") return;
       const callee = expr.callee;
+      if (callee.name === "requireAuth" && isStateExpr(callee.object)) stateAuth = true;
       if (callee.name === "requireAuth" && callee.object.kind === "ident" && paramNames.has(callee.object.name)) {
         authorized.add(callee.object.name);
       }
@@ -766,10 +843,14 @@ function authParamFinding(method: MethodDecl, fields: Map<string, StateField>): 
       }
     },
   });
-  if (authorized.size === 0 || !writesScalarState || mapKeyedByParam) return undefined;
+  // Authorizing state (owner/admin) is the intended pattern; @public is handled by the caller.
+  if (authorized.size === 0 || stateAuth) return undefined;
+  if (!sendsFunds) {
+    if (!writesScalarState || mapKeyedByParam) return undefined;
+  }
 
   // Pass 2: is there a comparison between an authorized parameter and state that actually guards?
-  const containsScalarWrite = (stmts: Stmt[]): boolean => {
+  const containsEffect = (stmts: Stmt[]): boolean => {
     let found = false;
     walkStatements(stmts, {
       onStmt: (stmt) => {
@@ -777,6 +858,9 @@ function authParamFinding(method: MethodDecl, fields: Map<string, StateField>): 
           const field = fields.get(stmt.target.name);
           if (field && !isMap(field.type) && !isVec(field.type)) found = true;
         }
+      },
+      onExpr: (expr) => {
+        if (sendsOwnFunds(expr, ownLocals, ownAggregates, ctx)) found = true;
       },
     });
     return found;
@@ -812,16 +896,16 @@ function authParamFinding(method: MethodDecl, fields: Map<string, StateField>): 
         // if (who != state) { throw/return; } protects everything after it.
         if (branchExits(stmt.then)) guarded = true;
       } else {
-        // if (who == state) { writes } else { throw/return; } or a positive guard around writes.
+        // if (who == state) { writes } else { throw/return; } or a positive guard around effects.
         if (stmt.else && branchExits(stmt.else)) guarded = true;
-        else if (containsScalarWrite(stmt.then) && !(stmt.else && containsScalarWrite(stmt.else))) {
+        else if (containsEffect(stmt.then) && !(stmt.else && containsEffect(stmt.else))) {
           guarded = true;
         }
       }
     },
   });
   if (guarded) return undefined;
-  return { param: [...authorized][0] as string };
+  return { param: [...authorized][0] as string, funds: sendsFunds };
 }
 
 export function validate(ast: SubsetAST): Diagnostic[] {
@@ -1489,11 +1573,26 @@ class Validator {
         }
       }
       const key = method.isConstructor ? "@constructor" : method.name;
+      if (!method.isConstructor && method.name === "new") {
+        this.error("TSB026", method, `method 'new' conflicts with the generated client constructor`);
+      }
       if (this.methods.has(key)) {
         this.error("TSB015", method, `duplicate method '${method.name}'`);
         continue;
       }
       this.methods.set(key, method);
+    }
+    // The SDK client exposes try_<method> for every method: a method named try_<m> collides with it.
+    for (const method of contract.methods) {
+      if (method.isConstructor || !method.name.startsWith("try_")) continue;
+      const base = method.name.slice(4);
+      if (this.methods.has(base)) {
+        this.error(
+          "TSB026",
+          method,
+          `method '${method.name}' conflicts with the generated fallible client method for '${base}'`,
+        );
+      }
     }
 
     for (const method of contract.methods) {
@@ -1598,7 +1697,8 @@ class Validator {
         }
       }
     } else {
-      const flow = analyzeMethodFlow(method, this.flowContext(method));
+      const flowCtx = this.flowContext(method);
+      const flow = analyzeMethodFlow(method, flowCtx);
       flowFlags = flow;
       if (flow.effectViolation) {
         const ownMessage = `'${method.name}' moves the contract's own funds (tokenTransfer or a @client call) but never calls requireAuth() on every path`;
@@ -1634,15 +1734,21 @@ class Validator {
           );
         }
       }
-      if (method.isPublic !== true) {
-        const finding = authParamFinding(method, this.fields);
-        if (finding) {
-          this.warn(
-            "TSB101",
-            method,
-            `'${method.name}' writes global state after authorizing parameter '${finding.param}'; anyone can pass their own address (compare it with state or mark the method @public)`,
-          );
-        }
+      const finding = authParamFinding(method, this.fields, flowCtx);
+      if (finding?.funds) {
+        // Moving the contract's own funds after authorizing a caller-chosen address: like the TSB100
+        // own-funds case, @public does not silence it and the mainnet/MCP gate blocks it.
+        this.warn(
+          "TSB103",
+          method,
+          `'${method.name}' sends the contract's own funds to an address chosen by the caller: it authorizes parameter '${finding.param}' without comparing it with state (anyone can pass their own address; compare it with a stored owner/admin address, e.g. if (${finding.param} != this.owner) throw ..., or authorize that stored address directly)`,
+        );
+      } else if (finding && method.isPublic !== true) {
+        this.warn(
+          "TSB101",
+          method,
+          `'${method.name}' writes global state after authorizing parameter '${finding.param}'; anyone can pass their own address (compare it with state or mark the method @public)`,
+        );
       }
     }
     if (!method.isConstructor && flowFlags !== undefined) {

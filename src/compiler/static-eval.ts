@@ -475,7 +475,11 @@ class Simulator {
   private execExprStmt(expr: Expr, env: SimEnv): boolean {
     if (expr.kind !== "call") return false;
     const callee = expr.callee;
-    if (callee.kind === "ident") return callee.name === "emit";
+    if (callee.kind === "ident") {
+      if (callee.name !== "emit") return false;
+      for (const arg of expr.args.slice(1)) this.evalExpr(arg, env);
+      return true;
+    }
     if (callee.kind !== "prop") return false;
     if (callee.name === "requireAuth") {
       this.evalExpr(callee.object, env);
@@ -663,6 +667,8 @@ class Simulator {
   private evalCall(expr: Extract<Expr, { kind: "call" }>, env: SimEnv): StaticValue | undefined {
     const callee = expr.callee;
     for (const arg of expr.args) this.evalExpr(arg, env);
+    // unwrapCall may return Err from the method.
+    if (callee.kind === "ident" && callee.name === "unwrapCall") this.mayTrap = true;
     if (callee.kind !== "prop") return undefined;
     const fieldName = callee.object.kind === "prop" && callee.object.object.kind === "this" ? callee.object.name : undefined;
     if (fieldName !== undefined) {
@@ -750,12 +756,18 @@ class Simulator {
         }
         if (callee.name === "push") {
           const value = expr.args[0] ? cloneValue(this.evalExpr(expr.args[0], env)) : undefined;
-          if (value === undefined) return undefined;
+          if (value === undefined) {
+            // Unknown element: the Vec is unknown from here on.
+            env.locals.set(callee.object.rustName ?? callee.object.name, undefined);
+            return undefined;
+          }
           local.items.push(value);
           return undefined;
         }
       }
     }
+    // Anything else (a client call) runs code we cannot see: it may trap.
+    this.mayTrap = true;
     return undefined;
   }
 }

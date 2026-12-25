@@ -17,13 +17,13 @@ Commands:
   check <file.ts>                 Validate a contract file and report diagnostics
   build <file.ts> [--out dir]     Compile TypeScript to Rust and build the wasm
                                   --force rebuilds even when the Rust is unchanged
-                                  --deny-warnings fails on TSB100 and other warnings
+                                  --deny-warnings fails on TSB100/TSB103 and other warnings
   deploy <file.ts> [options]      Compile, build and deploy to a Stellar network
                                   --network <testnet|mainnet|futurenet|localnet>
                                   --source <identity>
                                   --alias <name>
                                   --deny-warnings fails on any warning
-                                  --allow-warnings skips the mainnet TSB100 gate
+                                  --allow-warnings skips the mainnet TSB100/TSB103 gate
   test <file.ts> [--out dir]      Generate and run the Rust unit tests with cargo test
   fmt <file.ts> [--check]         Print the generated Rust formatted with rustfmt
                                   --check exits 1 when the emitted Rust is not clean

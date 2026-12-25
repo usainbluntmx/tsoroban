@@ -90,7 +90,7 @@ export interface BuildToolInput extends SourceInput {
   includeRust?: boolean;
   /** Set to false to only emit the Rust project without running cargo/Stellar CLI. */
   compile?: boolean;
-  /** Allow validation warnings (TSB100) instead of refusing the build. */
+  /** Allow validation warnings (TSB100/TSB103) instead of refusing the build. */
   allowWarnings?: boolean;
 }
 
@@ -142,7 +142,7 @@ export interface DeployToolInput extends SourceInput {
   ctorArgs?: string[];
   out?: string;
   includeRust?: boolean;
-  /** Allow validation warnings (TSB100) instead of refusing the deploy. */
+  /** Allow validation warnings (TSB100/TSB103) instead of refusing the deploy. */
   allowWarnings?: boolean;
 }
 
