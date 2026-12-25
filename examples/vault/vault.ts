@@ -37,6 +37,7 @@ export class Vault {
     return current + amount;
   }
 
+  // Custodial vault: only the owner can withdraw, to any destination.
   withdraw(to: Address, amount: i128): i128 {
     this.owner.requireAuth();
     if (amount <= 0n) {
@@ -56,6 +57,8 @@ export class Vault {
     return this.shares.get(who) ?? 0n;
   }
 
+  // @public: read-only view over the token client.
+  @public
   tokenBalance(): i128 {
     const token: Token = clientAt(Token, this.token);
     return token.balance(contractAddress());

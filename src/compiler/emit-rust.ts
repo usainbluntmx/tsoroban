@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Expr, Stmt } from "./ast.js";
 import { emitTests } from "./emit-tests.js";
+import { CARGO_LOCK_TEMPLATE } from "./lockfile.js";
+import { walkStatements } from "./walk.js";
 import type { ContractIR, IRFunction, IRStateField } from "./ir.js";
 import { isMap, rustType, type Durability, type TypeRef } from "./types.js";
 
@@ -37,6 +39,8 @@ class Emitter {
     | { kind: "forOf"; label: string | undefined }
   )[] = [];
   private loopCounter = 0;
+  private loopDepth = 0;
+  private readonly declLoopDepth = new Map<string, number>();
 
   constructor(private readonly ir: ContractIR) {}
 
@@ -133,22 +137,13 @@ class Emitter {
         visit(method.returnType);
       }
     }
-    const walkLocals = (stmts: Stmt[]): void => {
-      for (const stmt of stmts) {
-        if (stmt.kind === "var") {
-          visit(stmt.type);
-        } else if (stmt.kind === "if") {
-          walkLocals(stmt.then);
-          if (stmt.else) walkLocals(stmt.else);
-        } else if (stmt.kind === "while") {
-          walkLocals(stmt.body);
-        } else if (stmt.kind === "for") {
-          if (stmt.init && stmt.init.kind === "var") visit(stmt.init.type);
-          walkLocals(stmt.body);
-        }
-      }
-    };
-    for (const fn of this.ir.functions) walkLocals(fn.body);
+    for (const fn of this.ir.functions) {
+      walkStatements(fn.body, {
+        onStmt: (stmt) => {
+          if (stmt.kind === "var") visit(stmt.type);
+        },
+      });
+    }
     for (const typeName of ["Address", "String", "Symbol", "Vec"]) {
       if (types.has(typeName)) items.add(typeName);
     }
@@ -164,9 +159,13 @@ class Emitter {
   }
 
   private emitConsts(): void {
-    const usesInstance = this.ir.features.usesInstance;
-    const usesPersistent =
-      this.ir.features.usesPersistent || this.ir.features.usesTemporary;
+    // Emit only the TTL constants the generated bodies actually reference, so a contract whose
+    // instance/persistent state is only touched by the constructor (or only read from temporary
+    // storage) compiles under -D warnings without dead-code errors.
+    const usesInstance = this.ir.functions.some(
+      (fn) => !fn.isConstructor && this.touchesInstance(fn),
+    );
+    const usesPersistent = this.ir.functions.some((fn) => this.usesBalanceConstants(fn));
     if (!usesInstance && !usesPersistent) return;
     this.push(`const DAY_IN_LEDGERS: u32 = ${DAY_IN_LEDGERS};`);
     if (usesInstance) {
@@ -216,7 +215,7 @@ class Emitter {
   private emitStructs(): void {
     for (const struct of this.ir.structs) {
       this.push("#[contracttype]");
-      this.push("#[derive(Clone)]");
+      this.push("#[derive(Clone, Debug, Eq, PartialEq)]");
       this.push(`pub struct ${struct.name} {`);
       for (const field of struct.fields) {
         this.push(`    pub ${field.name}: ${rustType(field.type)},`);
@@ -311,11 +310,10 @@ class Emitter {
     this.clientHandles = new Set<string>();
     this.loopStack = [];
     this.loopCounter = 0;
+    this.loopDepth = 0;
+    this.declLoopDepth.clear();
     const tracked = this.collectTracked(fn);
-    const mapFields = new Set(
-      this.ir.state.filter((field) => field.isMap).map((field) => field.name),
-    );
-    this.uses = new UseTracker(tracked, fn.body, this.clientHandles, mapFields);
+    this.uses = new UseTracker(tracked, fn.body);
 
     const params = fn.params.map((param) => `${param.name}: ${rustType(param.type)}`);
     const signature = [`env: Env`, ...params].join(", ");
@@ -349,27 +347,20 @@ class Emitter {
     for (const param of fn.params) {
       if (!isCopy(param.type)) tracked.set(param.name, param.type);
     }
-    const walk = (stmts: Stmt[]): void => {
-      for (const stmt of stmts) {
+    walkStatements(fn.body, {
+      onStmt: (stmt) => {
         if (stmt.kind === "var") {
           const isClient = this.ir.clients.some((client) => client.name === stmt.type.name);
           if (isClient) this.clientHandles.add(stmt.name);
           if (!isCopy(stmt.type) && !isClient) tracked.set(stmt.name, stmt.type);
-        } else if (stmt.kind === "if") {
-          walk(stmt.then);
-          if (stmt.else) walk(stmt.else);
-        } else if (stmt.kind === "while") {
-          walk(stmt.body);
         } else if (stmt.kind === "for") {
           if (stmt.init && stmt.init.kind === "var" && !isCopy(stmt.init.type)) {
             tracked.set(stmt.init.name, stmt.init.type);
           }
-          walk(stmt.body);
         } else if (stmt.kind === "forOf") {
           if (stmt.elementType && !isCopy(stmt.elementType)) {
             tracked.set(stmt.name, stmt.elementType);
           }
-          walk(stmt.body);
         } else if (stmt.kind === "switch") {
           for (const item of stmt.cases) {
             if (item.bindingTypes) {
@@ -389,67 +380,79 @@ class Emitter {
                 });
               }
             }
-            walk(item.body);
           }
-          if (stmt.defaultBody) walk(stmt.defaultBody);
         }
-      }
-    };
-    walk(fn.body);
+      },
+    });
     return tracked;
+  }
+
+  /** True when any expression would emit extend_ttl with the balance TTL constants. */
+  private usesBalanceConstants(fn: IRFunction): boolean {
+    const findField = (name: string): IRStateField | undefined =>
+      this.ir.state.find((candidate) => candidate.name === name);
+    let used = false;
+    walkStatements(fn.body, {
+      onStmt: (stmt) => {
+        if (stmt.kind !== "assign" || stmt.target.kind !== "state") return;
+        const field = findField(stmt.target.name);
+        if (field && field.durability !== "instance") used = true;
+      },
+      onExpr: (expr) => {
+        if (
+          expr.kind === "call" &&
+          expr.callee.kind === "prop" &&
+          expr.callee.object.kind === "prop" &&
+          expr.callee.object.object.kind === "this"
+        ) {
+          const field = findField(expr.callee.object.name);
+          if (!field) return;
+          if (field.isMap) {
+            if (expr.callee.name === "get" || expr.callee.name === "set") used = true;
+            return;
+          }
+          if (field.type.name === "Vec" && field.durability !== "instance") {
+            if (
+              field.durability === "persistent" ||
+              expr.callee.name === "push" ||
+              expr.callee.name === "set"
+            ) {
+              used = true;
+            }
+          }
+          return;
+        }
+        if (expr.kind === "prop" && !expr.enumOf && expr.object.kind === "this") {
+          const field = findField(expr.name);
+          if (field && !field.isMap && field.durability === "persistent") used = true;
+        }
+      },
+    });
+    return used;
   }
 
   private touchesInstance(fn: IRFunction): boolean {
     const isInstance = (name: string): boolean =>
       this.ir.state.some((field) => field.name === name && field.durability === "instance");
-    const count = (stmts: Stmt[]): boolean => {
-      for (const stmt of stmts) {
-        switch (stmt.kind) {
-          case "assign":
-            if (stmt.target.kind === "state" && isInstance(stmt.target.name)) return true;
-            if (exprTouches(stmt.value, isInstance)) return true;
-            break;
-          case "var":
-            if (exprTouches(stmt.init, isInstance)) return true;
-            break;
-          case "if":
-            if (exprTouches(stmt.test, isInstance)) return true;
-            if (count(stmt.then)) return true;
-            if (stmt.else && count(stmt.else)) return true;
-            break;
-          case "while":
-            if (exprTouches(stmt.test, isInstance)) return true;
-            if (count(stmt.body)) return true;
-            break;
-          case "for":
-            if (stmt.init && stmt.init.kind === "var" && exprTouches(stmt.init.init, isInstance)) {
-              return true;
-            }
-            if (exprTouches(stmt.test, isInstance)) return true;
-            if (count(stmt.body)) return true;
-            break;
-          case "forOf":
-            if (exprTouches(stmt.iterable, isInstance)) return true;
-            if (count(stmt.body)) return true;
-            break;
-          case "switch":
-            if (exprTouches(stmt.selector, isInstance)) return true;
-            if (stmt.cases.some((item) => count(item.body))) return true;
-            if (stmt.defaultBody && count(stmt.defaultBody)) return true;
-            break;
-          case "return":
-            if (stmt.value && exprTouches(stmt.value, isInstance)) return true;
-            break;
-          case "expr":
-            if (exprTouches(stmt.expr, isInstance)) return true;
-            break;
-          default:
-            break;
+    let found = false;
+    walkStatements(fn.body, {
+      onStmt: (stmt) => {
+        if (stmt.kind === "assign" && stmt.target.kind === "state" && isInstance(stmt.target.name)) {
+          found = true;
         }
-      }
-      return false;
-    };
-    return count(fn.body);
+      },
+      onExpr: (expr) => {
+        if (
+          expr.kind === "prop" &&
+          !expr.enumOf &&
+          expr.object.kind === "this" &&
+          isInstance(expr.name)
+        ) {
+          found = true;
+        }
+      },
+    });
+    return found;
   }
 
   // ---------- statements ----------
@@ -472,6 +475,7 @@ class Emitter {
           return;
         }
         const mut = this.uses?.isReassigned(stmt.name) ? "mut " : "";
+        this.declLoopDepth.set(stmt.name, this.loopDepth);
         this.push(`${pad}let ${mut}${stmt.name}: ${rustType(stmt.type)} = ${this.emitExpr(stmt.init)};`);
         return;
       }
@@ -505,10 +509,13 @@ class Emitter {
         return;
       }
       case "while": {
-        this.push(`${pad}while ${this.emitExpr(stmt.test)} {`);
+        this.loopDepth += 1;
+        const test = this.emitExpr(stmt.test);
+        this.push(`${pad}while ${test} {`);
         this.loopStack.push({ kind: "while" });
         for (const inner of stmt.body) this.emitStmt(inner, indent + 4);
         this.loopStack.pop();
+        this.loopDepth -= 1;
         this.push(`${pad}}`);
         return;
       }
@@ -519,8 +526,10 @@ class Emitter {
         this.loopCounter += 1;
         const label = hasBreak ? `tsoroban_for_${this.loopCounter}` : undefined;
         const stepLabel = hasContinue ? `tsoroban_step_${this.loopCounter}` : undefined;
+        this.loopDepth += 1;
+        const test = this.emitExpr(stmt.test);
         this.push(`${pad}${label ? `'${label}: ` : ""}loop {`);
-        this.push(`${pad}    if !(${this.emitExpr(stmt.test)}) {`);
+        this.push(`${pad}    if !(${test}) {`);
         this.push(`${pad}        ${label ? `break '${label};` : "break;"}`);
         this.push(`${pad}    }`);
         this.loopStack.push({ kind: "for", label, stepLabel });
@@ -533,6 +542,7 @@ class Emitter {
         }
         this.loopStack.pop();
         if (stmt.update) this.emitStmt(stmt.update, indent + 4);
+        this.loopDepth -= 1;
         this.push(`${pad}}`);
         return;
       }
@@ -541,12 +551,16 @@ class Emitter {
         const needsMut = !stmt.isConst && assignsLocal(stmt.body, stmt.name);
         this.loopCounter += 1;
         const label = hasBreak ? `tsoroban_for_${this.loopCounter}` : undefined;
+        const iterable = this.emitBorrowed(stmt.iterable);
         this.push(
-          `${pad}${label ? `'${label}: ` : ""}for ${needsMut ? "mut " : ""}${stmt.name} in ${this.emitBorrowed(stmt.iterable)}.iter() {`,
+          `${pad}${label ? `'${label}: ` : ""}for ${needsMut ? "mut " : ""}${stmt.name} in ${iterable}.iter() {`,
         );
+        this.loopDepth += 1;
+        this.declLoopDepth.set(stmt.name, this.loopDepth);
         this.loopStack.push({ kind: "forOf", label });
         for (const inner of stmt.body) this.emitStmt(inner, indent + 4);
         this.loopStack.pop();
+        this.loopDepth -= 1;
         this.push(`${pad}}`);
         return;
       }
@@ -569,6 +583,9 @@ class Emitter {
         return;
       }
       case "switch": {
+        for (const item of stmt.cases) {
+          for (const binding of item.bindings) this.declLoopDepth.set(binding, this.loopDepth);
+        }
         this.push(`${pad}match ${this.emitExpr(stmt.selector)} {`);
         const isResult = stmt.enumName === "Result";
         const isInvokeError = stmt.enumName === "InvokeError";
@@ -679,7 +696,8 @@ class Emitter {
         text = this.emitCall(expr);
         break;
       case "binary": {
-        const left = this.emitExpr(expr.left, precedence);
+        const nonAssociative = ["==", "!=", "===", "!==", "<", "<=", ">", ">="].includes(expr.op);
+        const left = this.emitExpr(expr.left, nonAssociative ? precedence + 1 : precedence);
         const right = this.emitExpr(expr.right, precedence + 1);
         text = `${left} ${rustOp(expr.op)} ${right}`;
         break;
@@ -779,7 +797,11 @@ class Emitter {
 
   private emitIdent(name: string): string {
     if (!this.uses) return name;
-    return this.uses.take(name) ? `${name}.clone()` : name;
+    const wantsClone = this.uses.take(name);
+    const declaredAt = this.declLoopDepth.get(name) ?? 0;
+    // A loop body repeats: a value created outside the loop is moved on the first iteration.
+    const crossesLoop = this.loopDepth > declaredAt && this.uses.isTracked(name);
+    return wantsClone || crossesLoop ? `${name}.clone()` : name;
   }
 
   private emitStateRead(field: IRStateField): string {
@@ -792,7 +814,12 @@ class Emitter {
     }
     // Persistent and temporary entries can be missing: extend the TTL only when the
     // entry exists, otherwise extend_ttl traps with Error(Storage, MissingValue).
-    return `{ let __k = DataKey::${field.rustVariant}; let __o: Option<${valueType}> = env.storage().${storage}().get(&__k); if __o.is_some() { env.storage().${storage}().extend_ttl(&__k, ${PERSISTENT_THRESHOLD}, ${PERSISTENT_BUMP}); } __o.${unwrap} }`;
+    // Temporary entries are not extended on read: reading must not keep expiring data alive.
+    const extend =
+      field.durability === "persistent"
+        ? `if __o.is_some() { env.storage().persistent().extend_ttl(&__k, ${PERSISTENT_THRESHOLD}, ${PERSISTENT_BUMP}); } `
+        : "";
+    return `{ let __k = DataKey::${field.rustVariant}; let __o: Option<${valueType}> = env.storage().${storage}().get(&__k); ${extend}__o.${unwrap} }`;
   }
 
   private emitStateVecCall(field: IRStateField, method: string, args: Expr[]): string {
@@ -926,10 +953,10 @@ const BINARY_PRECEDENCE: Record<string, number> = {
   "!=": 3,
   "===": 3,
   "!==": 3,
-  "<": 4,
-  "<=": 4,
-  ">": 4,
-  ">=": 4,
+  "<": 3,
+  "<=": 3,
+  ">": 3,
+  ">=": 3,
   "+": 5,
   "-": 5,
   "*": 6,
@@ -1072,26 +1099,6 @@ function isMapGet(expr: Expr): boolean {
   );
 }
 
-function exprTouches(expr: Expr, predicate: (name: string) => boolean): boolean {
-  switch (expr.kind) {
-    case "prop":
-      if (expr.object.kind === "this") return predicate(expr.name);
-      return exprTouches(expr.object, predicate);
-    case "call":
-      if (exprTouches(expr.callee, predicate)) return true;
-      return expr.args.some((arg) => exprTouches(arg, predicate));
-    case "binary":
-      return exprTouches(expr.left, predicate) || exprTouches(expr.right, predicate);
-    case "nullish":
-      return exprTouches(expr.left, predicate) || exprTouches(expr.right, predicate);
-    case "unary":
-      return exprTouches(expr.operand, predicate);
-    case "object":
-      return expr.props.some((prop) => exprTouches(prop.value, predicate));
-    default:
-      return false;
-  }
-}
 
 // ---------- use tracking (clone pass) ----------
 
@@ -1099,15 +1106,31 @@ class UseTracker {
   private readonly remaining = new Map<string, number>();
   private readonly reassigned = new Set<string>();
 
-  constructor(
-    tracked: Map<string, TypeRef>,
-    body: Stmt[],
-    private readonly handles: Set<string>,
-    private readonly mapFields: Set<string>,
-  ) {
+  constructor(tracked: Map<string, TypeRef>, body: Stmt[]) {
     for (const name of tracked.keys()) this.remaining.set(name, 0);
-    this.countStmts(body);
-    this.findReassignments(body);
+    walkStatements(body, {
+      onStmt: (stmt) => {
+        if (stmt.kind === "assign" && stmt.target.kind === "local") {
+          this.reassigned.add(stmt.target.name);
+        }
+      },
+      onExpr: (expr) => {
+        if (expr.kind === "ident") {
+          this.countIdent(expr.name);
+        } else if (
+          expr.kind === "call" &&
+          expr.callee.kind === "prop" &&
+          expr.callee.object.kind === "ident" &&
+          (expr.callee.name === "push" || expr.callee.name === "set")
+        ) {
+          this.reassigned.add(expr.callee.object.name);
+        }
+      },
+    });
+  }
+
+  isTracked(name: string): boolean {
+    return this.remaining.has(name);
   }
 
   isReassigned(name: string): boolean {
@@ -1135,172 +1158,12 @@ class UseTracker {
     if (current === undefined) return;
     this.remaining.set(name, current + 1);
   }
-
-  private countStmts(stmts: Stmt[]): void {
-    for (const stmt of stmts) {
-      switch (stmt.kind) {
-        case "var":
-          this.countExpr(stmt.init);
-          break;
-        case "assign":
-          this.countExpr(stmt.value);
-          break;
-        case "if":
-          this.countExpr(stmt.test);
-          this.countStmts(stmt.then);
-          if (stmt.else) this.countStmts(stmt.else);
-          break;
-        case "while":
-          this.countExpr(stmt.test);
-          this.countStmts(stmt.body);
-          break;
-        case "for":
-          if (stmt.init) this.countStmts([stmt.init]);
-          this.countExpr(stmt.test);
-          this.countStmts(stmt.body);
-          break;
-        case "forOf":
-          this.countExpr(stmt.iterable);
-          this.countStmts(stmt.body);
-          break;
-        case "switch":
-          this.countExpr(stmt.selector);
-          for (const item of stmt.cases) this.countStmts(item.body);
-          if (stmt.defaultBody) this.countStmts(stmt.defaultBody);
-          break;
-        case "return":
-          if (stmt.value) this.countExpr(stmt.value);
-          break;
-        case "expr":
-          this.countExpr(stmt.expr);
-          break;
-        default:
-          break;
-      }
-    }
-  }
-
-  private countExpr(expr: Expr): void {
-    switch (expr.kind) {
-      case "ident":
-        this.countIdent(expr.name);
-        return;
-      case "prop":
-        this.countExpr(expr.object);
-        return;
-      case "call": {
-        const callee = expr.callee;
-        if (callee.kind === "prop") this.countExpr(callee.object);
-        for (const arg of expr.args) this.countExpr(arg);
-        return;
-      }
-      case "binary":
-        this.countExpr(expr.left);
-        this.countExpr(expr.right);
-        return;
-      case "nullish":
-        this.countExpr(expr.left);
-        this.countExpr(expr.right);
-        return;
-      case "unary":
-        this.countExpr(expr.operand);
-        return;
-      case "object":
-        for (const prop of expr.props) this.countExpr(prop.value);
-        return;
-      case "array":
-        for (const element of expr.elements) this.countExpr(element);
-        return;
-      default:
-        return;
-    }
-  }
-
-  private scanExprMutations(expr: Expr): void {
-    switch (expr.kind) {
-      case "call": {
-        const callee = expr.callee;
-        if (
-          callee.kind === "prop" &&
-          callee.object.kind === "ident" &&
-          (callee.name === "push" || callee.name === "set")
-        ) {
-          this.reassigned.add(callee.object.name);
-        }
-        if (callee.kind === "prop") this.scanExprMutations(callee.object);
-        for (const arg of expr.args) this.scanExprMutations(arg);
-        return;
-      }
-      case "binary":
-        this.scanExprMutations(expr.left);
-        this.scanExprMutations(expr.right);
-        return;
-      case "nullish":
-        this.scanExprMutations(expr.left);
-        this.scanExprMutations(expr.right);
-        return;
-      case "unary":
-        this.scanExprMutations(expr.operand);
-        return;
-      case "object":
-        for (const prop of expr.props) this.scanExprMutations(prop.value);
-        return;
-      case "array":
-        for (const element of expr.elements) this.scanExprMutations(element);
-        return;
-      default:
-        return;
-    }
-  }
-
-  private findReassignments(stmts: Stmt[]): void {
-    for (const stmt of stmts) {
-      switch (stmt.kind) {
-        case "assign":
-          if (stmt.target.kind === "local") this.reassigned.add(stmt.target.name);
-          this.scanExprMutations(stmt.value);
-          break;
-        case "var":
-          this.scanExprMutations(stmt.init);
-          break;
-        case "expr":
-          this.scanExprMutations(stmt.expr);
-          break;
-        case "if":
-          this.scanExprMutations(stmt.test);
-          this.findReassignments(stmt.then);
-          if (stmt.else) this.findReassignments(stmt.else);
-          break;
-        case "while":
-          this.scanExprMutations(stmt.test);
-          this.findReassignments(stmt.body);
-          break;
-        case "for":
-          if (stmt.init) this.findReassignments([stmt.init]);
-          if (stmt.update) this.findReassignments([stmt.update]);
-          this.scanExprMutations(stmt.test);
-          this.findReassignments(stmt.body);
-          break;
-        case "forOf":
-          this.scanExprMutations(stmt.iterable);
-          this.findReassignments(stmt.body);
-          break;
-        case "switch":
-          this.scanExprMutations(stmt.selector);
-          for (const item of stmt.cases) this.findReassignments(item.body);
-          if (stmt.defaultBody) this.findReassignments(stmt.defaultBody);
-          break;
-        case "return":
-          if (stmt.value) this.scanExprMutations(stmt.value);
-          break;
-        default:
-          break;
-      }
-    }
-  }
 }
 
 // ---------- project scaffolding for `tsoroban build` ----------
+
+/** Rust toolchain pinned in every generated crate (matches the wasm hashes in the README). */
+export const PINNED_RUST = "1.101.0";
 
 export interface BuildProject {
   name: string;
@@ -1354,9 +1217,13 @@ lto = true
 `,
   );
   writeFileSync(
+    join(dir, "Cargo.lock"),
+    CARGO_LOCK_TEMPLATE.replace("__CRATE__", packageName),
+  );
+  writeFileSync(
     join(dir, "rust-toolchain.toml"),
     `[toolchain]
-channel = "stable"
+channel = "${PINNED_RUST}"
 targets = ["wasm32v1-none"]
 `,
   );

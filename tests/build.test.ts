@@ -9,6 +9,7 @@ const COUNTER = `@contract
 export class Counter {
   @instance count: u32;
 
+  @public
   increment(): u32 {
     const next: u32 = this.count + 1;
     this.count = next;
@@ -31,6 +32,7 @@ describe("build: project scaffolding", () => {
 
     const dir = join(outRoot, "counter");
     assert.deepEqual(readdirSync(dir).sort(), [
+      "Cargo.lock",
       "Cargo.toml",
       "line-map.json",
       "rust-toolchain.toml",
@@ -63,7 +65,7 @@ describe("build: project scaffolding", () => {
     const toolchain = readFileSync(join(outRoot, "counter", "rust-toolchain.toml"), "utf8");
     assert.equal(
       toolchain,
-      '[toolchain]\nchannel = "stable"\ntargets = ["wasm32v1-none"]\n',
+      '[toolchain]\nchannel = "1.101.0"\ntargets = ["wasm32v1-none"]\n',
     );
   });
 

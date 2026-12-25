@@ -123,7 +123,9 @@ node dist/src/cli.js deploy examples/token/token.ts --out out --network testnet 
 ```
 
 `build` and `deploy` reuse the previous wasm when the emitted Rust is byte-identical and the wasm
-still matches its recorded sha256 (`--force` rebuilds unconditionally).
+still matches its recorded sha256 (`--force` rebuilds unconditionally). `--deny-warnings` turns
+`TSB100` (and any other warning) into a failure; mainnet deploys and the MCP tools deny warnings
+by default (`deploy --allow-warnings` overrides).
 
 See [docs/language.md](docs/language.md) for the accepted TypeScript subset, the Rust mapping and
 the `TSB###` diagnostics, [`docs/security.md`](docs/security.md) for the trust model and
@@ -139,8 +141,8 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 |---|---|---|---|---|
 | Counter | `examples/counter/counter.ts` | 974 B | `9cc55c85b19ad073ae45f00082e93c7509a92808dbc43b4f8d076f370b23318e` | `CD7OUES5TKGJLKR2FFZ7XRJH4NZOLSDJFP2LIJ5GSAHKB7HZCATUMT4E` |
 | Token | `examples/token/token.ts` | 3,254 B | `3c279114d7189ff4786b2db5f093114e526450ccb664165ea64f1a1ea2952cca` | `CB6T7R5HPAFFLCHLOP7NRNVZUCAB5JMI4AQHI5YH4O25N7LX3QGBQJUK` |
-| Escrow | `examples/escrow/escrow.ts` | 3,899 B | `5e5ecb7164a5a9970fa5d5cc7909fbe13d1b2b014476d91af1336812b2d14d1d` | `CBJWN5UFVVZMEANW5LSPDS3SZRAXLYYPGTHSDS62R5ZP3E4SDRTVQ2JQ` |
-| Registry | `examples/registry/registry.ts` | 3,791 B | `fbf316a50b0953175d351c5801b1cb44fce39cc36b49c9659d586ab8fe371fe8` | `CCOIYFPXMIV2GOGTPO4TLUVZN4SGLWUEGCMCVCSDZNS3MZG34SS2FT3P` |
+| Escrow | `examples/escrow/escrow.ts` | 3,881 B | `d80ae6a74131ba168dd8df92776af9e093aa3ac6e35190dd4161a5878d4df6d5` | `CC3A6CT6QDUAMMZKJDKXTYONMIQXF7D4SG4YSKLXYNJ42GPSPON2IMLT` |
+| Registry | `examples/registry/registry.ts` | 3,779 B | `a00c82dd04f09ed1368eece19c7f5e6ca3ace0dfe6a9433b3558fd979922868b` | `CCHZMEKBC7BMDX2V6QH3NK24DPG5V2OQ72MLYYDANN5I6ICVPQIS4LJB` |
 | Order | `examples/order/order.ts` | 4,418 B | `de76728e39a99fedea838b0be30713859547d2c99f4eb95e62647adc17194c6a` | `CD57WQ7E2S7OIQRQK6X34AQ23NXTJH4FYNQCDGRNOAQAZR5IY4DZQXKU` |
 | Vault | `examples/vault/vault.ts` | 3,240 B | `1f60f9bfcf8e6d4277e191ca13b5d48a23aa7e1a5270d62546bd0bf402d5dd70` | `CDWRK6AQTYYUGHE66ODJZL4WXJCSH6NXKE3NGSCUEVHFUWHRSMZS7EBK` |
 | Notes | `examples/notes/notes.ts` | 6,511 B | `fc78100172560161664c3b507a57b5fddbef89f2146241ec7df42a3881b40e25` | `CAHFWZ3GPK7IGRNF2LLZR7S4BO4IOSZ6C7A7M247RU2LSDFUQCGPGEDJ` |
@@ -149,9 +151,15 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 The on-chain wasm hash matches the local sha256 for every row
 (`stellar contract info hash --contract-id <id> --network testnet`).
 
+The token example is a compact showcase, not a complete SEP-41 token: it has balances, `transfer`,
+`mint` and the `admin`/`name`/`symbol`/`decimals` metadata, but no `approve`/`allowance` /
+`transfer_from`/`burn`, and the metadata fields have no getters yet.
+
 An open escrow funded with 250,000 TSO (token above) is left for inspection:
-`CCDHGCAQLVTZ42US6ZJBWCXCUVW3FQWWSFTIM73C6YBYSAXKB473VBQM` (alias `tso-escrow-open`, buyer `dev`,
-seller `alice`, deadline one week after deployment, funded with the token above).
+`CC3A6CT6QDUAMMZKJDKXTYONMIQXF7D4SG4YSKLXYNJ42GPSPON2IMLT` (alias `tso-escrow`, buyer `dev`,
+seller `alice`, deadline one week after deployment, funded with the token above). The demo reads it
+by default. Earlier deployments in this README are kept as history; `tso-escrow-open`
+(`CCDHGCAQ…`) is the retired escrow from before the refund fix.
 
 Transactions from the verified runs:
 
@@ -159,11 +167,20 @@ Transactions from the verified runs:
 - registry register/bump (deploy script run): tx `efc0fa77a07f3b9d31244fdc71fd05dbc76fad55e02c3213942a71e227bce488`
 - self-contained judge demo run: token `CAYPZOHUEPFIFAVFRPL3UEDBSWC6OD4GXRYI6JIY6GOWP4T5YLU2NH5X`, release tx
   `c2793bfc7bcea8890b6538c5d571b0cd5ee5c77691c6a9360c585bfb4506895f`
+- escrow refund after the deadline, signed by the buyer (`tso-escrow-late`): balance 8,498,400 →
+  8,499,400, tx `22af6239f019b85a19767705556b44d911fe454a0625a1c6c05e16d7e033fe10`
+- escrow refund before the deadline, signed by the seller (`tso-escrow-cancel`): tx
+  `6975eedce876b1eb3fa2c1558e3e86b956893e588b867b9444407d00e9129542`
+- escrow release smoke with 700 units (`tso-escrow-release`): tx
+  `41b923cf812b57688ac28dd6202f9a4ef934128bc483424188e96ce01ef1a4af`; registry redeployed as
+  `tso-registry`: `register` → `has` true → `bump` 3 → 8 → `scoreOf` 8 → `count` 1
 
 The flows exercised on testnet: `mint` → `balance` → `transfer` (with `Error(Contract, #2)` on
 insufficient balance and `Error(Auth, InvalidAction)` without the owner's signature), `fund` →
-`release` on the escrow (`#4 TooEarly` before the deadline and `#3 AlreadyReleased` on a second
-release), `register` → `has` → `bump` (while loop, struct field reads, `@temporary` write) →
+`release` (buyer) and `refund` on the escrow — before the deadline `refund` requires the seller's
+signature, from the deadline on it requires the buyer's, and a second `release`/`refund` returns
+`#3 AlreadyReleased` —, `register` → `has` → `bump` (while loop, struct field reads, `@temporary`
+write) →
 `scoreOf` → `count` on the registry, `addLine` → `pay` → `ship` on the order (`statusOf` returns
 `Created` → `Paid` → `Shipped`, `lineStatus` returns the enum stored in the map), and `deposit` →
 `withdraw` on the vault (which calls the token contract through its generated `TokenClient`:
@@ -282,7 +299,7 @@ Honest list of what a judge will not find in this repository:
   the constructor wrote) and one `try_<fn>` smoke call per exported function, then runs them with
   `cargo test` on the host (61 tests across the eight examples). They prove deployability,
   constructor storage and typed-client wiring; behaviour is still covered by the compiler suite
-  (400 tests, golden Rust files) and the on-chain runs above.
+  (441 tests, golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`
@@ -314,6 +331,10 @@ src/
     check.ts        parse -> validate -> IR pipeline behind `tsoroban check`
     emit-rust.ts    IR -> soroban-sdk Rust, clone pass, line map, project scaffolding
     emit-tests.ts   IR -> the generated #[cfg(test)] Rust test module (src/tests.rs)
+    walk.ts         single AST walker used by imports, TTL analysis and the clone pass
+    lockfile.ts     pinned Cargo.lock template written into every generated crate
+    explain.ts      TSB### diagnostics catalog shared by `explain` and the MCP server
+    init.ts         `tsoroban init` templates    fmt.ts  rustfmt wrapper for the emitted Rust
     build.ts        writes the cargo project and runs `stellar contract build`
     test.ts         writes the project with tests and runs `cargo test`
     deploy.ts       runs `stellar contract deploy` and parses the contract id
@@ -321,7 +342,7 @@ src/
     tsoroban.d.ts   ambient types for your editor (Address, Map, i128, builtins)
   mcp/
     tools.ts        MCP tool handlers (check, build, test, deploy, invoke, reference)
-    server.ts       MCP server with the seven tools, registers them on an McpServer
+    server.ts       MCP server with the eight tools, registers them on an McpServer
     stdio.ts        tsoroban-mcp entry point (stdio transport)
 examples/
   counter/counter.ts   token/token.ts   escrow/escrow.ts   registry/registry.ts
@@ -348,8 +369,7 @@ scripts/
   render-demo-gif.py   renders docs/demo.gif from the transcript
 tests/
   *.test.ts         node:test suites, compiled alongside src
-  expected/*.rs     golden Rust output for the six examples
-  expected/registry-tests.rs   golden generated Rust test module
+  expected/*.rs     golden Rust output for the eight examples
   expected/registry-tests.rs   golden generated Rust test module
 ```
 

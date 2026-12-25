@@ -72,6 +72,8 @@ export class Notes {
 
   // Walks the notes with a for loop and stops at the requested index, then counts
   // the elements of a local Vec literal with a second loop that uses continue.
+  // @public: appends a marker to the pinned list as part of the demo, no funds involved.
+  @public
   hasNote(index: u32): bool {
     const notes: Vec<Note> = this.notes;
     let found: bool = false;
@@ -148,12 +150,16 @@ export class Notes {
     }
   }
 
+  // @public: read-only view over the token client.
+  @public
   balanceOf(owner: Address): i128 {
     const token: Token = clientAt(Token, this.token);
     return token.balance(owner);
   }
 
   // unwrapCall is the short form when every failure maps to one error.
+  // @public: read-only view over the token client.
+  @public
   trustedBalance(owner: Address): i128 {
     const token: Token = clientAt(Token, this.token);
     const res: Result<i128> = tryCall(token.balance(owner));
@@ -161,6 +167,8 @@ export class Notes {
   }
 
   // A Result<T> with a value: Ok(amount) carries the token balance.
+  // @public: read-only view over the token client.
+  @public
   reportedBalance(owner: Address): i128 {
     const token: Token = clientAt(Token, this.token);
     const res: Result<i128> = tryCall(token.balance(owner));

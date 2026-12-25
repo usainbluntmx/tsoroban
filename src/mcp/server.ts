@@ -120,6 +120,10 @@ export function createServer(): McpServer {
         ...SOURCE_SCHEMA,
         out: z.string().optional().describe("Output directory for the cargo project (default 'out')."),
         includeRust: z.boolean().optional().describe("Include the generated Rust source in the result."),
+        allowWarnings: z
+          .boolean()
+          .optional()
+          .describe("Build even when validation reports warnings (TSB100). Default: refuse."),
         compile: z
           .boolean()
           .optional()
@@ -176,6 +180,10 @@ export function createServer(): McpServer {
           .describe("Constructor arguments as CLI flags and values: ['--admin', 'G...', '--decimals', '7']."),
         out: z.string().optional().describe("Output directory for the cargo project (default 'out')."),
         includeRust: z.boolean().optional().describe("Include the generated Rust source in the result."),
+        allowWarnings: z
+          .boolean()
+          .optional()
+          .describe("Deploy even when validation reports warnings (TSB100). Default: refuse."),
       },
     },
     async (input) => {

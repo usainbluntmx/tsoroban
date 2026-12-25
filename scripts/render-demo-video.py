@@ -139,7 +139,7 @@ SECTIONS = [
         "lines": [
             ("out", "counter   CD7OUES5TKGJLKR2FFZ7XRJH4NZOLSDJFP2LIJ5GSAHKB7HZCATUMT4E    974 B"),
             ("out", "token     CB6T7R5HPAFFLCHLOP7NRNVZUCAB5JMI4AQHI5YH4O25N7LX3QGBQJUK  3,254 B"),
-            ("out", "escrow    CBJWN5UFVVZMEANW5LSPDS3SZRAXLYYPGTHSDS62R5ZP3E4SDRTVQ2JQ  3,899 B"),
+            ("out", "escrow    CC3A6CT6QDUAMMZKJDKXTYONMIQXF7D4SG4YSKLXYNJ42GPSPON2IMLT  3,881 B"),
             ("out", "notes     CAHFWZ3GPK7IGRNF2LLZR7S4BO4IOSZ6C7A7M247RU2LSDFUQCGPGEDJ  6,511 B"),
             ("out", "board     CAZYXGLCYQ76FY5HZIK6IZPNA6M64IT2ENBZP5H56FBCWVDT2BLZU2LM  4,515 B"),
             ("ok", "on-chain wasm hash == local sha256 (every contract)"),
@@ -168,7 +168,7 @@ SECTIONS = [
             ("accent", "MCP server   8 tools: language, examples, explain, check, build, test, deploy, invoke"),
             ("accent", "LSP server   tsoroban-lsp  ->  TSB diagnostics in your editor"),
             ("accent", "CLI          init · doctor · explain · fmt · check · build · test · deploy"),
-            ("out", "400 compiler tests · 61 generated Rust tests · 8 crates compile with -D warnings"),
+            ("out", "441 compiler tests · 61 generated Rust tests · 8 crates compile with -D warnings"),
             ("gap", ""),
             ("hero", "github.com/usainbluntmx/tsoroban"),
         ],

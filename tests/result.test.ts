@@ -17,7 +17,7 @@ export enum Error { A = 1, B = 2, C = 3 }
 
 function emitSource(source: string): string {
   const outcome = checkSource(source, "inline.ts");
-  assert.deepEqual(outcome.diagnostics, []);
+  assert.deepEqual(outcome.diagnostics.filter((d) => d.severity === "error"), []);
   assert.ok(outcome.ir);
   return emitRust(outcome.ir).rust;
 }

@@ -102,8 +102,11 @@ export class Vault {
   no `for...of`, no generics beyond `Map`/`Vec`.
 - **State:** `@instance`, `@persistent`, `@temporary` decorators on class fields. `Map` is read with
   `.get(k)` (always unwrap with `?? default`), written with `.set(k, v)`, checked with `.has(k)`.
-- **Auth:** explicit `who.requireAuth()` (works on `Address` values and `contractAddress()`). The
-  compiler warns `TSB100` when a state-writing method takes an `Address` and never calls it.
+- **Auth:** explicit `who.requireAuth()` (works on `Address` values and `contractAddress()`). `TSB100`
+  warns when a method writes state, sends funds (`tokenTransfer`) or calls another contract without
+  a `requireAuth()` that runs on every path; it also warns when auth only happens in some branches.
+  Mark an intentionally open method `@public`. `build`/`deploy` accept `--deny-warnings`; mainnet
+  and the MCP tools deny warnings by default (`--allow-warnings` overrides on deploy).
 - **Errors:** one `@error enum` named `Error` with explicit values from 1; `throw Error.X;` turns
   the method into `Result<T, ContractError>`.
 - **Events:** `emit(Event, { field: value })`; every event field is required.
@@ -126,7 +129,8 @@ export class Vault {
 - **Cross-contract calls:** declare `@client export interface Token { transfer(from: Address, to: Address, amount: i128): void }`, then
   `const token: Token = clientAt(Token, address); token.transfer(from, to, amount);`. Client
   handles are locals only (not state/params/returns), created with `clientAt` and never reassigned
-  (`TSB019`). A failed callee call traps; there is no `Result`/`try_` in the subset.
+  (`TSB019`). A plain client call traps when the callee fails; use `tryCall` + `Result<T>` or
+  `unwrapCall` when the failure must become a contract error.
 - **Returns:** a non-void method must `return`/`throw` on every path. Inside a method that throws,
   `return x;` emits `return Ok(x);`.
 - **Names:** every type, field, method, parameter and variable is at most 30 characters.
@@ -149,6 +153,9 @@ export class Vault {
 - `TSB020` loop control problem · `TSB021` `tryCall` misuse · `TSB022` `switch` problem (non-enum
   selector, non-exhaustive, misordered default, wrong labels/payload bindings) · `TSB023` `Result`
   misuse (outside a `tryCall` local, malformed, stored in data) · `TSB024` `unwrapCall` misuse
+- `TSB025` TypeScript syntax error · `TSB026` reserved/conflicting name (Rust keyword, `env`,
+  `DataKey`, `ContractError`, rule: not a Rust identifier) · `TSB027` invalid `Symbol` literal
+  (1-32 chars, `a-zA-Z0-9_` only)
 - `TSB100` warning: state-writing method with an Address never calls `requireAuth()`
 
 ## Safety rules

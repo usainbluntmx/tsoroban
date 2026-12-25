@@ -31,6 +31,8 @@ export interface BuildOptions {
   runStellar?: boolean;
   /** Ignore the cached build stamp and always run `stellar contract build`. */
   force?: boolean;
+  /** Refuse to build when validation produced warnings (for example TSB100). */
+  denyWarnings?: boolean;
   /** Injectable Stellar CLI runner for tests. */
   runner?: BuildToolRunner;
 }
@@ -81,6 +83,14 @@ export function buildContract(source: string, file: string, options: BuildOption
   const check = checkSource(source, file);
   if (hasErrors(check.diagnostics) || !check.ir) {
     return { diagnostics: check.diagnostics, ok: false };
+  }
+  if (options.denyWarnings === true && check.diagnostics.some((d) => d.severity === "warning")) {
+    return {
+      diagnostics: check.diagnostics,
+      ok: false,
+      toolOutput:
+        "refusing to build: validation produced warnings; fix them, mark the method @public, or drop --deny-warnings",
+    };
   }
 
   const ir = check.ir;

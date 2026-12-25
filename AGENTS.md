@@ -11,6 +11,7 @@ builds the wasm with the official Stellar toolchain. The deployed contract is a 
 - Language reference: [`docs/language.md`](docs/language.md)
 - Security model (trust boundaries, storage/auth/TTL, keys, residual risk): [`docs/security.md`](docs/security.md)
 - Performance notes (measured optimizations, declined CSE with data): [`docs/performance.md`](docs/performance.md)
+- Language reference and diagnostics list (`TSB001`-`TSB027` + `TSB100`): [`docs/language.md`](docs/language.md)
 - Public README (what, who for, how to run): [`README.md`](README.md)
 
 ## How to run
@@ -20,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 400 tests, no network needed
+npm test                         # tsc + node:test, 441 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -122,6 +123,31 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - The generated crate has exactly three `#![allow(...)]` lines (non_snake_case,
   unused_assignments, unused_variables); do not add more — fix the emission instead, and keep
   `scripts/warnings-check.sh` green.
+- Parser invariants: `parseStatement` may only return `undefined` after recording a diagnostic
+  (or for an empty `;`); a `switch` clause unwraps a single nested block, and a bare block
+  elsewhere is `TSB001`. `parse()` first reads TypeScript's own `parseDiagnostics` (falling back
+  to `ts.transpileModule(..., { reportDiagnostics: true })` in a try/catch) and returns `TSB025`
+  for syntax errors instead of compiling a recovered AST.
+- Naming: `nameLength` also enforces `TSB026` (valid Rust identifier, not a Rust keyword, not
+  `env`/`DataKey`/`ContractError`/`Env`); user types get `TSB026` when they collide with a generated
+  `<Client>Client`, and state fields are checked separately because they are only emitted as
+  PascalCase `DataKey` variants (`TSB026` for invalid variants, `TSB015` for variant collisions).
+- TSB100 uses `guaranteesRequireAuth` (top-level call, or if/else / exhaustive switch where every
+  branch authorizes) plus effects from `tokenTransfer` (own funds when the source is
+  `contractAddress()`), client calls and `tryCall`; `@public` silences it. The gate lives in
+  `buildContract` (`denyWarnings`), is passed through `deployContract`, defaults on in the MCP
+  tools and for mainnet deploys, and is overridable with `--allow-warnings`.
+- Traversal goes through `src/compiler/walk.ts` (`walkStatements`/`walkExpr`) for imports, TTL
+  analysis, the clone pass and the requireAuth analysis; do not add another hand-written walker.
+- Emitter details that findings tests pin: temporary state is never extended on read; `@temporary`
+  reads still use the `if __o.is_some()` only for persistent; TTL constants are emitted only when
+  a body emits the matching `extend_ttl`; structs derive `Clone, Debug, Eq, PartialEq`; values
+  declared outside a loop are cloned on every value use inside it; comparisons are
+  non-associative; `Symbol` literals are checked in the validator (`TSB027`).
+- Reproducibility: every generated project gets `Cargo.lock` from `src/compiler/lockfile.ts` and
+  `rust-toolchain.toml` pinned to `PINNED_RUST` (`1.101.0`). If you bump `soroban-sdk`, regenerate
+  the lock template from a fresh crate and update `PINNED_RUST` only with a full redeploy/README
+  hash refresh.
 - `npm test`, `bash scripts/verify-examples.sh`, `bash scripts/warnings-check.sh` and
   `bash scripts/rust-tests.sh` must stay green before any commit.
 - CLI startup depends on lazy imports: `src/cli.ts` must import the compiler (`check`, `build`,

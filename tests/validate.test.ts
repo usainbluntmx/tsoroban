@@ -20,6 +20,7 @@ describe("validate: clean contracts", () => {
     const source = contract(`
   @instance x: u32;
   get(): u32 { return this.x; }
+  @public
   set(x: u32): void { this.x = x; }
 `);
     assert.deepEqual(codesOf(source), []);
@@ -380,7 +381,7 @@ describe("validate: statements and control flow", () => {
 });
 
 describe("validate: TSB100 warning", () => {
-  it("warns when a state-writing method with an Address parameter never calls requireAuth", () => {
+  it("warns when a state-writing method takes an Address and never calls requireAuth", () => {
     const diagnostics = diagnosticsOf(
       contract("  @instance x: u32;\n  f(a: Address): void { this.x = 1; }"),
     );
@@ -391,24 +392,100 @@ describe("validate: TSB100 warning", () => {
     assert.match(diagnostics[0]?.message ?? "", /never calls requireAuth/);
   });
 
-  it("does not warn when the method calls requireAuth", () => {
+  it("warns when a state-writing method has no Address parameter at all", () => {
     const diagnostics = diagnosticsOf(
-      contract("  @instance x: u32;\n  f(a: Address): void { a.requireAuth(); this.x = 1; }"),
+      contract("  @instance x: u32;\n  setFee(fee: u32): void { this.x = fee; }"),
     );
-    assert.deepEqual(diagnostics, []);
+    assert.deepEqual(
+      diagnostics.map((d) => [d.code, d.severity]),
+      [["TSB100", "warning"]],
+    );
+    assert.match(diagnostics[0]?.message ?? "", /writes state but never calls requireAuth/);
   });
 
-  it("does not warn on read-only methods or methods without Address parameters", () => {
+  it("warns when tokenTransfer moves the contract's own funds without requireAuth", () => {
+    const diagnostics = diagnosticsOf(
+      contract(
+        "  @instance token: Address;\n  drain(to: Address, amount: i128): void { tokenTransfer(this.token, contractAddress(), to, amount); }",
+      ),
+    );
+    assert.deepEqual(
+      diagnostics.map((d) => [d.code, d.severity]),
+      [["TSB100", "warning"]],
+    );
+    assert.match(diagnostics[0]?.message ?? "", /contract's own funds/);
+  });
+
+  it("warns when a client call or tryCall happens without requireAuth", () => {
+    const prelude = "@client\nexport interface Token { balance(owner: Address): i128 }\n";
+    const diagnostics = diagnosticsOf(
+      contract(
+        `
+  @instance token: Address;
+  peek(owner: Address): i128 {
+    const t: Token = clientAt(Token, this.token);
+    return t.balance(owner);
+  }
+`,
+        prelude,
+      ),
+    );
+    assert.deepEqual(
+      diagnostics.map((d) => [d.code, d.severity]),
+      [["TSB100", "warning"]],
+    );
+    assert.match(diagnostics[0]?.message ?? "", /calls another contract/);
+  });
+
+  it("warns when requireAuth only runs inside a branch", () => {
+    const diagnostics = diagnosticsOf(
+      contract(
+        "  @instance x: u32;\n  f(a: Address, bypass: bool): void { if (bypass) { this.x = 1; } else { a.requireAuth(); this.x = 1; } }",
+      ),
+    );
+    assert.deepEqual(
+      diagnostics.map((d) => [d.code, d.severity]),
+      [["TSB100", "warning"]],
+    );
+    assert.match(diagnostics[0]?.message ?? "", /only calls requireAuth\(\) inside a branch/);
+  });
+
+  it("does not warn when every branch of an if/else authorizes", () => {
+    assert.deepEqual(
+      diagnosticsOf(
+        contract(
+          "  @instance x: u32;\n  f(a: Address, b: Address, early: bool): void { if (early) { a.requireAuth(); } else { b.requireAuth(); } this.x = 1; }",
+        ),
+      ),
+      [],
+    );
+  });
+
+  it("does not warn when the method calls requireAuth at the top level", () => {
+    assert.deepEqual(
+      diagnosticsOf(
+        contract("  @instance x: u32;\n  f(a: Address): void { a.requireAuth(); this.x = 1; }"),
+      ),
+      [],
+    );
+  });
+
+  it("is silenced by @public", () => {
+    assert.deepEqual(
+      diagnosticsOf(
+        contract("  @instance x: u32;\n  @public\n  bump(): void { this.x = 1; }"),
+      ),
+      [],
+    );
+  });
+
+  it("does not warn on read-only methods", () => {
     assert.deepEqual(
       diagnosticsOf(
         contract(
           "  @persistent m: Map<Address, i128>;\n  f(a: Address): i128 { return this.m.get(a) ?? 0n; }",
         ),
       ),
-      [],
-    );
-    assert.deepEqual(
-      diagnosticsOf(contract("  @instance x: u32;\n  bump(): void { this.x = 1; }")),
       [],
     );
   });

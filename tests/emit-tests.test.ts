@@ -8,7 +8,7 @@ import { contract, examplePath } from "./helpers.js";
 
 function testsOf(source: string): string {
   const outcome = checkSource(source, "inline.ts");
-  assert.deepEqual(outcome.diagnostics, []);
+  assert.deepEqual(outcome.diagnostics.filter((d) => d.severity === "error"), []);
   assert.ok(outcome.ir);
   return emitTests(outcome.ir);
 }
@@ -21,7 +21,7 @@ describe("emit: generated Rust tests", () => {
     const file = examplePath("registry/registry.ts").pathname;
     const source = readFileSync(file, "utf8");
     const outcome = checkSource(source, file);
-    assert.deepEqual(outcome.diagnostics, []);
+    assert.deepEqual(outcome.diagnostics.filter((d) => d.severity === "error"), []);
     assert.ok(outcome.ir);
     assert.equal(
       emitTests(outcome.ir),

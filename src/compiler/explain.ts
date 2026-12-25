@@ -224,12 +224,46 @@ const CATALOG: DiagnosticHelp[] = [
     ],
   },
   {
-    code: "TSB100",
-    title: "Warning: state write without requireAuth()",
+    code: "TSB025",
+    title: "TypeScript syntax error",
     meaning:
-      "A method writes state and takes an Address parameter but never calls who.requireAuth(). tsoroban never infers authorization, so anyone could call it if no other check exists.",
+      "The file is not syntactically valid TypeScript (a missing parenthesis, brace or a truncated file). The TypeScript parser recovers from these errors, so tsoroban checks them explicitly instead of compiling a guess.",
     hints: [
-      "Call admin.requireAuth() (or the Address that must approve the change) before writing state; silence the warning only if authorization is genuinely unnecessary.",
+      "Fix the reported TypeScript error first (TS1005, TS1128, ...) and run check again.",
+      "A truncated file, for example from an interrupted generator, shows up here.",
+    ],
+  },
+  {
+    code: "TSB026",
+    title: "Reserved or conflicting name",
+    meaning:
+      "A type, field, parameter, local, binding or method is not a valid Rust identifier, is a Rust keyword, shadows a compiler-generated name (env, DataKey, ContractError, Env) or collides with a generated client struct such as '@client Foo' -> FooClient.",
+    hints: [
+      "Rename the identifier using only letters, digits and _ (no $), and avoid Rust keywords such as type, match, fn, let, mut, ref, self.",
+      "Do not name parameters, locals or bindings 'env': every method already has an env: Env parameter.",
+      "A @client interface Foo generates FooClient; pick another name for a type called FooClient.",
+    ],
+  },
+  {
+    code: "TSB027",
+    title: "Invalid Symbol literal",
+    meaning:
+      "A string literal used where a Symbol is expected must be a valid Soroban Symbol: 1 to 32 characters from a-z, A-Z, 0-9 and _.",
+    hints: [
+      "Shorten the literal to at most 32 characters and remove spaces and punctuation.",
+      "String state or return values with spaces belong in 'string', not Symbol.",
+    ],
+  },
+  {
+    code: "TSB100",
+    title: "Warning: missing or conditional requireAuth()",
+    meaning:
+      "A non-constructor method writes state, sends funds through tokenTransfer, or calls another contract (client call or tryCall) without calling requireAuth() at the top level of the method. It also fires when requireAuth() only appears inside a branch, loop or switch arm, because that authorization can be skipped. tsoroban never infers authorization.",
+    hints: [
+      "Call who.requireAuth() (the Address that must approve the change) before the effect, on every path; keep it outside if/while/switch so it always runs.",
+      "For tokenTransfer, authenticate the owner of the source address; when the source is contractAddress(), authenticate whoever is allowed to move the contract's own funds.",
+      "Mark a method as intentionally open with @public instead of leaving it unguarded.",
+      "Use --deny-warnings on build/deploy to fail on TSB100; mainnet deploys and the MCP tools deny warnings by default (deploy accepts --allow-warnings to override).",
     ],
   },
 ];

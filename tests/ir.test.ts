@@ -9,7 +9,7 @@ import { examplePath } from "./helpers.js";
 function irOfExample(name: string): ContractIR {
   const source = readFileSync(examplePath(name), "utf8");
   const outcome = checkSource(source, name);
-  assert.deepEqual(outcome.diagnostics, []);
+  assert.deepEqual(outcome.diagnostics.filter((d) => d.severity === "error"), []);
   assert.ok(outcome.ir);
   return outcome.ir;
 }
@@ -197,7 +197,7 @@ export class Notes {
 }
 `;
     const outcome = checkSource(source, "notes.ts");
-    assert.deepEqual(outcome.diagnostics, []);
+    assert.deepEqual(outcome.diagnostics.filter((d) => d.severity === "error"), []);
     const ir = outcome.ir as ContractIR;
     assert.deepEqual(ir.structs, [
       { name: "Note", fields: [{ name: "owner", type: { name: "Address", args: [] } }, { name: "text", type: { name: "string", args: [] } }] },

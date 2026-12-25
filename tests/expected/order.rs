@@ -31,7 +31,7 @@ pub enum Status {
 }
 
 #[contracttype]
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Line {
     pub sku: u32,
     pub qty: u32,

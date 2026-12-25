@@ -5,8 +5,11 @@ export function diagnosticsOf(source: string, file = "test.ts"): Diagnostic[] {
   return checkSource(source, file).diagnostics;
 }
 
+/** Error codes only; TSB100-style warnings are asserted through diagnosticsOf. */
 export function codesOf(source: string, file = "test.ts"): string[] {
-  return diagnosticsOf(source, file).map((d) => d.code);
+  return diagnosticsOf(source, file)
+    .filter((diagnostic) => diagnostic.severity === "error")
+    .map((diagnostic) => diagnostic.code);
 }
 
 export function contract(body: string, prelude = ""): string {

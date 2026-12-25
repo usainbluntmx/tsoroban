@@ -9,7 +9,7 @@ import { examplePath } from "./helpers.js";
 function irOf(file: string): ContractIR {
   const source = readFileSync(file, "utf8");
   const outcome = checkSource(source, file);
-  assert.deepEqual(outcome.diagnostics, []);
+  assert.deepEqual(outcome.diagnostics.filter((d) => d.severity === "error"), []);
   assert.ok(outcome.ir);
   return outcome.ir;
 }
@@ -24,7 +24,7 @@ function expected(name: string): string {
 
 function emitSource(source: string): string {
   const outcome = checkSource(source, "inline.ts");
-  assert.deepEqual(outcome.diagnostics, []);
+  assert.deepEqual(outcome.diagnostics.filter((d) => d.severity === "error"), []);
   assert.ok(outcome.ir);
   return emitRust(outcome.ir).rust;
 }
@@ -162,7 +162,7 @@ export class Notes {
 }
 `;
     const rust = emitSource(source);
-    assert.match(rust, /#\[contracttype\]\n#\[derive\(Clone\)\]\npub struct Note \{\n    pub owner: Address,\n    pub text: String,\n\}/);
+    assert.match(rust, /#\[contracttype\]\n#\[derive\(Clone, Debug, Eq, PartialEq\)\]\npub struct Note \{\n    pub owner: Address,\n    pub text: String,\n\}/);
   });
 
   it("emits #[topic] on Address and Symbol event fields only", () => {

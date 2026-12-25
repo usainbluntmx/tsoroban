@@ -32,6 +32,13 @@ export interface ParseResult {
 
 export function parse(source: string, file: string): ParseResult {
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.ES2022, true);
+  const syntaxErrors = typescriptSyntaxErrors(source, file, sourceFile);
+  if (syntaxErrors.length > 0) {
+    return {
+      ast: { file, errorEnums: [], enums: [], clients: [], structs: [], events: [] },
+      diagnostics: syntaxErrors,
+    };
+  }
   const diagnostics: Diagnostic[] = [];
 
   function pos(node: ts.Node): Position {
@@ -325,6 +332,20 @@ export function parse(source: string, file: string): ParseResult {
     return out;
   }
 
+  /** In a switch clause a single nested block is unwrapped; its statements belong to the clause. */
+  function parseClauseBody(statements: ts.NodeArray<ts.Statement>): Stmt[] {
+    const out: Stmt[] = [];
+    for (const inner of statements) {
+      if (ts.isBlock(inner)) {
+        out.push(...parseBlock(inner));
+        continue;
+      }
+      const parsed = parseStatement(inner);
+      if (parsed) out.push(parsed);
+    }
+    return out;
+  }
+
   function parseVarStatement(
     list: ts.VariableDeclarationList,
     at: Position,
@@ -438,12 +459,7 @@ export function parse(source: string, file: string): ParseResult {
             err("TSB022", clauseAt, "the default clause must be the last one");
             return undefined;
           }
-          const body: Stmt[] = [];
-          for (const inner of clause.statements) {
-            const parsed = parseStatement(inner);
-            if (parsed) body.push(parsed);
-          }
-          defaultBody = body;
+          defaultBody = parseClauseBody(clause.statements);
           continue;
         }
         // case Enum.Variant or case Enum.Variant(a, b):
@@ -464,11 +480,7 @@ export function parse(source: string, file: string): ParseResult {
           err("TSB022", clauseAt, "case labels must be Enum.Variant or Enum.Variant(binding, ...)");
           return undefined;
         }
-        const body: Stmt[] = [];
-        for (const inner of clause.statements) {
-          const parsed = parseStatement(inner);
-          if (parsed) body.push(parsed);
-        }
+        const body = parseClauseBody(clause.statements);
         cases.push({
           caseEnum: labelExpr.expression.text,
           variant: labelExpr.name.text,
@@ -561,7 +573,7 @@ export function parse(source: string, file: string): ParseResult {
       return err("TSB006", pos(node), "throw expects 'Error.<Variant>' from the @error enum");
     }
     if (ts.isBlock(node)) {
-      return undefined;
+      return err("TSB001", pos(node), "nested blocks are not supported; write the statements directly");
     }
     return err("TSB001", pos(node), `unsupported statement '${node.getText(sourceFile).split("\n")[0]}'`);
   }
@@ -850,11 +862,19 @@ export function parse(source: string, file: string): ParseResult {
 
       if (ts.isMethodDeclaration(member)) {
         const decorators = decoratorsOf(member);
+        const seenDecorators = new Set<string>();
         for (const name of decorators.names) {
-          if (name !== "constructor") {
+          if (name !== "constructor" && name !== "public") {
             err("TSB001", memberAt, `unsupported method decorator '@${name}'`);
             continue;
           }
+          if (seenDecorators.has(name)) {
+            err("TSB001", memberAt, `duplicate method decorator '@${name}'`);
+          }
+          seenDecorators.add(name);
+        }
+        if (decorators.names.includes("public") && decorators.names.includes("constructor")) {
+          err("TSB001", memberAt, "@public cannot be combined with @constructor");
         }
         const badModifiers = modifierKinds(member).filter(
           (kind) => kind !== ts.SyntaxKind.PublicKeyword,
@@ -919,6 +939,7 @@ export function parse(source: string, file: string): ParseResult {
         methods.push({
           name: member.name.text,
           isConstructor,
+          ...(decorators.names.includes("public") ? { isPublic: true } : {}),
           params,
           returnType,
           body: parseBlock(member.body),
@@ -1053,6 +1074,66 @@ export function parse(source: string, file: string): ParseResult {
   }
 
   return { ast, diagnostics };
+}
+
+/**
+ * `ts.createSourceFile` recovers from syntax errors instead of throwing, so a truncated or broken
+ * file would otherwise be parsed into something close to the intent and compiled silently.
+ * The parser stores its diagnostics on the source file (`parseDiagnostics`, the same list the
+ * TypeScript language service reads); if a future TypeScript version drops it, fall back to the
+ * public `ts.transpileModule(..., { reportDiagnostics: true })`.
+ */
+function typescriptSyntaxErrors(
+  source: string,
+  file: string,
+  sourceFile: ts.SourceFile,
+): Diagnostic[] {
+  const internal = sourceFile as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] };
+  let raw: readonly ts.Diagnostic[];
+  if (Array.isArray(internal.parseDiagnostics)) {
+    raw = internal.parseDiagnostics;
+  } else {
+    try {
+      raw =
+        ts.transpileModule(source, {
+          fileName: file,
+          reportDiagnostics: true,
+          compilerOptions: { target: ts.ScriptTarget.ES2022 },
+        }).diagnostics ?? [];
+    } catch (error) {
+      return [
+        {
+          code: "TSB025",
+          severity: "error",
+          file,
+          line: 1,
+          col: 1,
+          message: `TypeScript could not parse this file: ${error instanceof Error ? error.message : String(error)}`,
+        },
+      ];
+    }
+  }
+  const out: Diagnostic[] = [];
+  for (const diagnostic of raw) {
+    if (diagnostic.category !== ts.DiagnosticCategory.Error) continue;
+    const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, " ");
+    let line = 1;
+    let col = 1;
+    if (diagnostic.file && diagnostic.start !== undefined) {
+      const location = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start);
+      line = location.line + 1;
+      col = location.character + 1;
+    }
+    out.push({
+      code: "TSB025",
+      severity: "error",
+      file,
+      line,
+      col,
+      message: `TypeScript syntax error TS${diagnostic.code}: ${message}`,
+    });
+  }
+  return out;
 }
 
 // Local alias so this module does not depend on the runtime helpers of types.ts.

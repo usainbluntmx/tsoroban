@@ -35,7 +35,9 @@ and what a reviewer still has to check. Read this before deploying, especially o
   extend the TTL only
   when the entry exists (an unguarded `extend_ttl` on a missing entry traps), and writes extend it
   right after `set`. Instance storage is extended at the top of every method that touches an
-  instance field. TTL constants: 30 days for persistent/temporary entries, 7 days for instance.
+  instance field. TTL constants: 30 days for persistent entries, 7 days for instance. Temporary
+  entries are extended only by writes, never by reads, so reading a `@temporary` value cannot keep
+  expiring data alive. TTL constants are emitted only when a generated body actually uses them.
 - **Events** are `#[contractevent]` structs with their declared fields; no secrets or extra data
   are added.
 - **Errors are stable codes.** `@error enum Error` becomes `#[contracterror] #[repr(u32)]` with the
@@ -52,7 +54,8 @@ and what a reviewer still has to check. Read this before deploying, especially o
 ## Toolchain and supply chain
 
 - **Pinned contract SDK.** Generated projects require `soroban-sdk = "=30.1.0"` and target
-  `wasm32v1-none` (a `rust-toolchain.toml` pins the stable toolchain and target). The SDK build
+  `wasm32v1-none` (a `rust-toolchain.toml` pins Rust 1.101.0 and the target, and a `Cargo.lock`
+  pinned to the verified dependency versions is written into every generated crate). The SDK build
   script itself refuses to build without a Stellar CLI v30.0.0+ (`STELLAR_CLI_VERSION`).
 - **Deployment tooling.** `tsoroban deploy` shells out to `stellar contract deploy`; the contract
   id is parsed from its output. `stellar contract info hash` is used to compare the on-chain wasm
@@ -82,11 +85,11 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (400 tests, no network) |
+| Subset + typing diagnostics | `npm test` (441 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
-| Generated Rust host tests (`cargo test`) | `bash scripts/rust-tests.sh` (61 tests) |
+| Generated Rust host tests (`cargo test`) | `bash scripts/rust-tests.sh` |
 | Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
 | On-chain hash == local sha256 | `stellar contract info hash --contract-id <id> --network testnet` |
 | Secrets scan | `gitleaks detect --no-banner --redact` |
@@ -96,6 +99,10 @@ and what a reviewer still has to check. Read this before deploying, especially o
 - tsoroban is **not formally verified**; the compiler itself is the trusted component. Bugs in the
   emitter would be bugs in the deployed contract, so audit the generated Rust (it is small: 1–6
   KB of wasm, one file of Rust per contract) before mainnet use.
+- The compiler rejects TypeScript files with syntax errors (`TSB025`), Rust keywords or
+  colliding generated names (`TSB026`) and invalid `Symbol` literals (`TSB027`), and it never
+  silently drops a statement (`switch` case blocks are unwrapped; bare blocks are `TSB001`).
+  Structs derive `Clone, Debug, Eq, PartialEq` so they can live in unions and events.
 - The generated Rust carries three documented crate-level `allow`s that exist only because
   TypeScript identifiers and locals do not follow Rust naming/lint conventions:
   `non_snake_case`, `unused_assignments` and `unused_variables`; nothing else is suppressed, and

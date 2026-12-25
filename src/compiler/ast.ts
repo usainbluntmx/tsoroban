@@ -281,6 +281,8 @@ export interface Param extends Position {
 export interface MethodDecl extends Position {
   name: string;
   isConstructor: boolean;
+  /** @public marks a method as intentionally callable without requireAuth(); silence TSB100. */
+  isPublic?: boolean;
   params: Param[];
   returnType: TypeRef;
   body: Stmt[];

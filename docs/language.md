@@ -300,9 +300,11 @@ The compiler emits `DataKey` variants in PascalCase, reads scalar fields with `u
 `unwrap_or(false)` (or `unwrap()` for `Address`/`String`/`Symbol`), and extends TTLs: instance 7 days
 (threshold 6), persistent 30 days (threshold 29), using `DAY_IN_LEDGERS = 17_280`. The instance TTL
 is extended at the top of every public function that touches instance storage, so early `Err`
-returns still extend it. Persistent and temporary entries are extended only when they exist
+returns still extend it. Persistent entries are extended on reads and writes, only when they exist
 (`if __o.is_some()`): calling `extend_ttl` on a missing key traps with
-`Error(Storage, MissingValue)`.
+`Error(Storage, MissingValue)`. `@temporary` entries are extended on writes only — reading one does
+not renew it; for security expiry store a deadline and compare it with `now()`. TTL constants
+(and `DAY_IN_LEDGERS`) are emitted only when a generated body really references them.
 
 ## Functions
 
@@ -316,8 +318,15 @@ returns still extend it. Persistent and temporary entries are extended only when
   `return`/`throw`, an `if`/`else` whose branches both do, or an exhaustive `switch` (or one with
   `default`) whose cases all do); otherwise `TSB003`.
 - `requireAuth()` is never inferred: if a method must authenticate a caller, it calls
-  `who.requireAuth()` itself. The compiler warns (`TSB100`) when a state-writing method that takes
-  an `Address` never calls it.
+  `who.requireAuth()` itself. `TSB100` warns when a non-constructor method writes state, sends funds
+  (`tokenTransfer`) or calls another contract without a `requireAuth()` that runs on every path
+  (a top-level call, or an `if`/`else`/exhaustive `switch` whose every branch calls it). `@public`
+  on a method silences the warning for methods that are intentionally open. `--deny-warnings` on
+  `build`/`deploy` makes warnings fatal; mainnet deploys and the MCP tools deny warnings by default
+  (`deploy --allow-warnings` overrides).
+- **`switch` is not a JavaScript switch**: cases do not fall through, `break` is rejected
+  (`TSB020`), bindings are fresh per case and the match must be exhaustive (`TSB022`). The same
+  source would mean something different to `tsc`/Node; read it as a match expression.
 
 ## Statements
 
@@ -351,8 +360,9 @@ type, calls to the builtins below,
 
 Every output is a normal `soroban-sdk 30` contract: `#![no_std]`, `#[contract]`, `#[contractimpl]`,
 `#[contracttype]`, `#[contracterror]`, `#[contractevent]`, plus the `Cargo.toml` (pinned
-`soroban-sdk = "=30.1.0"`), `rust-toolchain.toml` (`stable` + `wasm32v1-none`) and `line-map.json`.
-Every example compiles with `cargo rustc -- -D warnings` (`bash scripts/warnings-check.sh`).
+`soroban-sdk = "=30.1.0"`), `Cargo.lock` (pinned to the verified dependency versions),
+`rust-toolchain.toml` (Rust 1.101.0 + `wasm32v1-none`) and `line-map.json`. Every example compiles
+with `cargo rustc -- -D warnings` (`bash scripts/warnings-check.sh`).
 
 How the emitter keeps the Rust clean:
 
@@ -369,6 +379,11 @@ How the emitter keeps the Rust clean:
   `Copy`).
 - **Clones only when needed.** A non-`Copy` local is cloned at a use when another use (move or
   borrow) follows; borrowed uses consume that pending count, so borrows after a move stay valid.
+  Inside a `while`/`for`/`for...of` loop, a value declared outside the loop is cloned on every
+  value use (the body repeats); values declared inside the loop move normally.
+- **Comparisons are non-associative.** A comparison used as an operand of another comparison is
+  parenthesized (`(a < b) == c`), which Rust requires.
+- **Structs and enums** both derive `Clone, Debug, Eq, PartialEq`; payload enums use tuple variants.
 - **Blocks without redundant parentheses.** State reads and `Map.get(...) ?? default` emit block
   expressions `{ let __k = ...; ... }` without wrapping parentheses; parentheses are added only
   where a block is a receiver or operand (e.g. `({ ... }).len()`, `cur + ({ ... })`).
@@ -427,7 +442,10 @@ Format: `file:line:col TSB### message`.
 | TSB022 | `switch` problem (non-enum selector, non-exhaustive cases, `default` not last, wrong case labels or payload bindings) |
 | TSB023 | `Result` problem (`Result<T>` outside a local produced by `tryCall`, malformed `Result`/`InvokeError` use, non-`tryCall` initializer, `Result`/`InvokeError` stored in data) |
 | TSB024 | `unwrapCall` problem (wrong arity, first argument not a `Result<T>`, second argument not `Error.Variant`) |
-| TSB100 | Warning: state-writing method with an `Address` parameter never calls `requireAuth()` |
+| TSB025 | TypeScript syntax error (`TS1005`, `TS1128`, ...) — the file is not valid TypeScript |
+| TSB026 | Reserved or conflicting name (not a Rust identifier, a Rust keyword, `env`/`DataKey`/`ContractError`/`Env`, or a generated `<Client>Client` struct) |
+| TSB027 | Invalid `Symbol` literal (not 1-32 characters from `a-z`, `A-Z`, `0-9`, `_`) |
+| TSB100 | Warning: missing or conditional `requireAuth()` (state write, `tokenTransfer`, or external call without it) |
 
 ## Examples
 
@@ -455,7 +473,9 @@ Format: `file:line:col TSB### message`.
 ```bash
 tsoroban check <file.ts>                       # validate, print diagnostics, "ok"
 tsoroban build <file.ts> [--out dir]           # emit Rust, build the wasm, print wasm path/size/sha256
+tsoroban build <file.ts> --out dir --deny-warnings   # fail on TSB100 or other warnings (also for deploy)
 tsoroban build <file.ts> --print-rust          # also print the generated Rust
+tsoroban deploy ... --allow-warnings           # mainnet denies warnings by default; this overrides
 tsoroban test <file.ts> [--out dir]            # generate the host tests and run cargo test
 tsoroban fmt <file.ts> [--check]               # print the emitted Rust formatted with rustfmt (--check exits 1 if it differs)
 tsoroban deploy <file.ts> --network <net> --source <identity> [--alias name] [-- <ctor args>]

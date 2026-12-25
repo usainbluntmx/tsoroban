@@ -39,10 +39,7 @@ export interface ReleasedEvent {
 export const ContractError = {
   1 : { message: "AlreadyFunded" },
   2 : { message: "NotFunded" },
-  3 : { message: "AlreadyReleased" },
-  4 : { message: "TooEarly" }
+  3 : { message: "AlreadyReleased" }
 }
     export type ContractEvent = FundedEvent | RefundedEvent | ReleasedEvent;
-    
-// The generator emits the error enum as a value map only; client.ts also uses it as a type.
 export type ContractError = { message: string };

@@ -23,7 +23,7 @@ pub enum ContractError {
 }
 
 #[contracttype]
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Profile {
     pub owner: Address,
     pub score: u32,
@@ -139,7 +139,7 @@ impl Registry {
         // L81
         Bumped { owner: owner, score: next }.publish(&env);
         // L82
-        return Ok({ let __k = DataKey::Draft; let __o: Option<u32> = env.storage().temporary().get(&__k); if __o.is_some() { env.storage().temporary().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(0) });
+        return Ok({ let __k = DataKey::Draft; let __o: Option<u32> = env.storage().temporary().get(&__k); __o.unwrap_or(0) });
     }
 
     pub fn deactivate(env: Env, owner: Address) -> Result<(), ContractError> {

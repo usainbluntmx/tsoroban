@@ -30,7 +30,9 @@
   `--force` rebuilds)
 - Tools: `tsoroban_language`, `tsoroban_examples`, `tsoroban_explain`, `tsoroban_check`,
   `tsoroban_build`, `tsoroban_test`, `tsoroban_deploy`, `tsoroban_invoke`
-- CLI: `tsoroban check|build|test|fmt|deploy|init|doctor|explain|mcp|lsp`
+- CLI: `tsoroban check|build|test|fmt|deploy|init|doctor|explain|mcp|lsp` (`build`/`deploy` accept
+  `--deny-warnings`; mainnet and the MCP tools deny warnings by default)
+- Open methods: mark intentionally unauthenticated methods `@public` to silence `TSB100`
 - LSP server over stdio: `tsoroban-lsp` (editor diagnostics)
 
 ## Links

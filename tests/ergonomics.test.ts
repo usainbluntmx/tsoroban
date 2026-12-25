@@ -83,10 +83,13 @@ describe("parseArgs: ergonomics commands", () => {
 describe("explain", () => {
   it("documents every diagnostic code with a title, meaning and hints", () => {
     const codes = listDiagnosticCodes();
-    assert.equal(codes.length, 25);
+    assert.equal(codes.length, 28);
     assert.deepEqual(codes.slice(0, 3), ["TSB001", "TSB002", "TSB003"]);
     assert.ok(codes.includes("TSB023"));
     assert.ok(codes.includes("TSB024"));
+    assert.ok(codes.includes("TSB025"));
+    assert.ok(codes.includes("TSB026"));
+    assert.ok(codes.includes("TSB027"));
     assert.ok(codes.includes("TSB100"));
     for (const code of codes) {
       const entry = explainDiagnostic(code);

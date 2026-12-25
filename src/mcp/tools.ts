@@ -90,6 +90,8 @@ export interface BuildToolInput extends SourceInput {
   includeRust?: boolean;
   /** Set to false to only emit the Rust project without running cargo/Stellar CLI. */
   compile?: boolean;
+  /** Allow validation warnings (TSB100) instead of refusing the build. */
+  allowWarnings?: boolean;
 }
 
 export interface BuildToolResult {
@@ -120,6 +122,7 @@ export function runBuildTool(input: BuildToolInput): BuildToolResult {
   const outcome = buildContract(source, file, {
     outRoot: input.out ?? "out",
     ...(input.compile === false ? { runStellar: false } : {}),
+    ...(input.allowWarnings === true ? {} : { denyWarnings: true }),
   });
   return {
     ok: outcome.ok,
@@ -139,6 +142,8 @@ export interface DeployToolInput extends SourceInput {
   ctorArgs?: string[];
   out?: string;
   includeRust?: boolean;
+  /** Allow validation warnings (TSB100) instead of refusing the deploy. */
+  allowWarnings?: boolean;
 }
 
 export interface DeployToolResult extends BuildToolResult {
@@ -159,6 +164,7 @@ export function runDeployTool(input: DeployToolInput, deps: ToolDeps = {}): Depl
     ctorArgs: input.ctorArgs ?? [],
     ...(deps.runner ? { runner: deps.runner } : {}),
     ...(deps.buildRunner ? { buildRunner: deps.buildRunner } : {}),
+    ...(input.allowWarnings === true ? {} : { denyWarnings: true }),
   });
   return {
     ok: outcome.ok,

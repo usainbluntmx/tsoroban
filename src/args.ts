@@ -29,7 +29,16 @@ export class UsageError extends Error {
   }
 }
 
-const BOOLEAN_FLAGS = new Set(["print-rust", "help", "version", "check", "json", "force"]);
+const BOOLEAN_FLAGS = new Set([
+  "print-rust",
+  "help",
+  "version",
+  "check",
+  "json",
+  "force",
+  "deny-warnings",
+  "allow-warnings",
+]);
 const VALUE_FLAGS = new Set([
   "out",
   "network",
@@ -167,6 +176,15 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   if (flags["force"] === true && command !== "build" && command !== "deploy") {
     throw new UsageError("'--force' is only accepted by 'build' and 'deploy'");
+  }
+  if (flags["deny-warnings"] === true && command !== "build" && command !== "deploy") {
+    throw new UsageError("'--deny-warnings' is only accepted by 'build' and 'deploy'");
+  }
+  if (flags["allow-warnings"] === true && command !== "deploy") {
+    throw new UsageError("'--allow-warnings' is only accepted by 'deploy'");
+  }
+  if (flags["deny-warnings"] === true && flags["allow-warnings"] === true) {
+    throw new UsageError("use either '--deny-warnings' or '--allow-warnings', not both");
   }
 
   const network = flags["network"];

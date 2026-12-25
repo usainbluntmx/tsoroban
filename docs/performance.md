@@ -39,6 +39,9 @@ The fast path is verified, not trusted: the stamp is ignored when the generated 
 the wasm file's sha256 or size differs, when the stamp is missing, or when the tsoroban version
 changes. Failed builds never write a stamp.
 
+The pinned `Cargo.lock` template (54 kB) ships inside `src/compiler/lockfile.ts`; it is the only
+reason the package grew after the first slimming pass, and it buys reproducible crates.
+
 ## Package contents
 
 `package.json#files` ships only `dist/src` (not the compiled test suite) plus the examples, skills
@@ -46,16 +49,16 @@ and docs an agent needs.
 
 | `npm pack --dry-run` | Before | After |
 |---|---|---|
-| packed size | 176.9 kB | 123.7 kB |
-| unpacked size | 936.3 kB | 615.8 kB |
-| files | 107 | 64 |
+| packed size | 176.9 kB | 145.5 kB |
+| unpacked size | 936.3 kB | 698.5 kB |
+| files | 107 | 69 |
 
 All three bins (`tsoroban`, `tsoroban-mcp`, `tsoroban-lsp`) live under `dist/src` and the packed
 tarball was installed and exercised in a clean directory.
 
 ## CI
 
-- The `test` job runs 400 tests in ~15 s.
+- The `test` job runs 441 tests in ~15 s.
 - The `examples` job builds all eight crates, compiles them with `-D warnings`, and runs the 61
   generated Rust tests in ~2 minutes from a cold cargo cache (soroban-sdk compile dominates).
 - Workflow concurrency cancels superseded runs on the same ref.

@@ -9,7 +9,7 @@ const PROFILE = "interface P { owner: Address; score: u32; active: bool }\n";
 
 function emitSource(source: string): string {
   const outcome = checkSource(source, "inline.ts");
-  assert.deepEqual(outcome.diagnostics, []);
+  assert.deepEqual(outcome.diagnostics.filter((d) => d.severity === "error"), []);
   assert.ok(outcome.ir);
   return emitRust(outcome.ir).rust;
 }
@@ -297,7 +297,7 @@ describe("emit: structs", () => {
     const file = examplePath("registry/registry.ts").pathname;
     const source = readFileSync(file, "utf8");
     const outcome = checkSource(source, file);
-    assert.deepEqual(outcome.diagnostics, []);
+    assert.deepEqual(outcome.diagnostics.filter((d) => d.severity === "error"), []);
     assert.ok(outcome.ir);
     assert.equal(
       emitRust(outcome.ir).rust,

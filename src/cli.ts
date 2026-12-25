@@ -17,10 +17,13 @@ Commands:
   check <file.ts>                 Validate a contract file and report diagnostics
   build <file.ts> [--out dir]     Compile TypeScript to Rust and build the wasm
                                   --force rebuilds even when the Rust is unchanged
+                                  --deny-warnings fails on TSB100 and other warnings
   deploy <file.ts> [options]      Compile, build and deploy to a Stellar network
                                   --network <testnet|mainnet|futurenet|localnet>
                                   --source <identity>
                                   --alias <name>
+                                  --deny-warnings fails on warnings (default on mainnet)
+                                  --allow-warnings skips the mainnet warning gate
   test <file.ts> [--out dir]      Generate and run the Rust unit tests with cargo test
   fmt <file.ts> [--check]         Print the generated Rust formatted with rustfmt
                                   --check exits 1 when the emitted Rust is not clean
@@ -73,6 +76,7 @@ export async function runBuild(
   const outcome = buildContract(source, file, {
     outRoot,
     ...(flags["force"] === true ? { force: true } : {}),
+    ...(flags["deny-warnings"] === true ? { denyWarnings: true } : {}),
   });
   for (const diagnostic of outcome.diagnostics) {
     console.error(formatDiagnostic(diagnostic));
@@ -110,12 +114,15 @@ export async function runDeploy(
   const { deployContract } = await import("./compiler/deploy.js");
   const outRoot = typeof flags["out"] === "string" ? flags["out"] : "out";
   const alias = typeof flags["alias"] === "string" ? flags["alias"] : undefined;
+  const allowWarnings = flags["allow-warnings"] === true;
+  const denyWarnings = flags["deny-warnings"] === true || (network === "mainnet" && !allowWarnings);
   const outcome = deployContract(sourceCode, file, {
     outRoot,
     network,
     source,
     ...(alias ? { alias } : {}),
     ...(flags["force"] === true ? { force: true } : {}),
+    ...(denyWarnings ? { denyWarnings: true } : {}),
     ctorArgs: passthrough,
   });
   for (const diagnostic of outcome.diagnostics) {

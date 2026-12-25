@@ -14,6 +14,8 @@ import type {
   UserEnumDecl,
   VarDecl,
 } from "./ast.js";
+import { pascalCase } from "./ir.js";
+import { walkExpr } from "./walk.js";
 import {
   describe,
   isInteger,
@@ -30,7 +32,26 @@ const MAX_NAME = 30;
 const U32_MAX = 4294967295n;
 const U64_MAX = 18446744073709551615n;
 const I64_MAX = 9223372036854775807n;
-const RESERVED_TYPES = new Set(["Map", "Option", "Error", "Result", "InvokeError"]);
+const RESERVED_TYPES = new Set([
+  "Map",
+  "Option",
+  "Error",
+  "Result",
+  "InvokeError",
+  "DataKey",
+  "ContractError",
+  "Env",
+]);
+const RUST_KEYWORDS = new Set([
+  "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
+  "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
+  "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe",
+  "use", "where", "while", "abstract", "become", "box", "do", "final", "macro", "override",
+  "priv", "typeof", "unsized", "virtual", "yield", "try", "gen",
+]);
+const RESERVED_IDENTIFIERS = new Set(["env", "DataKey", "ContractError", "Env"]);
+const RUST_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const SYMBOL_LITERAL = /^[A-Za-z0-9_]{1,32}$/;
 
 function optionOf(inner: TypeRef): TypeRef {
   return { name: OPTION, args: [inner] };
@@ -40,6 +61,51 @@ function optionOf(inner: TypeRef): TypeRef {
 
 function isOption(type: TypeRef): boolean {
   return type.name === OPTION;
+}
+
+function containsRequireAuth(expr: Expr): boolean {
+  let found = false;
+  walkExpr(expr, {
+    onExpr: (node) => {
+      if (
+        node.kind === "call" &&
+        node.callee.kind === "prop" &&
+        node.callee.name === "requireAuth"
+      ) {
+        found = true;
+      }
+    },
+  });
+  return found;
+}
+
+/**
+ * True when every path through the block calls requireAuth() before falling through:
+ * a top-level call, or an if/else (or exhaustive switch with default) whose branches all do.
+ */
+function guaranteesRequireAuth(stmts: Stmt[]): boolean {
+  for (const stmt of stmts) {
+    if (stmt.kind === "expr" && containsRequireAuth(stmt.expr)) return true;
+    if (
+      stmt.kind === "if" &&
+      stmt.else &&
+      guaranteesRequireAuth(stmt.then) &&
+      guaranteesRequireAuth(stmt.else)
+    ) {
+      return true;
+    }
+    if (stmt.kind === "switch") {
+      const casesOk = stmt.cases.every((item) => guaranteesRequireAuth(item.body));
+      if (casesOk) {
+        if (stmt.defaultBody) {
+          if (guaranteesRequireAuth(stmt.defaultBody)) return true;
+        } else if (stmt.exhaustive === true) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 interface Local {
@@ -54,8 +120,16 @@ interface FnState {
   locals: Map<string, Local>;
   hasThrow: boolean;
   hasRequireAuth: boolean;
+  /** True when a requireAuth() call runs outside every branch/loop of the method. */
+  hasTopLevelRequireAuth: boolean;
   writesState: boolean;
+  /** tokenTransfer or a client call: the method can move funds or call other contracts. */
+  hasExternal: boolean;
+  /** tokenTransfer whose source is contractAddress(). */
+  movesOwnFunds: boolean;
   hasAddressParam: boolean;
+  /** Nesting depth inside if/while/for/forOf/switch bodies (not conditions). */
+  branchDepth: number;
   loopDepth: number;
   switchCaseDepth: number;
 }
@@ -104,6 +178,7 @@ class Validator {
     this.registerClients();
     this.validateStructs();
     this.validateEvents();
+    this.validateGeneratedNameCollisions();
     this.validateUnionPayloads();
     this.validateClientSignatures();
     if (!this.ast.contract) {
@@ -121,6 +196,21 @@ class Validator {
         "TSB005",
         at,
         `${what} '${name}' is ${name.length} characters long; the limit is ${MAX_NAME}`,
+      );
+    }
+    if (!RUST_IDENTIFIER.test(name)) {
+      this.error(
+        "TSB026",
+        at,
+        `${what} '${name}' is not a valid Rust identifier (use letters, digits and _)`,
+      );
+    } else if (RUST_KEYWORDS.has(name)) {
+      this.error("TSB026", at, `${what} '${name}' is a reserved Rust keyword`);
+    } else if (RESERVED_IDENTIFIERS.has(name)) {
+      this.error(
+        "TSB026",
+        at,
+        `${what} '${name}' conflicts with a compiler-generated Rust name`,
       );
     }
   }
@@ -346,6 +436,29 @@ class Validator {
     }
   }
 
+  /** User types must not collide with the structs generated for @client interfaces. */
+  private validateGeneratedNameCollisions(): void {
+    const generated = new Map<string, string>();
+    for (const client of this.ast.clients) generated.set(`${client.name}Client`, client.name);
+    const declared = [
+      ...this.ast.enums,
+      ...this.ast.clients,
+      ...this.ast.structs,
+      ...this.ast.events,
+      ...(this.ast.contract ? [this.ast.contract] : []),
+    ];
+    for (const decl of declared) {
+      const owner = generated.get(decl.name);
+      if (owner !== undefined) {
+        this.error(
+          "TSB026",
+          { line: decl.line, col: decl.col },
+          `type '${decl.name}' conflicts with the client struct generated for '@client ${owner}'`,
+        );
+      }
+    }
+  }
+
   /** Validates @union payloads once structs, enums and events are all registered. */
   private validateUnionPayloads(): void {
     for (const decl of this.ast.enums) {
@@ -542,12 +655,42 @@ class Validator {
 
     // fields
     for (const field of contract.fields) {
-      this.nameLength(field.name, field, "state field");
+      if (field.name.length > MAX_NAME) {
+        this.error(
+          "TSB005",
+          field,
+          `state field '${field.name}' is ${field.name.length} characters long; the limit is ${MAX_NAME}`,
+        );
+      }
+      // State fields are only emitted as DataKey variants (PascalCase), so Rust keywords are fine;
+      // what matters is that the variant is a valid identifier (checked below for collisions).
+      if (!/^[A-Za-z][A-Za-z0-9]*$/.test(pascalCase(field.name))) {
+        this.error(
+          "TSB026",
+          field,
+          `state field '${field.name}' does not map to a valid DataKey variant`,
+        );
+      }
       if (this.fields.has(field.name)) {
         this.error("TSB015", field, `duplicate state field '${field.name}'`);
         continue;
       }
       this.fields.set(field.name, field);
+    }
+    const variants = new Map<string, string>();
+    for (const field of contract.fields) {
+      if (!this.fields.has(field.name)) continue;
+      const variant = pascalCase(field.name);
+      const previous = variants.get(variant);
+      if (previous !== undefined && previous !== field.name) {
+        this.error(
+          "TSB015",
+          field,
+          `state fields '${previous}' and '${field.name}' both compile to DataKey::${variant}`,
+        );
+      } else {
+        variants.set(variant, field.name);
+      }
     }
     for (const field of contract.fields) {
       if (isMap(field.type)) {
@@ -667,8 +810,12 @@ class Validator {
       locals,
       hasThrow: false,
       hasRequireAuth: false,
+      hasTopLevelRequireAuth: false,
       writesState: false,
+      hasExternal: false,
+      movesOwnFunds: false,
       hasAddressParam: method.params.some((param) => param.type.name === "Address"),
+      branchDepth: 0,
       loopDepth: 0,
       switchCaseDepth: 0,
     };
@@ -683,17 +830,34 @@ class Validator {
       );
     }
 
-    if (
-      !method.isConstructor &&
-      state.writesState &&
-      state.hasAddressParam &&
-      !state.hasRequireAuth
-    ) {
-      this.warn(
-        "TSB100",
-        method,
-        `'${method.name}' writes state and takes an Address but never calls requireAuth()`,
-      );
+    if (!method.isConstructor && method.isPublic !== true) {
+      if (state.hasRequireAuth && !guaranteesRequireAuth(method.body)) {
+        this.warn(
+          "TSB100",
+          method,
+          `'${method.name}' only calls requireAuth() inside a branch; authorization can be skipped`,
+        );
+      } else if (!state.hasRequireAuth) {
+        if (state.movesOwnFunds) {
+          this.warn(
+            "TSB100",
+            method,
+            `'${method.name}' moves the contract's own funds through tokenTransfer but never calls requireAuth()`,
+          );
+        } else if (state.writesState) {
+          this.warn(
+            "TSB100",
+            method,
+            `'${method.name}' writes state but never calls requireAuth()`,
+          );
+        } else if (state.hasExternal) {
+          this.warn(
+            "TSB100",
+            method,
+            `'${method.name}' calls another contract but never calls requireAuth()`,
+          );
+        }
+      }
     }
   }
 
@@ -722,8 +886,10 @@ class Validator {
             `if condition must be bool, got ${describe(type)}`,
           );
         }
+        state.branchDepth += 1;
         this.validateStmts(stmt.then, state);
         if (stmt.else) this.validateStmts(stmt.else, state);
+        state.branchDepth -= 1;
         return;
       }
       case "while": {
@@ -732,7 +898,9 @@ class Validator {
           this.error("TSB003", stmt.test, `while condition must be bool, got ${describe(type)}`);
         }
         state.loopDepth += 1;
+        state.branchDepth += 1;
         this.validateStmts(stmt.body, state);
+        state.branchDepth -= 1;
         state.loopDepth -= 1;
         return;
       }
@@ -744,7 +912,9 @@ class Validator {
         }
         if (stmt.update) this.validateStmt(stmt.update, state);
         state.loopDepth += 1;
+        state.branchDepth += 1;
         this.validateStmts(stmt.body, state);
+        state.branchDepth -= 1;
         state.loopDepth -= 1;
         return;
       }
@@ -768,7 +938,9 @@ class Validator {
         stmt.elementType = element;
         state.locals.set(stmt.name, { type: element, isConst: stmt.isConst });
         state.loopDepth += 1;
+        state.branchDepth += 1;
         this.validateStmts(stmt.body, state);
+        state.branchDepth -= 1;
         state.loopDepth -= 1;
         state.locals.delete(stmt.name);
         return;
@@ -907,7 +1079,9 @@ class Validator {
       }
       state.loopDepth = 0;
       state.switchCaseDepth += 1;
+      state.branchDepth += 1;
       this.validateStmts(body, state);
+      state.branchDepth -= 1;
       state.switchCaseDepth -= 1;
       state.loopDepth = savedLoopDepth;
       for (const binding of added) state.locals.delete(binding.name);
@@ -1155,6 +1329,14 @@ class Validator {
       }
       case "string": {
         if (expected && expected.name === "Symbol") {
+          if (!SYMBOL_LITERAL.test(expr.value)) {
+            this.error(
+              "TSB027",
+              expr,
+              `invalid Symbol literal '${expr.value}': use 1-32 characters from a-z, A-Z, 0-9 and _`,
+            );
+            return undefined;
+          }
           expr.asSymbol = true;
           return { name: "Symbol", args: [] };
         }
@@ -1549,6 +1731,15 @@ class Validator {
             this.error("TSB009", expr, "tokenTransfer expects (token, from, to, amount)");
             return undefined;
           }
+          state.hasExternal = true;
+          const source = expr.args[1] as Expr;
+          if (
+            source.kind === "call" &&
+            source.callee.kind === "ident" &&
+            source.callee.name === "contractAddress"
+          ) {
+            state.movesOwnFunds = true;
+          }
           const expected: TypeRef[] = [
             { name: "Address", args: [] },
             { name: "Address", args: [] },
@@ -1678,6 +1869,7 @@ class Validator {
           return undefined;
         }
         state.hasRequireAuth = true;
+        if (state.branchDepth === 0) state.hasTopLevelRequireAuth = true;
         return { name: "void", args: [] };
       }
 
@@ -1789,6 +1981,7 @@ class Validator {
     clientName: string,
     state: FnState,
   ): TypeRef | undefined {
+    state.hasExternal = true;
     const decl = this.clients.get(clientName) as ClientDecl;
     const method = decl.methods.find((candidate) => candidate.name === methodName);
     if (!method) {
@@ -1852,8 +2045,16 @@ class Validator {
         rawActual &&
         rawActual.name === "string"
       ) {
-        prop.value.asSymbol = true;
-        actual = { name: "Symbol", args: [] };
+        if (!SYMBOL_LITERAL.test(prop.value.value)) {
+          this.error(
+            "TSB027",
+            prop.value,
+            `invalid Symbol literal '${prop.value.value}': use 1-32 characters from a-z, A-Z, 0-9 and _`,
+          );
+        } else {
+          prop.value.asSymbol = true;
+          actual = { name: "Symbol", args: [] };
+        }
       }
       if (actual && !sameType(actual, field.type)) {
         this.error(

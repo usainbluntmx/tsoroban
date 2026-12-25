@@ -5,7 +5,6 @@ export enum Error {
   AlreadyFunded = 1,
   NotFunded = 2,
   AlreadyReleased = 3,
-  TooEarly = 4,
 }
 
 @event
@@ -65,10 +64,15 @@ export class Escrow {
   }
 
   refund(): void {
-    this.seller.requireAuth();
     if (!this.funded) throw Error.NotFunded;
     if (this.released) throw Error.AlreadyReleased;
-    if (now() < this.deadline) throw Error.TooEarly;
+    // Before the deadline only the seller can cancel and refund the buyer. From the deadline
+    // on, the buyer can recover the funds even if the seller is gone (both branches authorize).
+    if (now() < this.deadline) {
+      this.seller.requireAuth();
+    } else {
+      this.buyer.requireAuth();
+    }
     this.released = true;
     tokenTransfer(this.token, contractAddress(), this.buyer, this.amount);
     emit(Refunded, { to: this.buyer, amount: this.amount });

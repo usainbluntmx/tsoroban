@@ -25,17 +25,17 @@ pub struct Counter;
 impl Counter {
     pub fn increment(env: Env) -> u32 {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L8
-        let next: u32 = env.storage().instance().get::<DataKey, u32>(&DataKey::Count).unwrap_or(0) + 1;
-        // L9
-        env.storage().instance().set(&DataKey::Count, &next);
         // L10
+        let next: u32 = env.storage().instance().get::<DataKey, u32>(&DataKey::Count).unwrap_or(0) + 1;
+        // L11
+        env.storage().instance().set(&DataKey::Count, &next);
+        // L12
         return next;
     }
 
     pub fn value(env: Env) -> u32 {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L14
+        // L16
         return env.storage().instance().get::<DataKey, u32>(&DataKey::Count).unwrap_or(0);
     }
 }

@@ -6,7 +6,7 @@ import { Client as TokenClient } from "./clients/token/src/index.js";
 
 // The contracts in this demo were compiled from TypeScript by tsoroban:
 //   examples/token/token.ts  -> token  (deployed by scripts/deploy-examples.sh)
-//   examples/escrow/escrow.ts -> escrow (funded, left open for the demo)
+//   examples/escrow/escrow.ts -> escrow (funded, left open for the demo; alias tso-escrow)
 // The clients under ./clients were generated with:
 //   npx @stellar/stellar-sdk generate --contract-id <id> --network testnet
 
@@ -16,7 +16,7 @@ const NETWORK_PASSPHRASE = "Test SDF Network ; September 2015";
 const TOKEN_ID =
   process.env["TOKEN_ID"] ?? "CB6T7R5HPAFFLCHLOP7NRNVZUCAB5JMI4AQHI5YH4O25N7LX3QGBQJUK";
 const ESCROW_ID =
-  process.env["ESCROW_ID"] ?? "CCDHGCAQLVTZ42US6ZJBWCXCUVW3FQWWSFTIM73C6YBYSAXKB473VBQM";
+  process.env["ESCROW_ID"] ?? "CC3A6CT6QDUAMMZKJDKXTYONMIQXF7D4SG4YSKLXYNJ42GPSPON2IMLT";
 
 const SOURCE = process.env["DEMO_SOURCE"] ?? "dev";
 const SELLER =
