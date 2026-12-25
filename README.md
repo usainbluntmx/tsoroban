@@ -65,6 +65,7 @@ Other ways to run it:
 
 ```bash
 npm run demo                  # releases the open escrow below with the local `dev` identity
+# docs/demo.mp4               -> 2:09 narrated walkthrough (rendered by scripts/render-demo-video.py)
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
 bash scripts/verify-examples.sh   # compiles the eight examples and checks the wasm artifacts
 bash scripts/deploy-examples.sh   # deploys the eight examples to testnet and smoke tests them
@@ -278,8 +279,11 @@ Honest list of what a judge will not find in this repository:
   `tsoroban explain`.
 - **Not published to npm yet.** The package is installable from the repository (`npm install -g .`,
   `npm pack`), not from the npm registry; the MCP config therefore points at the local install.
-- **The 3-minute video is not recorded** (optional for submission). The GIF and transcript are real
-  runs.
+- **The demo video is rendered, not a screen recording.** `docs/demo.mp4` (2:09, 1280x720,
+  narrated, 3 MB) is generated from the repository's real commands, hashes, contract ids and test
+  counts by `scripts/render-demo-video.py` (`docs/DEMO_SCRIPT.md` has the narration and the
+  regeneration steps); a live screen recording is optional and not done. The GIF
+  (`docs/demo.gif`) and transcript (`docs/demo-transcript.txt`) are real captured runs.
 
 ## Layout
 

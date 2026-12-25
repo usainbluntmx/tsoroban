@@ -1,45 +1,67 @@
-# Demo script — 3 minutes
+# Demo video — docs/demo.mp4 (2:09, generated and narrated)
 
-For the Stellar Hacks: Full Orbit submission video. Record the terminal at a large font size and
-keep the browser on the GitHub repository in a second tab.
+`docs/demo.mp4` (1280x720, H.264 + AAC, ~2:09) is a narrated tour rendered from the repository's
+own commands, wasm hashes, contract ids and test counts with `scripts/render-demo-video.py`. It is
+**not** a screen recording; a live recording is optional and described at the bottom.
 
-## Before recording (setup, not recorded)
+## Sections and narration
+
+1. **overview** — title, `soroban-sdk 30.1.0`, `wasm32v1-none`, repo link.
+   "Soroban smart contracts are Rust only. TypeScript is the largest developer pool, and the
+   language AI agents write best. tsoroban compiles a small, explicitly typed TypeScript subset
+   into auditable Rust for Stellar Soroban."
+2. **examples/token/token.ts** — the token contract source.
+   "A contract is one TypeScript file: explicit types, explicit storage, explicit authorization,
+   explicit errors. No floating point, no hidden runtime. This token compiles to a normal soroban
+   SDK contract."
+3. **check · build** — `tsoroban check` → `ok`; `tsoroban build` → 3,254 B wasm and its sha256.
+   "The CLI checks the subset rules with stable diagnostics, then emits Rust and builds the wasm
+   with the official Stellar toolchain: rustc, soroban-sdk 30.1.0, wasm target v1-none. The result
+   is a regular Soroban contract."
+4. **out/token/src/lib.rs** — rustfmt-formatted generated Rust (`tsoroban fmt`) with `// L39` line
+   markers.
+   "The generated Rust is deterministic and tracked by golden files. A line map links every
+   generated line back to its TypeScript origin, so a Rust reviewer can audit the output line by
+   line. Cross-contract clients, payload enums, vectors and typed results all map to plain soroban
+   SDK code."
+5. **generated Rust tests** — `tsoroban test examples/notes/notes.ts` → 14 passed; totals per
+   example (4·5·5·9·9·7·14·8 = 61).
+   "tsoroban test writes host unit tests next to the generated contract, behind cfg test so the
+   wasm is untouched, and runs cargo test on them. Sixty-one tests pass across the eight examples."
+6. **Stellar testnet deployments** — contract ids and sizes; the notes `switch` over `Result` /
+   `InvokeError` with the observed error codes (#3/#4/#5).
+   "Eight examples are deployed to Stellar testnet, and the hash reported on chain matches the
+   local wasm every time. The notes contract switches over a typed result: insufficient balance,
+   bad amount and abort each map to its own error code instead of trapping."
+7. **demo · agents · thanks** — `bash scripts/demo-fresh.sh`, MCP server (8 tools), LSP server, CLI
+   commands, test counts, repo link.
+   "A typed TypeScript client generated from the contract spec releases a funded escrow on chain.
+   For agents, an MCP server with eight tools writes, checks, builds, tests and deploys contracts,
+   and a minimal LSP server publishes diagnostics to editors. Everything is public: compiler,
+   examples, tests and CI. Thanks for watching, and go build."
+
+## How to regenerate
+
+The narration clips (TTS, one per section) are not stored in the repository. With them in a
+directory (vo1.ogg … vo7.ogg):
 
 ```bash
-cd tsoroban
-npm ci && npm test
-bash scripts/deploy-examples.sh        # counter, token, escrow -> printed contract ids
-# open one escrow for the demo (use the escrow id printed above)
+python3 scripts/render-demo-video.py --voices /path/to/voices --out docs/demo.mp4
+python3 scripts/render-demo-video.py --voices /path/to/voices --out /tmp/section3.mp4 --preview 3
 ```
 
-Make sure a funded open escrow exists and its id is the demo default (`ESCROW_ID` in
-`demo/index.ts`, or export `ESCROW_ID`). Reset the terminal scrollback.
+The script needs Pillow, ffmpeg, ffprobe and the DejaVu fonts. Update the numbers in `SECTIONS`
+(the source of truth is the README deployment table and the test output) before re-rendering.
 
-## Shot list
+## Recording it live (optional)
 
-| Time | On screen | What you say |
-|---|---|---|
-| 0:00–0:15 | `examples/token/token.ts` in the editor | "Soroban contracts are Rust only. TypeScript is the largest developer pool, and the language AI agents write best. tsoroban compiles a typed TypeScript subset into auditable Rust — the deployed contract is a normal soroban-sdk contract." |
-| 0:15–0:40 | The same file, point at `@contract`, `@persistent`, `requireAuth`, `throw`, `emit` | "One file, one contract: explicit types, explicit auth, explicit storage. No floating point, no hidden runtime." |
-| 0:40–1:05 | Terminal: `node dist/src/cli.js check examples/token/token.ts` then `build examples/token/token.ts --out out --print-rust` | "check validates and reports TSB diagnostics. build emits Rust and runs the official Stellar toolchain: rustc, soroban-sdk 30.1.0, wasm32v1-none." |
-| 1:05–1:30 | `out/token/src/lib.rs` open, `line-map.json` | "This is the generated contract. Same spec, same authorization tree, same TTL rules — a Soroban contract a Rust reviewer can audit line by line. Every line maps back to the TypeScript source." |
-| 1:30–2:00 | Terminal: `bash scripts/deploy-examples.sh` or the deploy command | "tsoroban deploy compiles, deploys to testnet and prints the contract id. The wasm hash on chain matches the local artifact; the Rust wasm sizes are 974 bytes for the counter, 3.2 KB for the token, 3.9 KB for the escrow." |
-| 2:00–2:35 | `npm run demo` (the GIF in the README shows the same output) | "Now the consumer side: typed bindings generated from the contract spec. The demo reads balances, calls escrow.release with the buyer's signature, and the 250,000 tokens move from the escrow to the seller on chain." |
-| 2:35–3:00 | GitHub repo (README) | "Everything is public: compiler, examples, 190+ tests, CI that builds all examples with the Stellar CLI. Deployed contracts and hashes are in the README. Next: structs, cross-contract clients and an MCP skill so agents can write, check and deploy Stellar contracts in TypeScript." |
-
-## Commands that appear on screen
-
-```bash
-node dist/src/cli.js check examples/token/token.ts
-node dist/src/cli.js build examples/token/token.ts --out out --print-rust
-node dist/src/cli.js deploy examples/token/token.ts --out out --network testnet \
-  --source dev --alias my-token -- --admin G... --decimals 7 --name "Demo" --symbol DMO
-npm run demo
-```
+Record the terminal at a large font size, run `tsoroban check`, `tsoroban build --print-rust`,
+`tsoroban test`, `tsoroban deploy …`, `bash scripts/demo-fresh.sh` and `tsoroban doctor`, and keep
+the browser on the GitHub repository in a second tab. `docs/demo.gif` (`docs/demo-transcript.txt`)
+is a real captured run of `npm run demo`.
 
 ## Rules
 
 - Never show a secret key or a seed phrase on screen. `npm run demo` reads the key from the local
   Stellar CLI keystore and never prints it.
-- Show real output only: run every command live or use the recorded transcript.
-- Keep the explorer closed unless you have the exact contract id at hand.
+- Show real output only: the numbers in the video come from the README table and real test runs.
