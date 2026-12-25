@@ -215,8 +215,9 @@ describe("emit: cross-contract clients", () => {
       rust,
       /self\.env\.invoke_contract\(&self\.address, &Symbol::new\(self\.env, "transfer"\), args\)/,
     );
-    assert.match(rust, /let token = TokenClient::new\(&env, &\(.*DataKey::Token.*\)\);/);
-    assert.match(rust, /from\.clone\(\)\.require_auth\(\);/);
+    assert.match(rust, /let token = TokenClient::new\(&env, &env\.storage\(\).*DataKey::Token.*\);/);
+    assert.match(rust, /from\.require_auth\(\);/);
+    assert.doesNotMatch(rust, /from\.clone\(\)\.require_auth/);
     assert.match(rust, /token\.transfer\(&from, &env\.current_contract_address\(\), &amount\);/);
     assert.match(rust, /return token\.balance\(&env\.current_contract_address\(\)\);/);
   });

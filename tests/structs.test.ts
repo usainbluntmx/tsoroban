@@ -206,18 +206,32 @@ describe("validate: missing return path", () => {
 });
 
 describe("emit: structs", () => {
-  it("emits field reads as (value).field.clone()", () => {
+  it("emits Copy field reads without clones or parentheses", () => {
     const rust = emitSource(
       contract(`\n  score(p: P): u32 { return p.score; }\n`, PROFILE),
     );
-    assert.match(rust, /\(p\)\.score\.clone\(\)/);
+    assert.match(rust, /return p\.score;/);
+    assert.doesNotMatch(rust, /p\.score\.clone\(\)|\(p\)\.score/);
   });
 
-  it("emits nested field reads with parentheses around each step", () => {
+  it("emits non-Copy field reads with a clone on a borrowed place chain", () => {
+    const prelude = "interface Text { body: string }\n";
+    const rust = emitSource(
+      contract(
+        `\n  read(t: Text): string { return t.body; }\n`,
+        prelude,
+      ),
+    );
+    assert.match(rust, /return t\.body\.clone\(\);/);
+    assert.doesNotMatch(rust, /t\.clone\(\)|\(t\)/);
+  });
+
+  it("emits nested field reads as a place chain", () => {
     const prelude =
       "interface Inner { n: u32 }\ninterface Outer { inner: Inner }\n";
     const rust = emitSource(contract(`\n  read(o: Outer): u32 { return o.inner.n; }\n`, prelude));
-    assert.match(rust, /\(\(o\)\.inner\.clone\(\)\)\.n\.clone\(\)/);
+    assert.match(rust, /return o\.inner\.n;/);
+    assert.doesNotMatch(rust, /\(\(o\)\.inner|\.clone\(\)/);
   });
 
   it("emits a struct literal as StructName { field: value, ... }", () => {
@@ -251,7 +265,7 @@ describe("emit: structs", () => {
         PROFILE,
       ),
     );
-    assert.match(rust, /set\(&__k, &P \{ owner: owner, score: 1, active: false \}\)/);
+    assert.match(rust, /set\(&__k, &\(P \{ owner: owner, score: 1, active: false \}\)\)/);
   });
 
   it("wraps explicit returns in Ok(...) when the function can throw", () => {
@@ -271,12 +285,12 @@ describe("emit: structs", () => {
         `${PROFILE}@error\nexport enum Error { A = 1 }\n`,
       ),
     );
-    assert.match(rust, /return Ok\(\(by \+ 1\)\);/);
+    assert.match(rust, /return Ok\(by \+ 1\);/);
   });
 
   it("emits a plain return when the function cannot throw", () => {
     const rust = emitSource(contract(`\n  twice(x: u32): u32 { return x + x; }\n`));
-    assert.match(rust, /return \(x \+ x\);/);
+    assert.match(rust, /return x \+ x;/);
   });
 
   it("golden file tests/expected/registry.rs matches examples/registry/registry.ts", () => {

@@ -28,8 +28,12 @@ same storage semantics, same bindings.
   contract. Nothing about Soroban's determinism or safety guarantees changes.
 - **The largest developer pool.** TypeScript/JavaScript is what most developers (and most AI coding
   agents) already write.
-- **Auditable output.** The generated Rust is committed next to the TypeScript source and can be
-  reviewed line by line. A source map links every generated line back to its TypeScript origin.
+- **Auditable, warning-free output.** The generated Rust is committed next to the TypeScript
+  source and can be reviewed line by line; a source map links every generated line back to its
+  TypeScript origin. Parentheses are minimal, receivers and arguments are borrowed, only non-`Copy`
+  values are cloned, and all eight examples compile with `cargo rustc -- -D warnings`.
+- **Documented security model.** [`docs/security.md`](docs/security.md) covers what the compiler
+  does and does not change, storage/auth/TTL rules, the toolchain pins, keys and residual risk.
 
 ## How to run
 
@@ -68,6 +72,7 @@ npm run demo                  # releases the open escrow below with the local `d
 # docs/demo.mp4               -> 2:09 narrated walkthrough (rendered by scripts/render-demo-video.py)
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
 bash scripts/verify-examples.sh   # compiles the eight examples and checks the wasm artifacts
+bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
 bash scripts/deploy-examples.sh   # deploys the eight examples to testnet and smoke tests them
 bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the eight examples
 node dist/src/cli.js test examples/registry/registry.ts
@@ -268,7 +273,7 @@ Honest list of what a judge will not find in this repository:
   the constructor wrote) and one `try_<fn>` smoke call per exported function, then runs them with
   `cargo test` on the host (61 tests across the eight examples). They prove deployability,
   constructor storage and typed-client wiring; behaviour is still covered by the compiler suite
-  (380 tests, golden Rust files) and the on-chain runs above.
+  (395 tests, golden Rust files) and the on-chain runs above.
 - **No mainnet deployment.** Everything is on testnet.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`

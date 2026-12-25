@@ -45,6 +45,8 @@ export interface PropAccess extends Position {
   name: string;
   /** Set by the validator when this is a variant reference like `Status.Paid`. */
   enumOf?: string;
+  /** Set by the validator for struct field reads; the emitter clones only non-Copy fields. */
+  fieldType?: TypeRef;
 }
 
 export interface CallExpr extends Position {

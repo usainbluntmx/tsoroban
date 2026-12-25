@@ -78,8 +78,9 @@ describe("emit: determinism and shape", () => {
 describe("emit: clone pass", () => {
   it("clones a parameter at every use except the last one", () => {
     const rust = emitExample("token/token.ts");
-    // `from` is used 4 times in transfer(): requireAuth, get, set, emit.
-    assert.match(rust, /from\.clone\(\)\.require_auth\(\);/);
+    // `from` is used 4 times in transfer(): requireAuth (borrowed), get, set, emit.
+    assert.match(rust, /from\.require_auth\(\);/);
+    assert.doesNotMatch(rust, /from\.clone\(\)\.require_auth/);
     assert.match(rust, /let __k = DataKey::Balances\(from\.clone\(\)\);/);
     assert.match(rust, /Transfer \{ from: from, to: to, amount: amount \}\.publish\(&env\);/);
   });
@@ -104,8 +105,9 @@ export class C {
 }
 `;
     const rust = emitSource(source);
-    assert.match(rust, /a\.clone\(\)\.require_auth\(\);/);
+    assert.match(rust, /a\.require_auth\(\);/);
     assert.match(rust, /set\(&DataKey::Owner, &a\);/);
+    assert.doesNotMatch(rust, /a\.clone\(\)/);
     assert.doesNotMatch(rust, /a\.clone\(\);$/m);
   });
 });
@@ -128,7 +130,7 @@ describe("emit: storage and TTL guards", () => {
       .filter((line) => line.includes("persistent().extend_ttl") && !line.includes("if __o.is_some()"));
     // The only unguarded persistent extensions are the ones right after a set().
     for (const line of unguarded) {
-      assert.match(line, /extend_ttl\(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT\); \}\);$/);
+      assert.match(line, /extend_ttl\(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT\); \};$/);
       assert.match(line, /persistent\(\)\.set\(&__k/);
     }
   });

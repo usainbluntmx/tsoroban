@@ -236,11 +236,11 @@ describe("emit: Vec", () => {
 `),
     );
     assert.match(rust, /let mut v: Vec<u32> = soroban_sdk::vec!\[&env, 1, 2\];/);
-    assert.match(rust, /\(v\)\.push_back\(3\);/);
-    assert.match(rust, /\(v\)\.set\(0, 9\);/);
-    assert.match(rust, /return \(v\)\.len\(\);/);
+    assert.match(rust, /v\.push_back\(3\);/);
+    assert.match(rust, /v\.set\(0, 9\);/);
+    assert.match(rust, /return v\.len\(\);/);
     assert.match(rust, /use soroban_sdk::\{contract, contractimpl, Env, Vec\};/);
-    assert.doesNotMatch(rust, /v\.clone\(\)\)\.push_back/);
+    assert.doesNotMatch(rust, /v\.clone\(\)\.push_back|\(v\)\./);
   });
 
   it("emits a read-modify-write block for push on a persistent state Vec", () => {
@@ -256,7 +256,7 @@ describe("emit: Vec", () => {
   }
 `),
     );
-    assert.match(rust, /\(\{ let mut __v = \(\{ let __k = DataKey::Notes; let __o: Option<Vec<u32>> = env\.storage\(\)\.persistent\(\)\.get\(&__k\);/);
+    assert.match(rust, /\{ let mut __v = \{ let __k = DataKey::Notes; let __o: Option<Vec<u32>> = env\.storage\(\)\.persistent\(\)\.get\(&__k\);/);
     assert.match(rust, /__v\.push_back\(7\); env\.storage\(\)\.persistent\(\)\.set\(&DataKey::Notes, &__v\); env\.storage\(\)\.persistent\(\)\.extend_ttl\(&DataKey::Notes, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT\);/);
     assert.match(rust, /\.unwrap_or\(soroban_sdk::Vec::new\(&env\)\)/);
   });
@@ -279,14 +279,14 @@ describe("emit: Vec", () => {
 `),
     );
     assert.match(rust, /env\.storage\(\)\.instance\(\)\.get::<DataKey, Vec<u32>>\(&DataKey::Items\)\.unwrap_or\(soroban_sdk::Vec::new\(&env\)\)/);
-    assert.match(rust, /\(\{ let mut __v = env\.storage\(\)\.instance\(\)\.get::<DataKey, Vec<u32>>\(&DataKey::Items\)\.unwrap_or\(soroban_sdk::Vec::new\(&env\)\); __v\.push_back\(1\); env\.storage\(\)\.instance\(\)\.set\(&DataKey::Items, &__v\); \}\)/);
+    assert.match(rust, /\{ let mut __v = env\.storage\(\)\.instance\(\)\.get::<DataKey, Vec<u32>>\(&DataKey::Items\)\.unwrap_or\(soroban_sdk::Vec::new\(&env\)\); __v\.push_back\(1\); env\.storage\(\)\.instance\(\)\.set\(&DataKey::Items, &__v\); \}/);
   });
 
   it("emits Vec.get with ?? as unwrap_or", () => {
     const rust = emitSource(
       contract(`\n  first(v: Vec<u32>): u32 { return v.get(0) ?? 0; }\n`),
     );
-    assert.match(rust, /\(v\)\.get\(0\)\.unwrap_or\(0\)/);
+    assert.match(rust, /return v\.get\(0\)\.unwrap_or\(0\);/);
   });
 });
 
@@ -350,11 +350,12 @@ describe("emit: for, break and continue", () => {
     );
     assert.match(rust, /let mut i: u32 = 0;/);
     assert.match(rust, /'tsoroban_for_1: loop \{/);
-    assert.match(rust, /if !\(\(i < \(values.*\)\.len\(\)\)\) \{/);
+    assert.match(rust, /if !\(i < values\.len\(\)\) \{/);
     assert.match(rust, /break 'tsoroban_for_1;/);
     assert.match(rust, /'tsoroban_step_1: \{/);
     assert.match(rust, /break 'tsoroban_step_1;/);
-    assert.match(rust, /i = \(i \+ 1\);/);
+    assert.match(rust, /i = i \+ 1;/);
+    assert.doesNotMatch(rust, /\(values\)\.len|\(i \+ 1\)/);
   });
 
   it("keeps plain break/continue inside while loops", () => {

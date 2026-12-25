@@ -6,6 +6,7 @@
 ## Start here
 
 - [Language reference](docs/language.md): accepted TypeScript subset, emitted Rust, `TSB###` diagnostics
+- [Security model](docs/security.md): trust boundaries, storage/auth/TTL rules, toolchain pins, residual risk
 - [AGENTS.md](AGENTS.md): commands, rules and status for AI agents and judges
 - [README.md](README.md): what it is, who it is for, how to run, verified testnet deployments
 - [skills/tsoroban/SKILL.md](skills/tsoroban/SKILL.md): an agent skill that teaches the workflow

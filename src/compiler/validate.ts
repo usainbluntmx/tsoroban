@@ -1317,6 +1317,7 @@ class Validator {
       this.error("TSB002", expr, `struct '${struct.name}' has no field '${expr.name}'`);
       return undefined;
     }
+    expr.fieldType = field.type;
     return field.type;
   }
 

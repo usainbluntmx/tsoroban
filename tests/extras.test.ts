@@ -133,7 +133,7 @@ describe("validate: for...of", () => {
 });
 
 describe("emit: for...of", () => {
-  it("emits labeled for loops with .iter(), mut for reassigned let bindings and plain continue", () => {
+  it("emits for loops over .iter(), mut for reassigned let bindings and plain continue", () => {
     const rust = emitSource(
       contract(`
   sum(values: Vec<u32>): u32 {
@@ -157,10 +157,10 @@ describe("emit: for...of", () => {
   }
 `),
     );
-    assert.match(rust, /'tsoroban_for_1: for v in \(values\)\.iter\(\) \{/);
-    assert.match(rust, /'tsoroban_for_1: for mut v in \(values\)\.iter\(\) \{/);
+    assert.match(rust, /for v in values\.iter\(\) \{/);
+    assert.match(rust, /for mut v in values\.iter\(\) \{/);
     assert.match(rust, /continue;/);
-    assert.doesNotMatch(rust, /for const/);
+    assert.doesNotMatch(rust, /for const|'tsoroban_for_1: for/);
   });
 
   it("clones non-Copy elements on reuse and reads state Vecs with an empty default", () => {
@@ -193,10 +193,14 @@ describe("emit: for...of", () => {
         "interface Note { points: u32; body: string }\n",
       ),
     );
-    assert.match(rust, /for note in \(notes\)\.iter\(\) \{/);
-    assert.match(rust, /\(note\.clone\(\)\)\.body\.clone\(\)/);
-    assert.match(rust, /\(note\)\.points\.clone\(\)/);
-    assert.match(rust, /unwrap_or\(soroban_sdk::Vec::new\(&env\)\) \}\)\)\.iter\(\) \{/);
+    assert.match(rust, /for note in notes\.iter\(\) \{/);
+    assert.match(rust, /note\.body\.clone\(\)/);
+    assert.match(rust, /total = total \+ note\.points;/);
+    assert.doesNotMatch(rust, /note\.clone\(\)|note\.points\.clone\(\)/);
+    assert.match(
+      rust,
+      /unwrap_or\(soroban_sdk::Vec::new\(&env\)\) \}\)\.iter\(\) \{/,
+    );
   });
 });
 

@@ -1,0 +1,107 @@
+# Security model
+
+What `tsoroban` guarantees, what it deliberately leaves to `soroban-sdk` and the Stellar network,
+and what a reviewer still has to check. Read this before deploying, especially on mainnet.
+
+## What tsoroban changes (and what it does not)
+
+- The compiler only translates a typed TypeScript subset into Rust source. It adds **no runtime**,
+  no host functions and no custom prelude: the wasm is built by `rustc` + `soroban-sdk 30.1.0` with
+  the official `stellar contract build` flow, for `wasm32v1-none`.
+- The deployed contract is a regular Soroban contract: the spec, exported functions, storage keys,
+  authorization tree, events and TTL rules are those of the generated Rust. A wallet or another
+  contract cannot tell it was compiled from TypeScript.
+- The TypeScript source is plain TypeScript; tsoroban's own validator enforces the subset rules
+  (`TSB###` diagnostics). Do not rely on `tsc` alone to accept a contract, and do not rely on
+  tsoroban's acceptance as a substitute for reviewing the generated Rust.
+
+## Generated contract properties
+
+- **No floating point, no dynamic allocation surprises.** The subset has only integers
+  (`u32`, `u64`, `i64`, `i128`), `bool`, `Address`, `Symbol`, `string`, `Vec`, `Map` and
+  contract types. The generated crate is `#![no_std]`.
+- **Overflow is a trap, not a wrap.** Generated `Cargo.toml` keeps
+  `overflow-checks = true` in the release profile: arithmetic that leaves the range traps and
+  reverts the invocation deterministically (same as the network expects).
+- **Authorization is explicit.** tsoroban never inserts `require_auth()`. A method authenticates
+  exactly the addresses it calls `who.requireAuth()` on. The compiler emits a `TSB100` warning when
+  a state-writing method takes an `Address` and never calls `requireAuth()`. Remember that a
+  callee's `require_auth()` still applies to any nested call you make.
+- **Storage is explicit and bounded by construction.** State lives in one instance `DataKey`
+  variant per field or one persistent entry per key for `Map<K, V>`. There is no hidden storage.
+  Numeric and `bool` reads default to `0`/`false` when unset, `Vec` reads default to an empty
+  vector, and `Map` values go through `?? default`; `string`, `Symbol`, struct and enum state
+  reads use `.unwrap()` and trap when unset (the constructor must assign them). Persistent reads
+  extend the TTL only
+  when the entry exists (an unguarded `extend_ttl` on a missing entry traps), and writes extend it
+  right after `set`. Instance storage is extended at the top of every method that touches an
+  instance field. TTL constants: 30 days for persistent/temporary entries, 7 days for instance.
+- **Events** are `#[contractevent]` structs with their declared fields; no secrets or extra data
+  are added.
+- **Errors are stable codes.** `@error enum Error` becomes `#[contracterror] #[repr(u32)]` with the
+  exact numeric values written in TypeScript; `throw Error.X` returns `Err(ContractError::X)`.
+- **Cross-contract calls.** `@client interface` methods compile to `env.invoke_contract`, which
+  traps when the callee fails or traps. `tryCall` uses `try_invoke_contract` and surfaces
+  `Result<T>` with `InvokeError::Contract(code)` (the callee's error code) or `InvokeError::Abort`
+  (trap / host failure); `unwrapCall` re-throws a chosen error variant. A callee's error value is
+  never swallowed silently unless the contract explicitly ignores it (§ `_` bindings).
+- **Committed source of truth.** The emitted Rust is deterministic and pinned by golden files in
+  `tests/expected/*.rs`; each generated line is tagged `// L<n>` referencing the TypeScript line
+  (`line-map.json`). Reviewers can diff the Rust against the golden output and the TS source.
+
+## Toolchain and supply chain
+
+- **Pinned contract SDK.** Generated projects require `soroban-sdk = "=30.1.0"` and target
+  `wasm32v1-none` (a `rust-toolchain.toml` pins the stable toolchain and target). The SDK build
+  script itself refuses to build without a Stellar CLI v30.0.0+ (`STELLAR_CLI_VERSION`).
+- **Deployment tooling.** `tsoroban deploy` shells out to `stellar contract deploy`; the contract
+  id is parsed from its output. `stellar contract info hash` is used to compare the on-chain wasm
+  hash with the local sha256 (done for every deployment in the README).
+- **Compiler dependencies.** The npm package depends on `typescript` (parser API only),
+  `@modelcontextprotocol/sdk` and `zod` (MCP server); the lockfile is committed and CI runs
+  `npm ci`. Generated crates have exactly one dependency (`soroban-sdk`).
+- **Determinism.** Emission is a pure function of the validated IR (no timestamps, no maps
+  iteration order), so the same source produces byte-identical Rust and, with the pinned toolchain,
+  the same wasm. Every example's wasm hash is recorded in the README next to its contract id.
+
+## Keys, identities and networks
+
+- **No secrets in the repository.** `gitleaks detect --redact` runs before every commit; the demo
+  reads keys from the Stellar CLI keystore or `DEMO_SECRET` (never printed).
+- **Identities, not secrets, at the boundary.** `tsoroban deploy`, the MCP `tsoroban_deploy` and
+  `tsoroban_invoke` tools take a Stellar CLI **identity alias** (`dev`, `alice`); private keys never
+  cross the CLI arguments, the MCP protocol or the compiler.
+- **Testnet by default.** The documentation, demos and CI use testnet. `--network mainnet` is
+  possible with the same flow but spends real XLM and requires an explicit decision by the operator.
+  Verify the contract id and the wasm hash on an explorer before sharing it.
+- **Anyone with an MCP client can act with the aliases you configured.** Treat the MCP/LSP servers
+  as local developer tools; restrict which identities exist in the keystore of a machine that runs
+  agents, and review agent-initiated `deploy`/`invoke` calls.
+
+## Verification you can re-run
+
+| Check | Command |
+|---|---|
+| Subset + typing diagnostics | `npm test` (395 tests, no network) |
+| Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
+| Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
+| Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
+| Generated Rust host tests (`cargo test`) | `bash scripts/rust-tests.sh` (61 tests) |
+| Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
+| On-chain hash == local sha256 | `stellar contract info hash --contract-id <id> --network testnet` |
+| Secrets scan | `gitleaks detect --no-banner --redact` |
+
+## Known limits and residual risk
+
+- tsoroban is **not formally verified**; the compiler itself is the trusted component. Bugs in the
+  emitter would be bugs in the deployed contract, so audit the generated Rust (it is small: 1–6
+  KB of wasm, one file of Rust per contract) before mainnet use.
+- The generated Rust carries three documented crate-level `allow`s that exist only because
+  TypeScript identifiers and locals do not follow Rust naming/lint conventions:
+  `non_snake_case`, `unused_assignments` and `unused_variables`; nothing else is suppressed, and
+  the examples compile with `-D warnings`.
+- `InvokeError::Contract(code)` exposes the callee's numeric error code; it does not know the
+  callee's error enum type. Map codes explicitly, as `examples/notes` does.
+- LSP and MCP servers run locally over stdio and do not authenticate clients.
+- Mainnet has not been exercised by the project's own deployments; all hashes in the README are
+  from Stellar testnet (Protocol 30).

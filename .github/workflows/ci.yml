@@ -38,4 +38,5 @@ jobs:
           stellar --version
       - run: npm ci
       - run: bash scripts/verify-examples.sh
+      - run: bash scripts/warnings-check.sh
       - run: bash scripts/rust-tests.sh

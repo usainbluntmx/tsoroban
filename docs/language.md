@@ -352,7 +352,32 @@ type, calls to the builtins below,
 Every output is a normal `soroban-sdk 30` contract: `#![no_std]`, `#[contract]`, `#[contractimpl]`,
 `#[contracttype]`, `#[contracterror]`, `#[contractevent]`, plus the `Cargo.toml` (pinned
 `soroban-sdk = "=30.1.0"`), `rust-toolchain.toml` (`stable` + `wasm32v1-none`) and `line-map.json`.
-Addresses and strings are cloned at every non-final use so the generated code always compiles.
+Every example compiles with `cargo rustc -- -D warnings` (`bash scripts/warnings-check.sh`).
+
+How the emitter keeps the Rust clean:
+
+- **Minimal parentheses.** Binary operators use a precedence table and add parentheses only when
+  the child binds weaker (or, on the right side, equally strong), so `a + b * c` stays flat while
+  `a - (b - c)` and `(a + b) * c` keep their grouping. `if`/`while` conditions and `return` values
+  are not wrapped; `!(x == 0)` keeps the parentheses `!` needs.
+- **Borrows instead of clones.** `requireAuth()` receivers, client-call and `tokenTransfer`
+  arguments, `tryCall` arguments, `Map.set` values and state assignments are emitted as
+  `&name` / method receivers on a borrowed place; `for...of` iterates `vec.iter()` by reference.
+  `Symbol` is `Clone` (not `Copy`) in `soroban-sdk`, so it is tracked like `Address`/`string`.
+- **Place chains.** Struct field reads are emitted as a borrow chain (`p.text.clone()`,
+  `o.inner.n`) and only non-`Copy` fields get `.clone()` (`u32`/`u64`/`i64`/`i128`/`bool` are
+  `Copy`).
+- **Clones only when needed.** A non-`Copy` local is cloned at a use when another use (move or
+  borrow) follows; borrowed uses consume that pending count, so borrows after a move stay valid.
+- **Blocks without redundant parentheses.** State reads and `Map.get(...) ?? default` emit block
+  expressions `{ let __k = ...; ... }` without wrapping parentheses; parentheses are added only
+  where a block is a receiver or operand (e.g. `({ ... }).len()`, `cur + ({ ... })`).
+- **Labels only when used.** A `for` gets a label only if its body breaks/continues on that loop,
+  its step block only when it uses `continue`; `while` and `for...of` use plain control flow.
+- **Documented crate-level allows.** `#![allow(non_snake_case)]` (TypeScript names),
+  `#![allow(unused_assignments)]` and `#![allow(unused_variables)]` (TypeScript requires
+  initializers and does not reject unused names). Nothing else is suppressed; `docs/security.md`
+  explains the model.
 
 ## Generated Rust tests
 
