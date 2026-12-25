@@ -19,7 +19,7 @@ If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx tsoroban mcp`)
 | Tool | Purpose |
 |---|---|
 | `tsoroban_language` | Read the accepted subset, emitted Rust and every `TSB###` diagnostic. **Call first.** |
-| `tsoroban_examples` | List examples (`counter`, `token`, `escrow`, `registry`, `order`) or get one source |
+| `tsoroban_examples` | List examples (`counter`, `token`, `escrow`, `registry`, `order`, `vault`) or get one source |
 | `tsoroban_check` | Validate `code` or `file`; returns `{ ok, diagnostics }` |
 | `tsoroban_build` | Emit Rust + `stellar contract build`; returns wasm path, size, sha256 |
 | `tsoroban_test` | Generate the Rust host tests and run `cargo test` (constructor state + one smoke call per function) |
@@ -103,6 +103,10 @@ export class Vault {
 - **Control flow:** `if`/`else`, `else if`, `while`, `return`, `throw`. No `for`, `try`, `switch`,
   `?.`, ternaries, arrow functions, imports.
 - **Builtins:** `emit`, `tokenTransfer(token, from, to, amount)`, `contractAddress()`, `now()`.
+- **Cross-contract calls:** declare `@client export interface Token { transfer(from: Address, to: Address, amount: i128): void }`, then
+  `const token: Token = clientAt(Token, address); token.transfer(from, to, amount);`. Client
+  handles are locals only (not state/params/returns), created with `clientAt` and never reassigned
+  (`TSB019`). A failed callee call traps; there is no `Result`/`try_` in the subset.
 - **Returns:** a non-void method must `return`/`throw` on every path. Inside a method that throws,
   `return x;` emits `return Ok(x);`.
 - **Names:** every type, field, method, parameter and variable is at most 30 characters.
@@ -121,6 +125,7 @@ export class Vault {
 - `TSB014` state read in a `@constructor` · `TSB015` duplicate name
 - `TSB016` invalid `@error` value · `TSB017` struct literal field missing/unknown/duplicate
 - `TSB018` user enum problem (empty enum, variant with a value)
+- `TSB019` cross-contract client problem (client type outside a handle, handle without `clientAt`, reassigned handle)
 - `TSB100` warning: state-writing method with an Address never calls `requireAuth()`
 
 ## Safety rules

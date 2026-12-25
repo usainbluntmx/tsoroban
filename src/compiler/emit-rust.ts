@@ -30,6 +30,7 @@ class Emitter {
   private readonly lineMap: Record<number, number> = {};
   private currentFn: IRFunction | undefined;
   private uses: UseTracker | undefined;
+  private clientHandles = new Set<string>();
 
   constructor(private readonly ir: ContractIR) {}
 
@@ -43,6 +44,7 @@ class Emitter {
     this.emitErrorEnum();
     this.emitEnums();
     this.emitStructs();
+    this.emitClients();
     this.emitDataKey();
     this.emitEvents();
 
@@ -86,6 +88,11 @@ class Emitter {
       items.add("contracttype");
     }
     if (this.ir.events.length > 0) items.add("contractevent");
+    if (this.ir.clients.length > 0) {
+      items.add("Env");
+      items.add("IntoVal");
+      items.add("Symbol");
+    }
     if (this.ir.features.usesTokenTransfer) items.add("token::TokenClient");
     if (this.ir.functions.length > 0) items.add("Env");
 
@@ -106,6 +113,13 @@ class Emitter {
     for (const fn of this.ir.functions) {
       for (const param of fn.params) visit(param.type);
       visit(fn.returnType);
+    }
+    for (const client of this.ir.clients) {
+      types.add("Address");
+      for (const method of client.methods) {
+        for (const param of method.params) visit(param.type);
+        visit(method.returnType);
+      }
     }
     for (const typeName of ["Address", "String", "Symbol"]) {
       if (types.has(typeName)) items.add(typeName);
@@ -179,6 +193,40 @@ class Emitter {
     }
   }
 
+  private emitClients(): void {
+    for (const client of this.ir.clients) {
+      this.push("#[derive(Clone)]");
+      this.push(`pub struct ${client.name}Client<'a> {`);
+      this.push("    env: &'a Env,");
+      this.push("    address: Address,");
+      this.push("}");
+      this.push("");
+      this.push(`impl<'a> ${client.name}Client<'a> {`);
+      this.push("    pub fn new(env: &'a Env, address: &Address) -> Self {");
+      this.push("        Self { env, address: address.clone() }");
+      this.push("    }");
+      for (const method of client.methods) {
+        this.push("");
+        const params = method.params
+          .map((param) => `${param.name}: &${rustType(param.type)}`)
+          .join(", ");
+        const signature = params.length > 0 ? `&self, ${params}` : "&self";
+        const returns = method.returnType.name === "void" ? "" : ` -> ${rustType(method.returnType)}`;
+        this.push(`    pub fn ${method.name}(${signature})${returns} {`);
+        const conversions = method.params.map((param) => `${param.name}.into_val(self.env)`);
+        const args = conversions.length > 0 ? `self.env, ${conversions.join(", ")}` : "self.env";
+        this.push(`        let args = soroban_sdk::vec![${args}];`);
+        this.push(
+          `        self.env.invoke_contract(&self.address, &Symbol::new(self.env, "${method.name}"), args)`,
+        );
+        this.push("    }");
+      }
+      this.push("}");
+      this.push("");
+      this.push("");
+    }
+  }
+
   private emitDataKey(): void {
     if (this.ir.state.length === 0) return;
     this.push("#[contracttype]");
@@ -214,6 +262,7 @@ class Emitter {
 
   private emitFunction(fn: IRFunction): void {
     this.currentFn = fn;
+    this.clientHandles = new Set<string>();
     this.uses = new UseTracker(this.collectTracked(fn), fn.body);
 
     const params = fn.params.map((param) => `${param.name}: ${rustType(param.type)}`);
@@ -251,7 +300,8 @@ class Emitter {
     const walk = (stmts: Stmt[]): void => {
       for (const stmt of stmts) {
         if (stmt.kind === "var") {
-          if (!isCopy(stmt.type)) tracked.set(stmt.name, stmt.type);
+          const isClient = this.ir.clients.some((client) => client.name === stmt.type.name);
+          if (!isCopy(stmt.type) && !isClient) tracked.set(stmt.name, stmt.type);
         } else if (stmt.kind === "if") {
           walk(stmt.then);
           if (stmt.else) walk(stmt.else);
@@ -308,6 +358,18 @@ class Emitter {
     this.mark(stmt.line, pad);
     switch (stmt.kind) {
       case "var": {
+        const client = this.ir.clients.find((candidate) => candidate.name === stmt.type.name);
+        if (client) {
+          if (stmt.init.kind !== "call" || stmt.init.args.length !== 2) {
+            throw new Error("client handle initializer is not a clientAt call");
+          }
+          const address = stmt.init.args[1] as Expr;
+          this.clientHandles.add(stmt.name);
+          this.push(
+            `${pad}let ${stmt.name} = ${client.name}Client::new(&env, &(${this.emitExpr(address)}));`,
+          );
+          return;
+        }
         const mut = this.uses?.isReassigned(stmt.name) ? "mut " : "";
         this.push(`${pad}let ${mut}${stmt.name}: ${rustType(stmt.type)} = ${this.emitExpr(stmt.init)};`);
         return;
@@ -480,6 +542,8 @@ class Emitter {
         }
         case "contractAddress":
           return "env.current_contract_address()";
+        case "clientAt":
+          throw new Error("clientAt is only emitted as a client handle declaration");
         case "now":
           return "env.ledger().timestamp()";
         default:
@@ -488,6 +552,10 @@ class Emitter {
     }
 
     if (callee.kind === "prop") {
+      if (callee.object.kind === "ident" && this.clientHandles.has(callee.object.name)) {
+        const args = expr.args.map((arg) => `&${this.emitExpr(arg)}`).join(", ");
+        return `${callee.object.name}.${callee.name}(${args})`;
+      }
       if (callee.name === "requireAuth") {
         return `${this.emitExpr(callee.object)}.require_auth()`;
       }

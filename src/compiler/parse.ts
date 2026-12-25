@@ -2,6 +2,8 @@ import ts from "typescript";
 import type { Diagnostic, Severity } from "../diagnostics.js";
 import type {
   AssignTarget,
+  ClientDecl,
+  ClientMethodDecl,
   ContractDecl,
   EnumVariantDecl,
   ErrorEnumDecl,
@@ -456,6 +458,71 @@ export function parse(source: string, file: string): ParseResult {
     return { kind: "enum", name: node.name.text, variants, ...at };
   }
 
+  function parseClientInterface(
+    node: ts.InterfaceDeclaration,
+    at: Position,
+  ): ClientDecl | undefined {
+    if (!ts.isIdentifier(node.name)) {
+      return err("TSB001", at, "interface names must be identifiers");
+    }
+    if (node.typeParameters && node.typeParameters.length > 0) {
+      return err("TSB001", at, "generic interfaces are not supported");
+    }
+    if (node.heritageClauses && node.heritageClauses.length > 0) {
+      return err("TSB001", at, "interface inheritance is not supported");
+    }
+    const methods: ClientMethodDecl[] = [];
+    for (const member of node.members) {
+      const memberAt = pos(member);
+      if (!ts.isMethodSignature(member)) {
+        err(
+          "TSB001",
+          memberAt,
+          "@client interfaces only declare methods like 'transfer(from: Address, amount: i128): void'",
+        );
+        return undefined;
+      }
+      if (!ts.isIdentifier(member.name)) {
+        err("TSB001", memberAt, "method names must be identifiers");
+        return undefined;
+      }
+      if (member.typeParameters && member.typeParameters.length > 0) {
+        err("TSB001", memberAt, "generic methods are not supported");
+        return undefined;
+      }
+      const params: Param[] = [];
+      for (const parameter of member.parameters) {
+        const parameterAt = pos(parameter);
+        if (
+          parameter.dotDotDotToken ||
+          parameter.questionToken ||
+          parameter.initializer ||
+          !ts.isIdentifier(parameter.name) ||
+          (parameter.modifiers && parameter.modifiers.length > 0)
+        ) {
+          err("TSB001", parameterAt, "only plain 'name: type' parameters are supported");
+          return undefined;
+        }
+        const typeNode = parseType(parameter.type, parameterAt);
+        if (!typeNode) return undefined;
+        params.push({ name: parameter.name.text, type: typeFromNode(typeNode), ...parameterAt });
+      }
+      if (!member.type) {
+        err("TSB004", memberAt, "a client method needs an explicit return type (use 'void' if none)");
+        return undefined;
+      }
+      const returnTypeNode = parseType(member.type, memberAt);
+      if (!returnTypeNode) return undefined;
+      methods.push({
+        name: member.name.text,
+        params,
+        returnType: typeFromNode(returnTypeNode),
+        ...memberAt,
+      });
+    }
+    return { kind: "client", name: node.name.text, methods, ...at };
+  }
+
   function parseErrorEnum(node: ts.EnumDeclaration, at: Position): ErrorEnumDecl | undefined {
     if (!ts.isIdentifier(node.name)) {
       return err("TSB001", at, "enum names must be identifiers");
@@ -640,7 +707,14 @@ export function parse(source: string, file: string): ParseResult {
 
   // ---------- top level ----------
 
-  const ast: SubsetAST = { file, errorEnums: [], enums: [], structs: [], events: [] };
+  const ast: SubsetAST = {
+    file,
+    errorEnums: [],
+    enums: [],
+    clients: [],
+    structs: [],
+    events: [],
+  };
 
   for (const statement of sourceFile.statements) {
     const at = pos(statement);
@@ -669,6 +743,15 @@ export function parse(source: string, file: string): ParseResult {
     }
     if (ts.isInterfaceDeclaration(statement)) {
       const decorators = decoratorsOf(statement);
+      if (decorators.names.includes("client")) {
+        if (decorators.names.length !== 1) {
+          err("TSB001", at, "only '@client' is allowed on a client interface");
+          continue;
+        }
+        const parsed = parseClientInterface(statement, at);
+        if (parsed) ast.clients.push(parsed);
+        continue;
+      }
       for (const name of decorators.names) {
         if (name !== "event") {
           err("TSB001", at, `unsupported interface decorator '@${name}'`);

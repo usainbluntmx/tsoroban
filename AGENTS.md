@@ -17,11 +17,11 @@ Requirements: Node >= 20, Rust stable with the `wasm32v1-none` target, Stellar C
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 267 tests, no network needed
+npm test                         # tsc + node:test, 289 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
-bash scripts/verify-examples.sh  # builds the five examples with stellar contract build
+bash scripts/verify-examples.sh  # builds the six examples with stellar contract build
 bash scripts/rust-tests.sh       # generates and runs the Rust host tests (cargo test)
 bash scripts/demo-fresh.sh       # self-contained: own keys, deploys, funds, releases (~40 s)
 ```
@@ -55,7 +55,12 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - New language features need: parser support, validator rules with a stable code, IR, emitter,
   at least one positive and one negative test, and an example that builds.
 - Struct literals carry their resolved type on the AST node (`ObjectExpr.structName`, set by the
-  validator, read by the emitter). Keep that boundary: the emitter never re-infers types.
+  validator, read by the emitter). Enum variant references carry `PropAccess.enumOf`. Keep that
+  boundary: the emitter never re-infers types.
+- Cross-contract clients: `src/compiler/emit-rust.ts` emits one `NameClient` struct per
+  `@client interface` and tracks client handles per function (`clientHandles` set) to emit method
+  calls on them; client handles are excluded from the clone pass. Client types are locals only and
+  the validator enforces it with `TSB019`.
 - Generated Rust tests live in `src/compiler/emit-tests.ts`; `tests/expected/registry-tests.rs` is
   their golden file. The module must only use `try_*` client variants (never `.unwrap()` on an
   invocation) and stays behind `#[cfg(test)]` so the wasm and the golden `*.rs` files are untouched.

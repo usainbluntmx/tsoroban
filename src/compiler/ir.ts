@@ -21,6 +21,17 @@ export interface IREnum {
   variants: string[];
 }
 
+export interface IRClientMethod {
+  name: string;
+  params: { name: string; type: TypeRef }[];
+  returnType: TypeRef;
+}
+
+export interface IRClient {
+  name: string;
+  methods: IRClientMethod[];
+}
+
 export interface IREvent {
   name: string;
   fields: IRField[];
@@ -66,6 +77,7 @@ export interface ContractIR {
   name: string;
   errorEnum?: IRErrorEnum;
   enums: IREnum[];
+  clients: IRClient[];
   structs: IRStruct[];
   events: IREvent[];
   state: IRStateField[];
@@ -164,6 +176,14 @@ export function buildIR(ast: SubsetAST): ContractIR {
     enums: ast.enums.map((decl) => ({
       name: decl.name,
       variants: decl.variants.map((variant) => variant.name),
+    })),
+    clients: ast.clients.map((decl) => ({
+      name: decl.name,
+      methods: decl.methods.map((method) => ({
+        name: method.name,
+        params: method.params.map((param) => ({ name: param.name, type: param.type })),
+        returnType: method.returnType,
+      })),
     })),
     structs: ast.structs.map((struct) => ({
       name: struct.name,

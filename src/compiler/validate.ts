@@ -1,5 +1,6 @@
 import type { Diagnostic, Severity } from "../diagnostics.js";
 import type {
+  ClientDecl,
   ContractDecl,
   EventDecl,
   Expr,
@@ -72,6 +73,7 @@ export function validate(ast: SubsetAST): Diagnostic[] {
 class Validator {
   readonly diagnostics: Diagnostic[] = [];
   private readonly enums = new Map<string, UserEnumDecl>();
+  private readonly clients = new Map<string, ClientDecl>();
   private readonly structs = new Map<string, StructDecl>();
   private readonly events = new Map<string, EventDecl>();
   private readonly fields = new Map<string, StateField>();
@@ -103,8 +105,10 @@ class Validator {
   run(): void {
     this.validateErrorEnums();
     this.validateEnums();
+    this.registerClients();
     this.validateStructs();
     this.validateEvents();
+    this.validateClientSignatures();
     if (!this.ast.contract) {
       this.error("TSB010", { line: 1, col: 1 }, "missing @contract class");
       return;
@@ -177,6 +181,14 @@ class Validator {
   }
 
   private validateTypeRef(type: TypeRef, at: Position, where: string): boolean {
+    if (this.clients.has(type.name)) {
+      this.error(
+        "TSB019",
+        at,
+        `client type '${type.name}' can only be a local handle: const c: ${type.name} = clientAt(${type.name}, address)`,
+      );
+      return false;
+    }
     if (isMap(type)) {
       if (type.args.length !== 2) {
         this.error("TSB007", at, `Map needs exactly two type arguments in ${where}`);
@@ -256,7 +268,11 @@ class Validator {
         this.error("TSB002", struct, `'${struct.name}' is a reserved type name`);
         continue;
       }
-      if (allNames.has(struct.name) || this.enums.has(struct.name)) {
+      if (
+        allNames.has(struct.name) ||
+        this.enums.has(struct.name) ||
+        this.clients.has(struct.name)
+      ) {
         this.error("TSB015", struct, `duplicate type '${struct.name}'`);
         continue;
       }
@@ -330,6 +346,7 @@ class Validator {
       if (
         this.structs.has(event.name) ||
         this.enums.has(event.name) ||
+        this.clients.has(event.name) ||
         seenEvents.has(event.name)
       ) {
         this.error("TSB015", event, `duplicate type '${event.name}'`);
@@ -355,12 +372,84 @@ class Validator {
     }
   }
 
+  private isClientType(type: TypeRef): boolean {
+    return this.clients.has(type.name);
+  }
+
+  private registerClients(): void {
+    for (const decl of this.ast.clients) {
+      this.nameLength(decl.name, decl, "type");
+      if (RESERVED_TYPES.has(decl.name) || decl.name === "Error") {
+        this.error("TSB002", decl, `'${decl.name}' is a reserved type name`);
+        continue;
+      }
+      if (this.enums.has(decl.name) || this.clients.has(decl.name)) {
+        this.error("TSB015", decl, `duplicate type '${decl.name}'`);
+        continue;
+      }
+      this.clients.set(decl.name, decl);
+    }
+  }
+
+  private validateClientSignatures(): void {
+    for (const decl of this.ast.clients) {
+      if (this.clients.get(decl.name) !== decl) continue;
+      if (decl.methods.length === 0) {
+        this.error("TSB019", decl, `@client interface '${decl.name}' needs at least one method`);
+        continue;
+      }
+      const seen = new Set<string>();
+      for (const method of decl.methods) {
+        this.nameLength(method.name, method, "client method");
+        if (seen.has(method.name)) {
+          this.error("TSB015", method, `duplicate client method '${method.name}'`);
+          continue;
+        }
+        seen.add(method.name);
+        for (const param of method.params) {
+          this.nameLength(param.name, param, "parameter");
+          if (this.isClientType(param.type)) {
+            this.error(
+              "TSB019",
+              param,
+              `client type '${param.type.name}' cannot be a parameter of a client method`,
+            );
+            continue;
+          }
+          if (isMap(param.type)) {
+            this.error("TSB007", param, `Map is not allowed in client method '${decl.name}.${method.name}'`);
+            continue;
+          }
+          this.validateTypeRef(param.type, param, `client method '${decl.name}.${method.name}'`);
+        }
+        if (isMap(method.returnType)) {
+          this.error("TSB007", method, "a client method cannot return a Map");
+        } else if (method.returnType.name !== "void") {
+          if (this.isClientType(method.returnType)) {
+            this.error(
+              "TSB019",
+              method,
+              `client type '${method.returnType.name}' cannot be returned by a client method`,
+            );
+          } else {
+            this.validateTypeRef(
+              method.returnType,
+              method,
+              `the return type of '${decl.name}.${method.name}'`,
+            );
+          }
+        }
+      }
+    }
+  }
+
   private validateContract(contract: ContractDecl): void {
     this.nameLength(contract.name, contract, "contract");
     if (
       this.structs.has(contract.name) ||
       this.events.has(contract.name) ||
-      this.enums.has(contract.name)
+      this.enums.has(contract.name) ||
+      this.clients.has(contract.name)
     ) {
       this.error("TSB015", contract, `duplicate type '${contract.name}'`);
     }
@@ -574,7 +663,10 @@ class Validator {
         return;
       }
       case "expr": {
-        this.infer(stmt.expr, undefined, state);
+        const type = this.infer(stmt.expr, undefined, state);
+        if (type && this.isClientType(type)) {
+          this.error("TSB019", stmt.expr, "client handle cannot be used as a value; call one of its methods");
+        }
         return;
       }
     }
@@ -584,6 +676,10 @@ class Validator {
     this.nameLength(stmt.name, stmt, "variable");
     if (state.locals.has(stmt.name)) {
       this.error("TSB015", stmt, `duplicate variable '${stmt.name}'`);
+      return;
+    }
+    if (this.isClientType(stmt.type)) {
+      this.validateClientHandle(stmt, state);
       return;
     }
     if (isMap(stmt.type)) {
@@ -598,6 +694,36 @@ class Validator {
     const actual = this.infer(stmt.init, stmt.type, state);
     this.expectType(actual, stmt.type, stmt, "TSB003", `initializer of '${stmt.name}'`);
     state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst });
+  }
+
+  private validateClientHandle(stmt: VarDecl, state: FnState): void {
+    const register = (): void => {
+      state.locals.set(stmt.name, { type: stmt.type, isConst: stmt.isConst });
+    };
+    const init = stmt.init;
+    if (init.kind !== "call" || init.callee.kind !== "ident" || init.callee.name !== "clientAt") {
+      this.error(
+        "TSB019",
+        stmt,
+        `client handle '${stmt.name}' must be created with clientAt(${stmt.type.name}, address)`,
+      );
+      register();
+      return;
+    }
+    if (init.args.length !== 2) {
+      this.error("TSB019", init, "clientAt takes (ClientName, address)");
+      register();
+      return;
+    }
+    const first = init.args[0] as Expr;
+    if (first.kind !== "ident" || first.name !== stmt.type.name) {
+      this.error("TSB019", first, `clientAt must name the declared client '${stmt.type.name}'`);
+    }
+    const addressArg = init.args[1] as Expr;
+    const address = { name: "Address", args: [] };
+    const actual = this.infer(addressArg, address, state);
+    this.expectType(actual, address, addressArg, "TSB003", `address of client handle '${stmt.name}'`);
+    register();
   }
 
   private validateAssign(
@@ -626,6 +752,10 @@ class Validator {
     const local = state.locals.get(stmt.target.name);
     if (!local) {
       this.error("TSB002", stmt, `unknown variable '${stmt.target.name}'`);
+      return;
+    }
+    if (this.isClientType(local.type)) {
+      this.error("TSB019", stmt, `client handle '${stmt.target.name}' cannot be reassigned`);
       return;
     }
     if (local.isConst) {
@@ -782,6 +912,14 @@ class Validator {
     }
     const objectType = this.infer(expr.object, undefined, state);
     if (!objectType) return undefined;
+    if (this.isClientType(objectType)) {
+      this.error(
+        "TSB019",
+        expr,
+        `client handle '${objectType.name}' cannot be read as a value; call one of its methods`,
+      );
+      return undefined;
+    }
     if (isOption(objectType)) {
       this.error(
         "TSB011",
@@ -946,6 +1084,13 @@ class Validator {
 
     if (callee.kind === "ident") {
       switch (callee.name) {
+        case "clientAt":
+          this.error(
+            "TSB019",
+            expr,
+            "clientAt(Client, address) can only initialize a local handle: const c: Token = clientAt(Token, address)",
+          );
+          return undefined;
         case "emit":
           return this.inferEmit(expr, state);
         case "tokenTransfer": {
@@ -987,6 +1132,13 @@ class Validator {
     }
 
     if (callee.kind === "prop") {
+      // Cross-contract client calls: <handle>.<method>(...)
+      if (callee.object.kind === "ident") {
+        const local = state.locals.get(callee.object.name);
+        if (local && this.isClientType(local.type)) {
+          return this.inferClientCall(expr, callee.name, local.type.name, state);
+        }
+      }
       // Map field methods: this.<field>.get/set/has(...)
       if (
         callee.object.kind === "prop" &&
@@ -1081,6 +1233,34 @@ class Validator {
 
     this.error("TSB009", expr, "unsupported call expression");
     return undefined;
+  }
+
+  private inferClientCall(
+    expr: Extract<Expr, { kind: "call" }>,
+    methodName: string,
+    clientName: string,
+    state: FnState,
+  ): TypeRef | undefined {
+    const decl = this.clients.get(clientName) as ClientDecl;
+    const method = decl.methods.find((candidate) => candidate.name === methodName);
+    if (!method) {
+      this.error("TSB002", expr, `client '${clientName}' has no method '${methodName}'`);
+      return undefined;
+    }
+    if (expr.args.length !== method.params.length) {
+      this.error(
+        "TSB003",
+        expr,
+        `client '${clientName}.${methodName}' expects ${method.params.length} argument(s), got ${expr.args.length}`,
+      );
+      return undefined;
+    }
+    method.params.forEach((param, index) => {
+      const arg = expr.args[index] as Expr;
+      const actual = this.infer(arg, param.type, state);
+      this.expectType(actual, param.type, arg, "TSB003", `argument ${index + 1} of '${clientName}.${methodName}'`);
+    });
+    return method.returnType;
   }
 
   private inferEmit(expr: Extract<Expr, { kind: "call" }>, state: FnState): TypeRef | undefined {

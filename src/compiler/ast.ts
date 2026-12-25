@@ -160,6 +160,18 @@ export interface FieldDecl extends Position {
   type: TypeRef;
 }
 
+export interface ClientMethodDecl extends Position {
+  name: string;
+  params: Param[];
+  returnType: TypeRef;
+}
+
+export interface ClientDecl extends Position {
+  kind: "client";
+  name: string;
+  methods: ClientMethodDecl[];
+}
+
 export interface StructDecl extends Position {
   kind: "struct";
   name: string;
@@ -212,6 +224,7 @@ export interface SubsetAST {
   file: string;
   errorEnums: ErrorEnumDecl[];
   enums: UserEnumDecl[];
+  clients: ClientDecl[];
   structs: StructDecl[];
   events: EventDecl[];
   contract?: ContractDecl;

@@ -109,4 +109,20 @@ LINE_STATUS=$(invoke tso-order -- lineStatus --index 1 2>/dev/null | tail -1 | t
 echo "order line status: $LINE_STATUS"
 test "$LINE_STATUS" = "Created"
 
-echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID"
+echo "== vault (cross-contract client)"
+VAULT_ID=$(deploy examples/vault/vault.ts tso-vault --owner "$DEPLOYER_ADDR" --token "$TOKEN_ID")
+echo "vault: $VAULT_ID"
+SHARE=$(invoke tso-vault --send=yes -- deposit --from "$DEPLOYER_ADDR" --amount 1000 2>/dev/null | tail -1 | tr -d '"')
+echo "vault share after deposit: $SHARE"
+test "$SHARE" = "1000"
+VAULT_BAL=$(invoke tso-vault -- tokenBalance 2>/dev/null | tail -1 | tr -d '"')
+echo "vault token balance: $VAULT_BAL"
+test "$VAULT_BAL" = "1000"
+WITHDRAWN=$(invoke tso-vault --send=yes -- withdraw --to "$DEPLOYER_ADDR" --amount 400 2>/dev/null | tail -1 | tr -d '"')
+echo "vault share after withdraw: $WITHDRAWN"
+test "$WITHDRAWN" = "600"
+VAULT_BAL=$(invoke tso-vault -- tokenBalance 2>/dev/null | tail -1 | tr -d '"')
+echo "vault token balance after withdraw: $VAULT_BAL"
+test "$VAULT_BAL" = "600"
+
+echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID vault=$VAULT_ID"

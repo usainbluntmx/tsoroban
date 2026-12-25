@@ -7,8 +7,8 @@ enforced by the test suite.
 ## File shape
 
 A contract file has exactly one `@contract class`, any number of `@error enum` (at most one),
-plain `enum` declarations (user enums), `@event interface` declarations, and plain `interface`
-declarations (structs). Imports, type aliases, top-level statements and classes without
+plain `enum` declarations (user enums), `@event interface` declarations, plain `interface`
+declarations (structs), and `@client interface` declarations (cross-contract clients). Imports, type aliases, top-level statements and classes without
 `@contract` are rejected.
 
 ```ts
@@ -51,6 +51,46 @@ export class Token {
 | `Map<K, V>` | Only as a `@persistent` state field. One ledger entry per key. `K` must be scalar. Methods: `get(k)` (must be unwrapped with `??`), `set(k, v)`, `has(k)`. |
 | `enum` | Unit-only `#[contracttype]` enum (`enum Status { Created, Paid }`). No payload variants, no explicit values (the `@error` enum is separate). Values are `Status.Paid`; `==` and `!=` work. Usable as state, parameter, return, struct field, `Map` value and event field; not as a `Map` key. |
 | `interface` | `#[contracttype]` struct: fields may be scalar, struct, or `Address`. No recursion, no `Map`. Read fields with `value.field`; build values with a struct literal. |
+
+## Cross-contract clients
+
+```ts
+@client
+export interface Token {
+  transfer(from: Address, to: Address, amount: i128): void;
+  balance(owner: Address): i128;
+}
+
+@instance token: Address;
+
+send(from: Address, amount: i128): i128 {
+  from.requireAuth();
+  const token: Token = clientAt(Token, this.token);
+  token.transfer(from, contractAddress(), amount);
+  return token.balance(contractAddress());
+}
+```
+
+- `@client export interface Name { method(params): ReturnType }` declares the functions of another
+  contract. Methods take plain `name: type` parameters and an explicit return type (`void` allowed);
+  parameter and return types are value types (scalars, `Address`, `string`, `Symbol`, structs,
+  enums); `Map` and client types are rejected (`TSB007`, `TSB019`). At least one method is required.
+- A **client handle** is a local created with `clientAt(Name, address)` and declared with the client
+  type: `const token: Token = clientAt(Token, this.token);`. The address may be any `Address`
+  expression (a parameter, state, `contractAddress()`). Client types cannot be state fields, method
+  parameters, return types, struct fields, locals without `clientAt`, or reassigned (`TSB019`).
+- Call methods as `token.transfer(from, to, amount)`; argument count and types are checked against
+  the interface (`TSB003`), unknown methods are `TSB002`. A `void` method is used as a statement; a
+  value-returning method can be assigned or returned.
+- Emitted Rust: a `#[derive(Clone)] pub struct NameClient<'a> { env: &'a Env, address: Address }`
+  with `new(env, &address)` and one method per interface function that builds
+  `soroban_sdk::vec![env, arg.into_val(env), ...]` and calls
+  `env.invoke_contract(&self.address, &Symbol::new(env, "name"), args)`. Each handle declaration
+  emits `let token = TokenClient::new(&env, &(address));`.
+- **Errors trap.** `invoke_contract` panics if the callee returns an error or traps; the subset has
+  no `Result` type or `try_*` client methods yet, so a failed cross-contract call reverts the
+  invocation. The older `tokenTransfer(token, from, to, amount)` builtin still exists and is
+  equivalent to a `transfer` client call.
 
 ## Enums
 
@@ -135,6 +175,46 @@ returns still extend it. Persistent and temporary entries are extended only when
   `who.requireAuth()` itself. The compiler warns (`TSB100`) when a state-writing method that takes
   an `Address` never calls it.
 
+## Cross-contract clients
+
+```ts
+@client
+export interface Token {
+  transfer(from: Address, to: Address, amount: i128): void;
+  balance(owner: Address): i128;
+}
+
+@instance token: Address;
+
+send(from: Address, amount: i128): i128 {
+  from.requireAuth();
+  const token: Token = clientAt(Token, this.token);
+  token.transfer(from, contractAddress(), amount);
+  return token.balance(contractAddress());
+}
+```
+
+- `@client export interface Name { method(params): ReturnType }` declares the functions of another
+  contract. Methods take plain `name: type` parameters and an explicit return type (`void` allowed);
+  parameter and return types are value types (scalars, `Address`, `string`, `Symbol`, structs,
+  enums); `Map` and client types are rejected (`TSB007`, `TSB019`). At least one method is required.
+- A **client handle** is a local created with `clientAt(Name, address)` and declared with the client
+  type: `const token: Token = clientAt(Token, this.token);`. The address may be any `Address`
+  expression (a parameter, state, `contractAddress()`). Client types cannot be state fields, method
+  parameters, return types, struct fields, locals without `clientAt`, or reassigned (`TSB019`).
+- Call methods as `token.transfer(from, to, amount)`; argument count and types are checked against
+  the interface (`TSB003`), unknown methods are `TSB002`. A `void` method is used as a statement; a
+  value-returning method can be assigned or returned.
+- Emitted Rust: a `#[derive(Clone)] pub struct NameClient<'a> { env: &'a Env, address: Address }`
+  with `new(env, &address)` and one method per interface function that builds
+  `soroban_sdk::vec![env, arg.into_val(env), ...]` and calls
+  `env.invoke_contract(&self.address, &Symbol::new(env, "name"), args)`. Each handle declaration
+  emits `let token = TokenClient::new(&env, &(address));`.
+- **Errors trap.** `invoke_contract` panics if the callee returns an error or traps; the subset has
+  no `Result` type or `try_*` client methods yet, so a failed cross-contract call reverts the
+  invocation. The older `tokenTransfer(token, from, to, amount)` builtin still exists and is
+  equivalent to a `transfer` client call.
+
 ## Enums
 
 ```ts
@@ -199,8 +279,9 @@ with a known struct type.
 ## Expressions
 
 Allowed: integer and boolean literals, identifiers, `this.<field>`, struct field reads
-`value.<field>`, enum variant references `Status.Paid`, struct literals with a known type, calls to
-the builtins below,
+`value.<field>`, enum variant references `Status.Paid`, `clientAt(Client, address)` in a client
+handle declaration, client method calls `handle.method(...)`, struct literals with a known type,
+calls to the builtins below,
 `this.<map>.<get|set|has>`, `addr.requireAuth()`, arithmetic `+ - * / %`, comparisons
 `< <= > >= === !== == !=`, logical `&& ||`, unary `! -`, and `??` on `Map.get` results.
 
@@ -262,6 +343,7 @@ Format: `file:line:col TSB### message`.
 | TSB016 | Invalid `@error` value (missing, zero, duplicate, non-integer) |
 | TSB017 | Struct literal problem (missing field, unknown field, duplicate field) |
 | TSB018 | User enum problem (empty enum, or a variant written with a value) |
+| TSB019 | Cross-contract client problem (client type outside a handle, handle without `clientAt`, reassigned handle, empty client interface) |
 | TSB100 | Warning: state-writing method with an `Address` parameter never calls `requireAuth()` |
 
 ## Examples
@@ -273,6 +355,8 @@ Format: `file:line:col TSB### message`.
   `while`, `else if`, `@temporary` state and events.
 - `examples/order/order.ts` — a user `enum Status` as state, struct field, event field and return
   type; `==`/`!=` on enums driving the state machine.
+- `examples/vault/vault.ts` — a `@client interface Token` compiled into `TokenClient`;
+  `clientAt(Token, this.token)` handle used for `transfer` and `balance` calls.
 
 ## CLI
 
