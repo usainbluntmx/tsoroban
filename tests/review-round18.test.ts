@@ -43,7 +43,7 @@ const TAIL = `    tokenTransfer(this.tk, contractAddress(), who, x);
   }`;
 
 describe("credits and remainders through locals", () => {
-  it("warns TSB103 when the credited balance is copied to a second local or added to", () => {
+  it("warns TSB103 when the credited balance is copied to a second local, added to or subtracted from", () => {
     const copy = `${HEAD}
     const b: i128 = this.bal.get(who) ?? 0n;
     if (b < x) throw Error.Low;
@@ -58,8 +58,16 @@ ${TAIL}`;
     const nc: i128 = nb + 1n;
     this.bal.set(who, nc);
 ${TAIL}`;
+    const subtracted = `${HEAD}
+    const b: i128 = this.bal.get(who) ?? 0n;
+    if (b < x) throw Error.Low;
+    const nb: i128 = b + x;
+    const nc: i128 = nb - 1n;
+    this.bal.set(who, nc);
+${TAIL}`;
     assert.deepEqual(warningCodes(contractWith(copy)), ["TSB103"]);
     assert.deepEqual(warningCodes(contractWith(added)), ["TSB103"]);
+    assert.deepEqual(warningCodes(contractWith(subtracted)), ["TSB103"]);
   });
 
   it("still accepts a copied remainder, scalar or struct local", () => {

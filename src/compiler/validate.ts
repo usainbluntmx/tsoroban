@@ -658,6 +658,11 @@ function bindLocal(next: FlowState, name: string, value: Expr | undefined, befor
       if (part.kind === "ident") copyCredits(part.rustName ?? part.name, name);
     }
   }
+  // `const nb = b + x; const nc = nb - 1n`: subtracting a little from a credited local is still
+  // not a debit of the stored balance (the value written is at least the balance read).
+  if (value.kind === "binary" && value.op === "-" && value.left.kind === "ident") {
+    copyCredits(value.left.rustName ?? value.left.name, name);
+  }
   // `const nb = b + x; const nc = nb`: the credit survives a second copy.
   if (value.kind === "ident") {
     const source = value.rustName ?? value.name;
