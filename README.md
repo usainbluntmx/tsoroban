@@ -165,10 +165,9 @@ A deployed contract instance is archived about 7 days after its last use, so
 (`stellar contract extend --id/--wasm-hash ... --durability persistent --ledgers-to-extend`,
 about 58 days). The contracts in this table were extended on 2026-12-26 to ledger ~7,458,564
 (about 22 February 2027). Per-key entries written by users (token balances, staking positions)
-keep the 30-day TTL the generated code gives them, so after about a month of no use they expire
-before the contract does; any read or write through the contract renews them, and
-`stellar contract extend` (or the deploy script) can be run again in January if the evaluation
-runs longer.
+keep the 30-day TTL the generated code gives them. A submitted transaction that touches an entry
+renews it once less than 29 days remain; simulated reads do not. `stellar contract extend --id`
+covers only the instance, so to extend one entry add `--key-xdr <key>`.
 
 The token example is a compact showcase, not a complete SEP-41 token: it has balances, `transfer`,
 `mint` and the `admin`/`name`/`symbol`/`decimals` metadata, but no `approve`/`allowance` /
