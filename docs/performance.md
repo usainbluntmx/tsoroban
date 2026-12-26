@@ -59,10 +59,10 @@ tarball was installed and exercised in a clean directory.
 
 ## CI
 
-- The `test` job runs 676 tests in ~15 s.
-- The `examples` job builds all nine crates, compiles them with `-D warnings`, and runs the 152
+- The `test` job runs 678 tests in ~15 s.
+- The `examples` job builds all nine crates, compiles them with `-D warnings`, and runs the 157
   generated Rust tests (missing-auth rejections plus deterministic error/value assertions) in ~2 minutes from a cold
-  cargo cache (soroban-sdk compile dominates), and runs the compile property: 17 extra crates
+  cargo cache (soroban-sdk compile dominates), and runs the compile property: 19 extra crates
   compile via `cargo check` against the shared target dir, the literal-state roundtrip check
   (numeric literals written to storage and read back on the host) and the auth mutation check on
   a throwing and a no-throw contract (baseline cargo test passes, stripped `require_auth()` makes
@@ -72,7 +72,7 @@ tarball was installed and exercised in a clean directory.
 
 ## Considered and declined: repeated state-read elimination (CSE)
 
-A scan of the eight examples found repeated reads of the same non-`Map` state field inside a
+A scan of the nine examples found repeated reads of the same non-`Map` state field inside a
 method: 8 methods, 12 repeated reads (`escrow.fund/release/refund`, `registry.register`,
 `order.pay/ship/cancel`, `notes.labelOf`). Almost all repeats sit across an `if` boundary or a
 cross-contract call, where a sound cache must be invalidated (a branch may write; a callee may

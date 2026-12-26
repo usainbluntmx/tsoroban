@@ -1,6 +1,6 @@
-# Demo video — docs/demo.mp4 (2:09, generated and narrated)
+# Demo video — docs/demo.mp4 (1:41, generated and narrated)
 
-`docs/demo.mp4` (1280x720, H.264 + AAC, ~2:09) is a narrated tour rendered from the repository's
+`docs/demo.mp4` (1280x720, H.264 + AAC, ~1:41) is a narrated tour rendered from the repository's
 own commands, wasm hashes, contract ids and test counts with `scripts/render-demo-video.py`. It is
 **not** a screen recording; a live recording is optional and described at the bottom.
 
@@ -25,9 +25,9 @@ own commands, wasm hashes, contract ids and test counts with `scripts/render-dem
    line. Cross-contract clients, payload enums, vectors and typed results all map to plain soroban
    SDK code."
 5. **generated Rust tests** — `tsoroban test examples/notes/notes.ts` → 38 passed; totals per
-   example (6·11·9·21·25·13·38·13·16 = 152).
+   example (6·11·9·21·25·13·38·13·21 = 157).
    "tsoroban test writes host unit tests next to the generated contract, behind cfg test so the
-   wasm is untouched, and runs cargo test on them. One hundred fifty-two tests pass across the
+   wasm is untouched, and runs cargo test on them. One hundred fifty-seven tests pass across the
    nine examples."
 6. **Stellar testnet deployments** — contract ids and sizes; the notes `switch` over `Result` /
    `InvokeError` with the observed error codes (#3/#4/#5).
@@ -43,8 +43,10 @@ own commands, wasm hashes, contract ids and test counts with `scripts/render-dem
 
 ## How to regenerate
 
-The narration clips (TTS, one per section) are not stored in the repository. With them in a
-directory (vo1.ogg … vo7.ogg):
+The narration clips (TTS, one per section) are not stored in the repository. They were generated
+with `edge-tts --voice en-US-AndrewNeural --rate=+5%`, trimmed of trailing silence, normalised
+(48 kHz mono Ogg/Vorbis, `silenceremove` + `volume=5dB` + `alimiter`) and kept in a directory as
+vo1.ogg … vo7.ogg; pass it with `--voices`:
 
 ```bash
 python3 scripts/render-demo-video.py --voices /path/to/voices --out docs/demo.mp4

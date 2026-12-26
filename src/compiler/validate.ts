@@ -671,6 +671,12 @@ function bindLocal(next: FlowState, name: string, value: Expr | undefined, befor
     for (const property of value.props) {
       const inner = factName(property.value, before);
       if (inner !== undefined && !mentions(inner)) next.facts.add(`alias:${name}.${property.name}=${inner}`);
+      // `const n: St = { amt: s.amt - x, since: s.since }`: the object still holds the remainder.
+      const rem = remainderOf(property.value, before, ctx);
+      if (rem !== undefined && !mentions(rem.owner)) {
+        next.facts.add(`rem:${name}.${property.name}=${rem.owner}`);
+        next.facts.add(`remmap:${name}.${property.name}=${rem.map}`);
+      }
     }
   }
 }
@@ -708,6 +714,16 @@ function stateDebits(expr: Expr, state: FlowState, ctx: FlowContext): string[] {
         for (const item of value.props) {
           const map = `${target.name}.${item.name}`;
           if (!isCredit(item.value, map, name, state, ctx)) debits.push(`debit:${map}=${name}`);
+        }
+      }
+      // The new struct was built in a local first: `const n = { amt: s.amt - x, ... }`.
+      if (value?.kind === "ident" && name !== undefined) {
+        const local = value.rustName ?? value.name;
+        for (const amountField of ctx.amountFieldsOf(target.name)) {
+          const map = `${target.name}.${amountField}`;
+          const owner = factValue(state, `rem:${local}.${amountField}=`);
+          const source = factValue(state, `remmap:${local}.${amountField}=`);
+          if (owner === name && source === map) debits.push(`debit:${map}=${name}`);
         }
       }
       if (name !== undefined) debits.push(`debit:${target.name}=${name}`);

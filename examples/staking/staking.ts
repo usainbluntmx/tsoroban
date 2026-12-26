@@ -4,6 +4,12 @@
 // Exercises three things at once: a cross-contract @client (Token), a struct stored in a Map
 // (`Stake { amount, since }`) whose `amount` field is the stored balance TSB103 understands, and
 // `now()` for the reward period.
+//
+// The reward pool is separate from the deposits: `claim` only pays from `this.rewards`, never
+// from what other stakers deposited, so the contract cannot promise more than it holds.
+// Two design choices of this example: the reward is a flat amount per claim (a position of 1
+// earns the same as 1000, so splitting across accounts earns more), and a claim pays one period
+// even if several have passed.
 
 @client
 export interface Token {
@@ -17,6 +23,7 @@ export enum Error {
   InvalidAmount = 1,
   NothingStaked = 2,
   TooEarly = 3,
+  RewardsExhausted = 4,
 }
 
 // One position per staker: the staked amount and the ledger timestamp of the last reward claim.
@@ -31,6 +38,7 @@ export class Staking {
   @instance token: Address;
   @instance reward: i128;
   @instance period: u64;
+  @instance rewards: i128;
   @persistent positions: Map<Address, Stake>;
 
   // Constructors cannot throw: reward and period are checked on the first claim.
@@ -40,6 +48,21 @@ export class Staking {
     this.token = token;
     this.reward = reward;
     this.period = period;
+    this.rewards = 0n;
+  }
+
+  // fundRewards: anyone can add tokens to the reward pool. Claims are only paid from this pool,
+  // never from what other stakers deposited.
+  @public
+  fundRewards(from: Address, amount: i128): i128 {
+    from.requireAuth();
+    if (amount <= 0n) {
+      throw Error.InvalidAmount;
+    }
+    const token: Token = clientAt(Token, this.token);
+    token.transfer(from, contractAddress(), amount);
+    this.rewards = this.rewards + amount;
+    return this.rewards;
   }
 
   // stake: pull `amount` tokens from `from` and add them to their position. A new position
@@ -52,7 +75,12 @@ export class Staking {
     const token: Token = clientAt(Token, this.token);
     token.transfer(from, contractAddress(), amount);
     const s: Stake = this.positions.get(from) ?? { amount: 0n, since: now() };
-    this.positions.set(from, { amount: s.amount + amount, since: s.since });
+    // An emptied position starts over: idle time must not count as a completed period.
+    let since: u64 = s.since;
+    if (s.amount == 0n) {
+      since = now();
+    }
+    this.positions.set(from, { amount: s.amount + amount, since: since });
     return s.amount + amount;
   }
 
@@ -74,7 +102,7 @@ export class Staking {
   }
 
   // claim: one completed period after the last claim (or stake), compound the reward into the
-  // position and restart the period. Tokens only leave the contract on unstake.
+  // position and restart the period. The reward comes from the reward pool, not from deposits.
   claim(who: Address): i128 {
     who.requireAuth();
     const s: Stake = this.positions.get(who) ?? { amount: 0n, since: now() };
@@ -91,8 +119,17 @@ export class Staking {
     if (this.period == 0n) {
       throw Error.InvalidAmount;
     }
+    if (this.rewards < this.reward) {
+      throw Error.RewardsExhausted;
+    }
+    this.rewards = this.rewards - this.reward;
     this.positions.set(who, { amount: s.amount + this.reward, since: now() });
     return s.amount + this.reward;
+  }
+
+  // @view
+  rewardPool(): i128 {
+    return this.rewards;
   }
 
   // @view

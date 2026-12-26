@@ -595,7 +595,10 @@ Format: `file:line:col TSB### message`.
   since }`), `now()`-based reward periods (`elapsed < this.period`), a `@view` getter pair and a
   cross-contract payout whose voucher is the staker's own checked and debited balance (TSB103).
   The constructor cannot throw, so `reward <= 0` and `period == 0` are rejected on the first
-  `claim`.
+  `claim`. Rewards are paid from a separate pool (`fundRewards` → `this.rewards`, `claim` debits
+  it or fails with `RewardsExhausted`), never from other stakers' deposits, and an emptied
+  position restarts its period when staked again. The reward is flat per claim (not proportional
+  to the stake) and a claim pays one period even after several.
 
 ## CLI
 

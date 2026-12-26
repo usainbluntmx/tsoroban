@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 676 tests, no network needed
+npm test                         # tsc + node:test, 678 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -193,7 +193,7 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   methods that return `Result`; scalars, strings, unit enum variants and structs are rendered,
   `Vec` and `Address` are not. Anything unknown (loops that may run, switch, external calls,
   unknown branches/origins, payload enums) or any host abort drops only that case; keep the
-  simulator conservative and re-run `scripts/rust-tests.sh` (152 tests) after changing it.
+  simulator conservative and re-run `scripts/rust-tests.sh` (157 tests) after changing it.
 - Static-eval must clone values on reads/assignments (`cloneValue`) so local Vec copies do not
   alias state, keep a step budget (`MAX_SIM_STEPS`), and set `mayTrap` for host aborts (negative or
   >u32 integer intermediates, /0 or %0, `Vec.set` on state, reading an unset non-default state
@@ -223,7 +223,7 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `#![allow(arithmetic_overflow)]` / `#![allow(unconditional_panic)]` attributes in emitted
   `lib.rs`: constant-folded traps must compile and trap at runtime. After changing emitter or
   semantics, regenerate `tests/expected/*.rs` (the lib header changed) and run
-  `node scripts/differential-fuzz.mjs` plus `scripts/rust-tests.sh` (152 tests).
+  `node scripts/differential-fuzz.mjs` plus `scripts/rust-tests.sh` (157 tests).
 - Own-funds flow: `switch` payload bindings enter maybeLocals when their type may carry an Address
   (`typeMayCarryAddress`), as do all non-scalar params; client args use `argMayCarryOwn` (object/
   array literals walk for contractAddress/maybe locals, other args require `isAddressTyped`).
@@ -259,6 +259,9 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `credit:` fact on a local). Whitelist entitlements come from `?? false` maps (`entwl:x=map`).
   A balance inside a struct (`Map<Address, Stake>`) is tracked per `i128`/`u128` field as
   `stakes.amount` (`structBalances`, `amountFieldsOf`); `Map.has` on such a map does not vouch.
+  `const n: St = { amt: s.amt - x, since: s.since }` records `rem:n.amt=owner` /
+  `remmap:n.amt=st.amt` in `bindLocal`, and `stateDebits` turns a matching `this.st.set(who, n)`
+  into `debit:st.amt=who` (a local with `amt: s.amt + x` records no remainder).
   `unless:x=y` records the negated comparison in a boolean local (`bad = who != owner;
   if (bad) throw`).
 - `dropMutatedLocals` drops `state:` from a local `Vec` once `push`/`set` stores a value that does

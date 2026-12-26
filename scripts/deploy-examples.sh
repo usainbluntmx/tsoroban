@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the three examples to a Stellar network with `tsoroban deploy` and runs a smoke test
+# Deploys the nine examples to a Stellar network with `tsoroban deploy` and runs a smoke test
 # on each one. Requires: npm deps, Rust stable with wasm32v1-none, and the stellar CLI on PATH.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -182,5 +182,22 @@ echo "staking position: $STAKED"
 UNSTAKED=$(invoke tso-staking --send=yes -- unstake --who "$DEPLOYER_ADDR" --amount 40 | tail -1 | tr -d '"')
 echo "staking position after unstake: $UNSTAKED"
 test "$UNSTAKED" = "60"
+POOL=$(invoke tso-staking --send=yes -- fundRewards --from "$DEPLOYER_ADDR" --amount 10 | tail -1 | tr -d '"')
+echo "staking reward pool: $POOL"
+test "$POOL" = "10"
+EARLY=$(invoke tso-staking --send=yes -- claim --who "$DEPLOYER_ADDR" 2>&1 | grep -c "Error(Contract, #3)" || true)
+echo "staking early claim rejected with TooEarly (#3): $EARLY"
+test "$EARLY" -ge 1
+
+echo "== extend contract lifetimes (instances and wasm entries, ~58 days)"
+# An instance is archived about 7 days after its last use. Extend every instance and wasm entry
+# so the contracts stay live for judges and readers long after the deploy.
+EXTEND_LEDGERS="${EXTEND_LEDGERS:-1000000}"
+for id in "$COUNTER_ID" "$TOKEN_ID" "$ESCROW_ID" "$REGISTRY_ID" "$ORDER_ID" "$VAULT_ID" "$NOTES_ID" "$BOARD_ID" "$STAKING_ID"; do
+  hash=$(stellar contract info hash --contract-id "$id" --network "$NETWORK")
+  stellar contract extend --id "$id" --source "$DEPLOYER" --network "$NETWORK" --durability persistent --ledgers-to-extend "$EXTEND_LEDGERS" >/dev/null
+  stellar contract extend --wasm-hash "$hash" --source "$DEPLOYER" --network "$NETWORK" --durability persistent --ledgers-to-extend "$EXTEND_LEDGERS" >/dev/null
+  echo "extended: $id"
+done
 
 echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID vault=$VAULT_ID notes=$NOTES_ID board=$BOARD_ID staking=$STAKING_ID"

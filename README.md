@@ -82,7 +82,7 @@ node scripts/behavior-fixtures-check.mjs # tsoroban test on U1/U2/V5 host-abort 
 node scripts/differential-fuzz.mjs  # 240 random functions × 3 inputs vs JS model on host (CI)
 node scripts/literal-state-check.mjs # roundtrip numeric literal state writes and Vec get ?? on the host
 node scripts/auth-mutation-check.mjs # generated auth tests must fail when require_auth() is stripped
-bash scripts/deploy-examples.sh   # deploys the nine examples to testnet and smoke tests them
+bash scripts/deploy-examples.sh   # deploys the nine examples to testnet, smoke tests them and extends their TTL (~58 days)
 bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the nine examples
 node dist/src/cli.js test examples/registry/registry.ts
 ```
@@ -155,10 +155,16 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 | Vault | `examples/vault/vault.ts` | 3,240 B | `1f60f9bfcf8e6d4277e191ca13b5d48a23aa7e1a5270d62546bd0bf402d5dd70` | `CDWRK6AQTYYUGHE66ODJZL4WXJCSH6NXKE3NGSCUEVHFUWHRSMZS7EBK` |
 | Notes | `examples/notes/notes.ts` | 6,718 B | `5fe938eff01843182a83a6d1099b9e7083043c463b5be09cdcde90d72753087d` | `CCRLHUEU4NR4P5ZTH3LN7IPHBT66S63OTHZYKJQ5KJRIECB42L32VJPK` |
 | Board | `examples/board/board.ts` | 4,515 B | `13180ccf7ece79392014cabef6eaea471fc06caccc9a7b8ecbcfb358bb698448` | `CAZYXGLCYQ76FY5HZIK6IZPNA6M64IT2ENBZP5H56FBCWVDT2BLZU2LM` |
-| Staking | `examples/staking/staking.ts` | 4,620 B | `2bbd3fb92334d869b6871d652a3b4499e85dc0787e17257ce311621afdfa1265` | `CCOJTZIDQO4K7UY4RNLD5PNUH2DPGWT4LG7RBNO4WL7RDLX3GGOM5QAT` |
+| Staking | `examples/staking/staking.ts` | 5,441 B | `282febc2672fad81f65322d3a95a4549135e7baa04149eeb2d7e9ab295692dd7` | `CA7ASNY262GOSORXL3JSM5X4PBWBH66C5UHWEZ7EJHPPMSEUEYQUOGXB` |
 
 The on-chain wasm hash matches the local sha256 for every row
 (`stellar contract info hash --contract-id <id> --network testnet`).
+
+A deployed contract instance is archived about 7 days after its last use, so
+`scripts/deploy-examples.sh` ends by extending every instance and wasm entry by 1,000,000 ledgers
+(`stellar contract extend --id/--wasm-hash ... --durability persistent --ledgers-to-extend`,
+about 58 days). The contracts in this table were extended on 2026-12-26 to ledger ~7,458,564
+(about 22 February 2027).
 
 The token example is a compact showcase, not a complete SEP-41 token: it has balances, `transfer`,
 `mint` and the `admin`/`name`/`symbol`/`decimals` metadata, but no `approve`/`allowance` /
@@ -337,8 +343,8 @@ Honest list of what a judge will not find in this repository:
   `<fn>_rejects_arguments_<n>` / `<fn>_returns_value_<n>` per parameter that can take a different
   value (1 for integers, `true` for booleans, `"t"` for strings, the next unit enum variant for
   enums, every field bumped for structs), with the other parameters at their defaults. The nine
-  examples generate 152 tests on the host: 42 default-argument behavior assertions, 21 generated
-  argument cases (one per overridable parameter plus an all-alternates combination) and 89
+  examples generate 157 tests on the host: 44 default-argument behavior assertions, 21 generated
+  argument cases (one per overridable parameter plus an all-alternates combination) and 92
   registration, state, smoke and auth tests. The static pass
   (`src/compiler/static-eval.ts`) is conservative: switches, loops that may run, unknown branches,
   `Address` parameters, `Vec` returns and payload enums are skipped, and a `@client` call or
@@ -350,7 +356,7 @@ Honest list of what a judge will not find in this repository:
   method that fails for another reason before `requireAuth()` with default arguments. Methods
   that can throw before `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no
   auth-rejection test (they have error tests instead). Business logic beyond these deterministic
-  paths is covered by the compiler suite (676 tests with golden Rust files) and the on-chain runs
+  paths is covered by the compiler suite (678 tests with golden Rust files) and the on-chain runs
   above.
 - **Differential fuzzing against a reference model.** `scripts/differential-fuzz.mjs` (CI) generates
   deterministic random contracts (`src/compiler/fuzz-gen.ts` and `src/compiler/fuzz-addr.ts`,

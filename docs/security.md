@@ -96,7 +96,12 @@ and what a reviewer still has to check. Read this before deploying, especially o
   `setOwner`. The written value is not related to the balance read either: a `set` with a constant
   (`this.bal.set(who, 1000000n)`) still counts as a debit, so the amount is only as honest as the
   check next to it. A debit that runs after the payout warns even though the transaction is atomic
-  (move the debit before the transfer, or opt out with `// @allow TSB103: reason`). Review those
+  (move the debit before the transfer, or opt out with `// @allow TSB103: reason`). A credit
+  computed through two locals (`const nb = b + x; const nc = nb; this.bal.set(who, nc)`) still
+  counts as a debit. And the analysis checks the signer's stored balance, not the contract's
+  solvency: a method that credits a reward into a stored position must debit a reward pool of
+  its own (see `examples/staking`: `fundRewards` fills `this.rewards` and `claim` refuses with
+  `RewardsExhausted`), or the first stakers can withdraw what the others deposited. Review those
   flows by hand.
 - **TSB100 covers paths, not timing.** An effect that runs before `requireAuth()` on a path that
   later authenticates still warns, but `require_auth()` failing reverts the whole invocation; the
@@ -174,11 +179,11 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (676 tests, no network) |
+| Subset + typing diagnostics | `npm test` (678 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
-| Generated Rust host tests (`cargo test`, 152 tests incl. missing-auth rejections and deterministic error/value assertions for default and generated argument cases) | `bash scripts/rust-tests.sh` |
+| Generated Rust host tests (`cargo test`, 157 tests incl. missing-auth rejections and deterministic error/value assertions for default and generated argument cases) | `bash scripts/rust-tests.sh` |
 | Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
 | Semantics match a JS reference model on random contracts | `node scripts/differential-fuzz.mjs` (CI, 240 functions / 720 host calls across u32, i64, i128 and Address contracts: 259 traps + 461 values, 0 differences; seed configurable) |
 | Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 19 contracts incl. `vec-empty-isempty`, `fallback-laziness`, `chained-nullish`, `vault-withdraw` and a `language-surface` contract using every documented method) |

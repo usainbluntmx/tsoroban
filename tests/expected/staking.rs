@@ -23,6 +23,7 @@ pub enum ContractError {
     InvalidAmount = 1,
     NothingStaked = 2,
     TooEarly = 3,
+    RewardsExhausted = 4,
 }
 
 #[contracttype]
@@ -82,6 +83,7 @@ pub enum DataKey {
     Token,
     Reward,
     Period,
+    Rewards,
     Positions(Address),
 }
 
@@ -92,109 +94,150 @@ pub struct Staking;
 #[contractimpl]
 impl Staking {
     pub fn __constructor(env: Env, owner: Address, token: Address, reward: i128, period: u64) {
-        // L39
+        // L47
         env.storage().instance().set(&DataKey::Owner, &owner);
-        // L40
+        // L48
         env.storage().instance().set(&DataKey::Token, &token);
-        // L41
+        // L49
         env.storage().instance().set(&DataKey::Reward, &reward);
-        // L42
+        // L50
         env.storage().instance().set(&DataKey::Period, &period);
+        // L51
+        env.storage().instance().set::<DataKey, i128>(&DataKey::Rewards, &0);
+    }
+
+    pub fn fundRewards(env: Env, from: Address, amount: i128) -> Result<i128, ContractError> {
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        // L58
+        from.require_auth();
+        // L59
+        if amount <= 0 {
+            // L60
+            return Err(ContractError::InvalidAmount);
+        }
+        // L62
+        let token = TokenClient::new(&env, &env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap());
+        // L63
+        token.transfer(&from, &env.current_contract_address(), &amount);
+        // L64
+        env.storage().instance().set(&DataKey::Rewards, &(env.storage().instance().get::<DataKey, i128>(&DataKey::Rewards).unwrap_or(0) + amount));
+        // L65
+        return Ok(env.storage().instance().get::<DataKey, i128>(&DataKey::Rewards).unwrap_or(0));
     }
 
     pub fn stake(env: Env, from: Address, amount: i128) -> Result<i128, ContractError> {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L48
+        // L71
         from.require_auth();
-        // L49
+        // L72
         if amount <= 0 {
-            // L50
+            // L73
             return Err(ContractError::InvalidAmount);
         }
-        // L52
+        // L75
         let token = TokenClient::new(&env, &env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap());
-        // L53
+        // L76
         token.transfer(&from, &env.current_contract_address(), &amount);
-        // L54
+        // L77
         let s: Stake = { let __k = DataKey::Positions(from.clone()); let __o: Option<Stake> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } { let __f = __o; match __f { Some(__x) => __x, None => Stake { amount: 0, since: env.ledger().timestamp() } } } };
-        // L55
-        { let __k = DataKey::Positions(from); env.storage().persistent().set(&__k, &(Stake { amount: s.amount + amount, since: s.since })); env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); };
-        // L56
+        // L79
+        let mut since: u64 = s.since;
+        // L80
+        if s.amount == 0 {
+            // L81
+            since = env.ledger().timestamp();
+        }
+        // L83
+        { let __k = DataKey::Positions(from); env.storage().persistent().set(&__k, &(Stake { amount: s.amount + amount, since: since })); env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); };
+        // L84
         return Ok(s.amount + amount);
     }
 
     pub fn unstake(env: Env, who: Address, amount: i128) -> Result<i128, ContractError> {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L62
+        // L90
         who.require_auth();
-        // L63
+        // L91
         if amount <= 0 {
-            // L64
+            // L92
             return Err(ContractError::InvalidAmount);
         }
-        // L66
+        // L94
         let s: Stake = { let __k = DataKey::Positions(who.clone()); let __o: Option<Stake> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } { let __f = __o; match __f { Some(__x) => __x, None => Stake { amount: 0, since: env.ledger().timestamp() } } } };
-        // L67
+        // L95
         if s.amount < amount {
-            // L68
+            // L96
             return Err(ContractError::InvalidAmount);
         }
-        // L70
+        // L98
         { let __k = DataKey::Positions(who.clone()); env.storage().persistent().set(&__k, &(Stake { amount: s.amount - amount, since: s.since })); env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); };
-        // L71
+        // L99
         let token = TokenClient::new(&env, &env.storage().instance().get::<DataKey, Address>(&DataKey::Token).unwrap());
-        // L72
+        // L100
         token.transfer(&env.current_contract_address(), &who, &amount);
-        // L73
+        // L101
         return Ok(s.amount - amount);
     }
 
     pub fn claim(env: Env, who: Address) -> Result<i128, ContractError> {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L79
+        // L107
         who.require_auth();
-        // L80
+        // L108
         let s: Stake = { let __k = DataKey::Positions(who.clone()); let __o: Option<Stake> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } { let __f = __o; match __f { Some(__x) => __x, None => Stake { amount: 0, since: env.ledger().timestamp() } } } };
-        // L81
+        // L109
         if s.amount <= 0 {
-            // L82
+            // L110
             return Err(ContractError::NothingStaked);
         }
-        // L84
+        // L112
         let elapsed: u64 = env.ledger().timestamp() - s.since;
-        // L85
+        // L113
         if elapsed < env.storage().instance().get::<DataKey, u64>(&DataKey::Period).unwrap_or(0) {
-            // L86
+            // L114
             return Err(ContractError::TooEarly);
         }
-        // L88
+        // L116
         if env.storage().instance().get::<DataKey, i128>(&DataKey::Reward).unwrap_or(0) <= 0 {
-            // L89
+            // L117
             return Err(ContractError::InvalidAmount);
         }
-        // L91
+        // L119
         if env.storage().instance().get::<DataKey, u64>(&DataKey::Period).unwrap_or(0) == 0 {
-            // L92
+            // L120
             return Err(ContractError::InvalidAmount);
         }
-        // L94
+        // L122
+        if env.storage().instance().get::<DataKey, i128>(&DataKey::Rewards).unwrap_or(0) < env.storage().instance().get::<DataKey, i128>(&DataKey::Reward).unwrap_or(0) {
+            // L123
+            return Err(ContractError::RewardsExhausted);
+        }
+        // L125
+        env.storage().instance().set(&DataKey::Rewards, &(env.storage().instance().get::<DataKey, i128>(&DataKey::Rewards).unwrap_or(0) - env.storage().instance().get::<DataKey, i128>(&DataKey::Reward).unwrap_or(0)));
+        // L126
         { let __k = DataKey::Positions(who); env.storage().persistent().set(&__k, &(Stake { amount: s.amount + env.storage().instance().get::<DataKey, i128>(&DataKey::Reward).unwrap_or(0), since: env.ledger().timestamp() })); env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); };
-        // L95
+        // L127
         return Ok(s.amount + env.storage().instance().get::<DataKey, i128>(&DataKey::Reward).unwrap_or(0));
     }
 
+    pub fn rewardPool(env: Env) -> i128 {
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        // L132
+        return env.storage().instance().get::<DataKey, i128>(&DataKey::Rewards).unwrap_or(0);
+    }
+
     pub fn positionOf(env: Env, who: Address) -> i128 {
-        // L100
+        // L137
         let s: Stake = { let __k = DataKey::Positions(who); let __o: Option<Stake> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(Stake { amount: 0, since: 0 }) };
-        // L101
+        // L138
         return s.amount;
     }
 
     pub fn claimableAt(env: Env, who: Address) -> u64 {
         env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
-        // L106
+        // L143
         let s: Stake = { let __k = DataKey::Positions(who); let __o: Option<Stake> = env.storage().persistent().get(&__k); if __o.is_some() { env.storage().persistent().extend_ttl(&__k, BALANCE_LIFETIME_THRESHOLD, BALANCE_BUMP_AMOUNT); } __o.unwrap_or(Stake { amount: 0, since: 0 }) };
-        // L107
+        // L144
         return s.since + env.storage().instance().get::<DataKey, u64>(&DataKey::Period).unwrap_or(0);
     }
 }
