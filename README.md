@@ -164,7 +164,11 @@ A deployed contract instance is archived about 7 days after its last use, so
 `scripts/deploy-examples.sh` ends by extending every instance and wasm entry by 1,000,000 ledgers
 (`stellar contract extend --id/--wasm-hash ... --durability persistent --ledgers-to-extend`,
 about 58 days). The contracts in this table were extended on 2026-12-26 to ledger ~7,458,564
-(about 22 February 2027).
+(about 22 February 2027). Per-key entries written by users (token balances, staking positions)
+keep the 30-day TTL the generated code gives them, so after about a month of no use they expire
+before the contract does; any read or write through the contract renews them, and
+`stellar contract extend` (or the deploy script) can be run again in January if the evaluation
+runs longer.
 
 The token example is a compact showcase, not a complete SEP-41 token: it has balances, `transfer`,
 `mint` and the `admin`/`name`/`symbol`/`decimals` metadata, but no `approve`/`allowance` /
@@ -172,7 +176,8 @@ The token example is a compact showcase, not a complete SEP-41 token: it has bal
 
 An open escrow funded with 250,000 TSO (token above) is left for inspection:
 `CBYOX4XHUEDU5X2GZAZIHLY2LJBG7IMGJGU5PLBI7F4LZIEGU44SQTTC` (alias `tso-escrow`, buyer `dev`,
-seller `alice`, deadline one week after deployment, funded with the token above). The demo reads it
+seller `alice`, deadline `1798783853` = 2027-01-01 06:10 UTC / 2027-01-01 00:10 CDMX, funded with
+the token above). From that moment `refund` requires the buyer's signature, not the seller's. The demo reads it
 by default. Earlier deployments in this README are kept as history; `tso-escrow-open`
 (`CCDHGCAQ…`) is the retired escrow from before the refund fix.
 
@@ -200,6 +205,10 @@ Transactions from the verified runs:
   `556a4d02da2e4bc0918607267fcf7940ac37de8506931c52fe6aeaf55f7d5bdc` → `has` true, `scoreOf` **100**
   and `count` 1 (register clamps above 100), `bump(dev, 100)` tx
   `b6377aa00c5e3e42c62faba70247a2c89d23af7eb82d9499d61067cf3149b3fa` → still 100
+- current `tso-staking` `CA7ASNY2…`: `fundRewards(dev, 1000)` tx
+  `966bea0aacad0d2ce9c46d1a143ee358d72eed6a891ca560c40fd08bed68f0d6` → pool 1000; `claim(dev)` tx
+  `393f569c5f2428b51050e73c0a3baf3d3ae58a953ae4d123673b6f2797a555d2` → position 15, pool 990
+  (an early `claim` is `#3 TooEarly`, and a claim with an empty pool is `#4 RewardsExhausted`)
 - current `tso-notes`: `add` tx `66b1f43e914e9bca2126955e30eb64afc720c32f6adb94001810c0c2373b0306`; `hasNote(0)`
   → true with `pinnedCount` still 0 (pure view); `pin(0)` tx
   `b02598c6f61486e7cacba30eaab0dd0b0f428e7a2ca449fa4e31cfd7a2007ce9` → `pinnedCount` 1; `pin(5)`

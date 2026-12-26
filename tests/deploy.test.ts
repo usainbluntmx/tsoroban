@@ -112,6 +112,9 @@ describe("deploy: argument and output parsing", () => {
   it("extracts the deploy transaction hash from the explorer link", () => {
     assert.equal(parseTransactionHash(OUTPUT_WITH_TX), TX_HASH);
     assert.equal(parseTransactionHash(SAMPLE_OUTPUT), undefined);
+    // A new wasm is uploaded and then deployed: the deploy is the last link.
+    const upload = `🔗 https://stellar.expert/explorer/testnet/tx/${"a".repeat(64)}\n`;
+    assert.equal(parseTransactionHash(upload + OUTPUT_WITH_TX), TX_HASH);
   });
 });
 

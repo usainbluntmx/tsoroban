@@ -39,10 +39,12 @@ export interface DeployOutcome extends BuildOutcome {
 export const CONTRACT_ID_PATTERN = /^C[A-Z2-7]{55}$/;
 
 /** The Stellar CLI links every submitted transaction as .../tx/<hash>. */
-export const TX_HASH_PATTERN = /\/tx\/([0-9a-f]{64})\b/;
+export const TX_HASH_PATTERN = /\/tx\/([0-9a-f]{64})\b/g;
 
 export function parseTransactionHash(output: string): string | undefined {
-  return TX_HASH_PATTERN.exec(output)?.[1];
+  // A wasm new to the network takes two transactions, upload first and then deploy: the deploy
+  // is the last link.
+  return [...output.matchAll(TX_HASH_PATTERN)].at(-1)?.[1];
 }
 
 export function parseContractId(output: string): string | undefined {

@@ -97,10 +97,14 @@ and what a reviewer still has to check. Read this before deploying, especially o
   (`this.bal.set(who, 1000000n)`) still counts as a debit, so the amount is only as honest as the
   check next to it. A debit that runs after the payout warns even though the transaction is atomic
   (move the debit before the transfer, or opt out with `// @allow TSB103: reason`). And the
-  analysis checks the signer's stored balance, not the contract's solvency: a method that credits a reward into a stored position must debit a reward pool of
-  its own (see `examples/staking`: `fundRewards` fills `this.rewards` and `claim` refuses with
-  `RewardsExhausted`), or the first stakers can withdraw what the others deposited. Review those
-  flows by hand.
+  analysis checks the signer's stored balance, not the contract's solvency: a method that credits
+  a reward into a stored position must debit a reward pool of its own (see `examples/staking`:
+  `fundRewards` fills `this.rewards` and `claim` refuses with `RewardsExhausted`), or the first
+  stakers can withdraw what the others deposited. Three quirky shapes are known limits: copying
+  a struct local to a second local (`const m: St = n; this.st.set(who, m)`) raises a false
+  TSB103, while writing the old position back after the new one (`this.st.set(who, n);
+  this.st.set(who, s)`) and adding on top of a credited local (`const nb = b + x;
+  const nc = nb + 1n`) pass without a warning. Review those flows by hand.
 - **TSB100 covers paths, not timing.** An effect that runs before `requireAuth()` on a path that
   later authenticates still warns, but `require_auth()` failing reverts the whole invocation; the
   warning is about mistakes (an early `return` that skips auth, or auth after the effect) and is
