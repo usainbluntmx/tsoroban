@@ -100,11 +100,9 @@ and what a reviewer still has to check. Read this before deploying, especially o
   analysis checks the signer's stored balance, not the contract's solvency: a method that credits
   a reward into a stored position must debit a reward pool of its own (see `examples/staking`:
   `fundRewards` fills `this.rewards` and `claim` refuses with `RewardsExhausted`), or the first
-  stakers can withdraw what the others deposited. Three quirky shapes are known limits: copying
-  a struct local to a second local (`const m: St = n; this.st.set(who, m)`) raises a false
-  TSB103, while writing the old position back after the new one (`this.st.set(who, n);
-  this.st.set(who, s)`) and adding on top of a credited local (`const nb = b + x;
-  const nc = nb + 1n`) pass without a warning. Review those flows by hand.
+  stakers can withdraw what the others deposited. One quirky shape is a known limit: writing the
+  old position back after the new one (`this.st.set(who, n); this.st.set(who, s)`) passes
+  without a warning. Review those flows by hand.
 - **TSB100 covers paths, not timing.** An effect that runs before `requireAuth()` on a path that
   later authenticates still warns, but `require_auth()` failing reverts the whole invocation; the
   warning is about mistakes (an early `return` that skips auth, or auth after the effect) and is

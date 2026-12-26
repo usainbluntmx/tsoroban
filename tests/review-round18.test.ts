@@ -8,6 +8,7 @@ export interface Token {
 }
 @error
 export enum Error { Low = 1 }
+interface St { amt: i128; since: u32 }
 `;
 
 function contractWith(body: string): string {
@@ -16,6 +17,7 @@ function contractWith(body: string): string {
 export class C {
   @instance tk: Address;
   @persistent bal: Map<Address, i128>;
+  @persistent st: Map<Address, St>;
 
   @constructor
   init(tk: Address): void {
@@ -33,32 +35,49 @@ function warningCodes(source: string): string[] {
     .map((d) => d.code);
 }
 
-describe("credit through two locals", () => {
-  it("warns TSB103 when the credited balance is copied to a second local", () => {
-    const body = `  @public
+const HEAD = `  @public
   w(who: Address, x: i128): void {
-    who.requireAuth();
+    who.requireAuth();`;
+
+const TAIL = `    tokenTransfer(this.tk, contractAddress(), who, x);
+  }`;
+
+describe("credits and remainders through locals", () => {
+  it("warns TSB103 when the credited balance is copied to a second local or added to", () => {
+    const copy = `${HEAD}
     const b: i128 = this.bal.get(who) ?? 0n;
     if (b < x) throw Error.Low;
     const nb: i128 = b + x;
     const nc: i128 = nb;
     this.bal.set(who, nc);
-    tokenTransfer(this.tk, contractAddress(), who, x);
-  }`;
-    assert.deepEqual(warningCodes(contractWith(body)), ["TSB103"]);
+${TAIL}`;
+    const added = `${HEAD}
+    const b: i128 = this.bal.get(who) ?? 0n;
+    if (b < x) throw Error.Low;
+    const nb: i128 = b + x;
+    const nc: i128 = nb + 1n;
+    this.bal.set(who, nc);
+${TAIL}`;
+    assert.deepEqual(warningCodes(contractWith(copy)), ["TSB103"]);
+    assert.deepEqual(warningCodes(contractWith(added)), ["TSB103"]);
   });
 
-  it("still accepts the remainder copied to a second local", () => {
-    const body = `  @public
-  w(who: Address, x: i128): void {
-    who.requireAuth();
+  it("still accepts a copied remainder, scalar or struct local", () => {
+    const scalar = `${HEAD}
     const b: i128 = this.bal.get(who) ?? 0n;
     if (b < x) throw Error.Low;
     const nb: i128 = b - x;
     const nc: i128 = nb;
     this.bal.set(who, nc);
-    tokenTransfer(this.tk, contractAddress(), who, x);
-  }`;
-    assert.deepEqual(warningCodes(contractWith(body)), []);
+${TAIL}`;
+    const struct = `${HEAD}
+    const s: St = this.st.get(who) ?? { amt: 0n, since: 0 };
+    if (s.amt < x) throw Error.Low;
+    const n: St = { amt: s.amt - x, since: s.since };
+    const m: St = n;
+    this.st.set(who, m);
+${TAIL}`;
+    assert.deepEqual(warningCodes(contractWith(scalar)), []);
+    assert.deepEqual(warningCodes(contractWith(struct)), []);
   });
 });

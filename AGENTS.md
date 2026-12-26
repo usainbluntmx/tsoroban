@@ -256,7 +256,9 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   increased is not a debit (`stateDebits` compares against the signer's entitlement).
   `remainderOf` (`rem:x=owner` / `remmap:x=map`) makes `r = b - x; if (r < 0) throw ...` prove the
   same as `b >= x`; `isCredit` rejects writing the balance plus anything (directly or through a
-  `credit:` fact on a local, which `bindLocal` copies when the local is copied: `nc = nb`). Whitelist entitlements come from `?? false` maps (`entwl:x=map`).
+  `credit:` fact on a local, which `bindLocal` copies when the local is copied or added to:
+  `nc = nb`, `nc = nb + 1n`, and carries `rem:n.field` / `remmap:n.field` when a struct local is
+  copied: `const m: St = n`). Whitelist entitlements come from `?? false` maps (`entwl:x=map`).
   A balance inside a struct (`Map<Address, Stake>`) is tracked per `i128`/`u128` field as
   `stakes.amount` (`structBalances`, `amountFieldsOf`); `Map.has` on such a map does not vouch.
   `const n: St = { amt: s.amt - x, since: s.since }` records `rem:n.amt=owner` /

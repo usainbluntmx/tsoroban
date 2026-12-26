@@ -642,20 +642,34 @@ function bindLocal(next: FlowState, name: string, value: Expr | undefined, befor
     next.facts.add(`ent:${name}.${item.field}=${item.owner}`);
     next.facts.add(`entmap:${name}.${item.field}=${item.map}`);
   }
+  const copyCredits = (source: string, target: string): void => {
+    const prefix = `credit:${source}=`;
+    for (const fact of before.facts) {
+      if (!fact.startsWith(prefix)) continue;
+      const [map, owner] = fact.slice(prefix.length).split("=");
+      if (map !== undefined && owner !== undefined && !mentions(owner)) next.facts.add(`credit:${target}=${map}=${owner}`);
+    }
+  };
   if (value.kind === "binary" && value.op === "+") {
     for (const part of [value.left, value.right]) {
       const base = entitlementOf(part, before, ctx);
       if (base !== undefined && !mentions(base.owner)) next.facts.add(`credit:${name}=${base.map}=${base.owner}`);
+      // `const nb = b + x; const nc = nb + 1n`: adding on top of a credited local is still a credit.
+      if (part.kind === "ident") copyCredits(part.rustName ?? part.name, name);
     }
   }
   // `const nb = b + x; const nc = nb`: the credit survives a second copy.
   if (value.kind === "ident") {
     const source = value.rustName ?? value.name;
-    const prefix = `credit:${source}=`;
+    copyCredits(source, name);
+    // `const n: St = {...}; const m: St = n`: each field's remainder survives the copy too.
     for (const fact of before.facts) {
-      if (!fact.startsWith(prefix)) continue;
-      const [map, owner] = fact.slice(prefix.length).split("=");
-      if (map !== undefined && owner !== undefined && !mentions(owner)) next.facts.add(`credit:${name}=${map}=${owner}`);
+      for (const kind of ["rem", "remmap"]) {
+        const prefix = `${kind}:${source}.`;
+        if (!fact.startsWith(prefix)) continue;
+        const [field, subject] = fact.slice(prefix.length).split("=");
+        if (field !== undefined && subject !== undefined && !mentions(subject)) next.facts.add(`${kind}:${name}.${field}=${subject}`);
+      }
     }
   }
   const remainder = entitlement === undefined ? remainderOf(value, before, ctx) : undefined;
