@@ -22,6 +22,7 @@
 - [vault](examples/vault/vault.ts): `@client interface` + `clientAt` cross-contract calls
 - [notes](examples/notes/notes.ts): string literals, `Vec<T>`, `for`/`for...of`/`break`/`continue`, typed `tryCall` `Result<T>`/`InvokeError` switch and `unwrapCall`
 - [board](examples/board/board.ts): `@union` payload enum read with a `switch` that binds payload fields
+- [staking](examples/staking/staking.ts): struct balance in a Map, `now()` reward periods, cross-contract payout
 
 ## Agent interface
 

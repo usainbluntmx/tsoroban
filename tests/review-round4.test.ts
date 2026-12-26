@@ -275,7 +275,7 @@ export interface Poke {
 
 describe("S3: generated auth tests reject contract errors as authorization", () => {
   it("asserts the host error shape (matches Err(Err(_))) in every missing-auth test", () => {
-    for (const name of ["token", "escrow", "registry", "order", "vault", "notes", "board"]) {
+    for (const name of ["token", "escrow", "registry", "order", "vault", "notes", "board", "staking"]) {
       const file = examplePath(`${name}/${name}.ts`);
       const outcome = checkSource(readFileSync(file, "utf8"), `${name}.ts`);
       assert.ok(outcome.ir);

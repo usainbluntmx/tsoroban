@@ -192,8 +192,8 @@ describe("V1: TSB103 blocks paying the contract's own funds to a caller-chosen a
     assert.deepEqual(warningsOf(deposit), []);
   });
 
-  it("leaves the eight examples clean and documents the code", () => {
-    for (const name of ["counter", "token", "escrow", "registry", "order", "vault", "notes", "board"]) {
+  it("leaves the nine examples clean and documents the code", () => {
+    for (const name of ["counter", "token", "escrow", "registry", "order", "vault", "notes", "board", "staking"]) {
       const outcome = checkSource(readFileSync(examplePath(`${name}/${name}.ts`), "utf8"), `${name}.ts`);
       assert.deepEqual(outcome.diagnostics, [], name);
     }

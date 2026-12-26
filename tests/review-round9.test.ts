@@ -202,10 +202,10 @@ export class C {
     assert.match(token, /ContractError::InsufficientBalance\)\)\), "expected InsufficientBalance with arguments \(soroban_sdk::Address::generate\(&env\), soroban_sdk::Address::generate\(&env\), 1i128\)/);
   });
 
-  it("counts 57 behavior plans (37 default and 20 generated argument cases) across the examples", () => {
+  it("counts 63 behavior plans (42 default and 21 generated argument cases) across the examples", () => {
     let defaults = 0;
     let alternates = 0;
-    for (const name of ["counter", "token", "escrow", "registry", "order", "vault", "notes", "board"]) {
+    for (const name of ["counter", "token", "escrow", "registry", "order", "vault", "notes", "board", "staking"]) {
       const outcome = checkSource(readFileSync(examplePath(`${name}/${name}.ts`), "utf8"), `${name}.ts`);
       assert.ok(outcome.ir);
       for (const plan of planBehaviorAssertions(outcome.ir)) {
@@ -213,7 +213,7 @@ export class C {
         else alternates += 1;
       }
     }
-    assert.equal(defaults, 37);
-    assert.equal(alternates, 20);
+    assert.equal(defaults, 42);
+    assert.equal(alternates, 21);
   });
 });

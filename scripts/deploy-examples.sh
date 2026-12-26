@@ -174,4 +174,13 @@ PAUSED=$(invoke tso-board -- isPaused | tail -1 | tr -d '"')
 echo "board paused: $PAUSED"
 test "$PAUSED" = "true"
 
-echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID vault=$VAULT_ID notes=$NOTES_ID board=$BOARD_ID"
+echo "== staking (struct balance + time-based reward)"
+STAKING_ID=$(deploy examples/staking/staking.ts tso-staking --owner "$DEPLOYER_ADDR" --token "$TOKEN_ID" --reward 10 --period 60)
+echo "staking: $STAKING_ID"
+STAKED=$(invoke tso-staking --send=yes -- stake --from "$DEPLOYER_ADDR" --amount 100 | tail -1 | tr -d '"')
+echo "staking position: $STAKED"
+UNSTAKED=$(invoke tso-staking --send=yes -- unstake --who "$DEPLOYER_ADDR" --amount 40 | tail -1 | tr -d '"')
+echo "staking position after unstake: $UNSTAKED"
+test "$UNSTAKED" = "60"
+
+echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID vault=$VAULT_ID notes=$NOTES_ID board=$BOARD_ID staking=$STAKING_ID"

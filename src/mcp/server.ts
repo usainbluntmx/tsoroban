@@ -56,12 +56,12 @@ export function createServer(): McpServer {
     {
       title: "tsoroban examples",
       description:
-        "List the example contracts shipped with tsoroban (counter, token, escrow, registry, order, vault, notes, board) or return one example's TypeScript source by name.",
+        "List the example contracts shipped with tsoroban (counter, token, escrow, registry, order, vault, notes, board, staking) or return one example's TypeScript source by name.",
       inputSchema: {
         name: z
           .string()
           .optional()
-          .describe("Example name (counter, token, escrow, registry, order, vault, notes, board). Omit to list the available ones."),
+          .describe("Example name (counter, token, escrow, registry, order, vault, notes, board, staking). Omit to list the available ones."),
       },
     },
     async ({ name }) => {

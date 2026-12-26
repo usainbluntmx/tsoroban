@@ -591,6 +591,9 @@ Format: `file:line:col TSB### message`.
 - `examples/board/board.ts` — a `@union` payload enum `Command` (`Pause`, `Rename(name)`,
   `Add(owner, amount)`) read with an exhaustive `switch` that binds payload fields, plus a second
   `switch` whose cases all return; the command travels through an event.
+- `examples/staking/staking.ts` — a staking pool: a struct balance in a `Map` (`Stake { amount,
+  since }`), `now()`-based reward periods (`elapsed < this.period`), a `@view` getter pair and a
+  cross-contract payout whose voucher is the staker's own checked and debited balance (TSB103).
 
 ## CLI
 

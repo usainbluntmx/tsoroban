@@ -127,14 +127,14 @@ export class C {
     assert.match(notes, /soroban_sdk::String::from_str\(&env, "s"\)/);
   });
 
-  it("sums to 136 generated Rust tests across the eight examples", () => {
-    // 37 default-argument behavior assertions (error, value and Result/void success) plus 20
+  it("sums to 152 generated Rust tests across the nine examples", () => {
+    // 42 default-argument behavior assertions (error, value and Result/void success) plus 21
     // generated non-default argument cases (one per overridable parameter plus an all-alternates
-    // combination) on top of the 79 registration, state, smoke and auth tests.
+    // combination) on top of the 89 registration, state, smoke and auth tests.
     let total = 0;
-    for (const name of ["counter", "token", "escrow", "registry", "order", "vault", "notes", "board"]) {
+    for (const name of ["counter", "token", "escrow", "registry", "order", "vault", "notes", "board", "staking"]) {
       total += (exampleTests(name).match(/#\[test\]/g) ?? []).length;
     }
-    assert.equal(total, 136);
+    assert.equal(total, 152);
   });
 });

@@ -25,12 +25,13 @@ own commands, wasm hashes, contract ids and test counts with `scripts/render-dem
    line. Cross-contract clients, payload enums, vectors and typed results all map to plain soroban
    SDK code."
 5. **generated Rust tests** — `tsoroban test examples/notes/notes.ts` → 38 passed; totals per
-   example (6·11·9·21·25·13·38·13 = 136).
+   example (6·11·9·21·25·13·38·13·16 = 152).
    "tsoroban test writes host unit tests next to the generated contract, behind cfg test so the
-   wasm is untouched, and runs cargo test on them. Sixty-one tests pass across the eight examples."
+   wasm is untouched, and runs cargo test on them. One hundred fifty-two tests pass across the
+   nine examples."
 6. **Stellar testnet deployments** — contract ids and sizes; the notes `switch` over `Result` /
    `InvokeError` with the observed error codes (#3/#4/#5).
-   "Eight examples are deployed to Stellar testnet, and the hash reported on chain matches the
+   "Nine examples are deployed to Stellar testnet, and the hash reported on chain matches the
    local wasm every time. The notes contract switches over a typed result: insufficient balance,
    bad amount and abort each map to its own error code instead of trapping."
 7. **demo · agents · thanks** — `bash scripts/demo-fresh.sh`, MCP server (8 tools), LSP server, CLI

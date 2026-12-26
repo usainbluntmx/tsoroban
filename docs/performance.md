@@ -59,8 +59,8 @@ tarball was installed and exercised in a clean directory.
 
 ## CI
 
-- The `test` job runs 672 tests in ~15 s.
-- The `examples` job builds all eight crates, compiles them with `-D warnings`, and runs the 136
+- The `test` job runs 674 tests in ~15 s.
+- The `examples` job builds all nine crates, compiles them with `-D warnings`, and runs the 152
   generated Rust tests (missing-auth rejections plus deterministic error/value assertions) in ~2 minutes from a cold
   cargo cache (soroban-sdk compile dominates), and runs the compile property: 17 extra crates
   compile via `cargo check` against the shared target dir, the literal-state roundtrip check
