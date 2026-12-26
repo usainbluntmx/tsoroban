@@ -621,7 +621,8 @@ tsoroban lsp                                   # run the LSP server over stdio (
 
 Exit codes: `0` success, `1` diagnostics or tool failure (message on stderr), `2` usage error.
 `deploy` requires `--network` (`testnet`, `mainnet`, `futurenet`, `localnet`) and `--source`; the
-constructor arguments go after `--`, exactly like `stellar contract deploy`.
+constructor arguments go after `--`, exactly like `stellar contract deploy`. It prints `wasm:`,
+`hash:`, `contract:` and, when the Stellar CLI links the submitted transaction, `tx: <hash>`.
 
 - `fmt` runs `rustfmt --edition 2021` on the generated Rust (it formats the output, not the
   TypeScript source) and needs `rustfmt` on PATH (`rustup component add rustfmt`).

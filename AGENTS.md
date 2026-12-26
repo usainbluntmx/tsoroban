@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 678 tests, no network needed
+npm test                         # tsc + node:test, 682 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -256,7 +256,7 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   increased is not a debit (`stateDebits` compares against the signer's entitlement).
   `remainderOf` (`rem:x=owner` / `remmap:x=map`) makes `r = b - x; if (r < 0) throw ...` prove the
   same as `b >= x`; `isCredit` rejects writing the balance plus anything (directly or through a
-  `credit:` fact on a local). Whitelist entitlements come from `?? false` maps (`entwl:x=map`).
+  `credit:` fact on a local, which `bindLocal` copies when the local is copied: `nc = nb`). Whitelist entitlements come from `?? false` maps (`entwl:x=map`).
   A balance inside a struct (`Map<Address, Stake>`) is tracked per `i128`/`u128` field as
   `stakes.amount` (`structBalances`, `amountFieldsOf`); `Map.has` on such a map does not vouch.
   `const n: St = { amt: s.amt - x, since: s.since }` records `rem:n.amt=owner` /

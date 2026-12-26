@@ -32,9 +32,18 @@ export interface DeployOptions {
 
 export interface DeployOutcome extends BuildOutcome {
   contractId?: string;
+  /** Hash of the deploy transaction when the Stellar CLI prints its explorer link. */
+  transactionHash?: string;
 }
 
 export const CONTRACT_ID_PATTERN = /^C[A-Z2-7]{55}$/;
+
+/** The Stellar CLI links every submitted transaction as .../tx/<hash>. */
+export const TX_HASH_PATTERN = /\/tx\/([0-9a-f]{64})\b/;
+
+export function parseTransactionHash(output: string): string | undefined {
+  return TX_HASH_PATTERN.exec(output)?.[1];
+}
 
 export function parseContractId(output: string): string | undefined {
   const lines = output
@@ -132,5 +141,6 @@ export function deployContract(
     };
   }
 
-  return { ...build, ok: true, contractId };
+  const transactionHash = parseTransactionHash(`${result.stdout}\n${result.stderr}`);
+  return { ...build, ok: true, contractId, ...(transactionHash ? { transactionHash } : {}) };
 }

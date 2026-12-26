@@ -148,6 +148,8 @@ export interface DeployToolInput extends SourceInput {
 
 export interface DeployToolResult extends BuildToolResult {
   contractId?: string;
+  /** Hash of the deploy transaction, when the Stellar CLI prints it. */
+  transactionHash?: string;
 }
 
 export function runDeployTool(input: DeployToolInput, deps: ToolDeps = {}): DeployToolResult {
@@ -171,6 +173,7 @@ export function runDeployTool(input: DeployToolInput, deps: ToolDeps = {}): Depl
     diagnostics: outcome.diagnostics.map(formatDiagnostic),
     ...buildFields(outcome, input.includeRust === true),
     ...(outcome.contractId ? { contractId: outcome.contractId } : {}),
+    ...(outcome.transactionHash ? { transactionHash: outcome.transactionHash } : {}),
   };
 }
 

@@ -284,7 +284,7 @@ it publishes the compiler diagnostics as you type.
 | `tsoroban_explain` | Explains a `TSB###` code (meaning and hints) — same content as `tsoroban explain` |
 | `tsoroban_build` | Emits Rust, runs `stellar contract build` → wasm path, size, sha256 (and the Rust with `includeRust`) |
 | `tsoroban_test` | Writes the generated `#[cfg(test)]` Rust tests and runs `cargo test` → `{ ok, passed, failed }` |
-| `tsoroban_deploy` | Builds and runs `stellar contract deploy` → contract id |
+| `tsoroban_deploy` | Builds and runs `stellar contract deploy` → contract id and `transactionHash` |
 | `tsoroban_invoke` | Runs `stellar contract invoke`; simulated read by default, `send: true` to submit |
 
 The server never receives secrets: deploy and send-invoke take a Stellar CLI **identity alias**
@@ -356,7 +356,7 @@ Honest list of what a judge will not find in this repository:
   method that fails for another reason before `requireAuth()` with default arguments. Methods
   that can throw before `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no
   auth-rejection test (they have error tests instead). Business logic beyond these deterministic
-  paths is covered by the compiler suite (678 tests with golden Rust files) and the on-chain runs
+  paths is covered by the compiler suite (682 tests with golden Rust files) and the on-chain runs
   above.
 - **Differential fuzzing against a reference model.** `scripts/differential-fuzz.mjs` (CI) generates
   deterministic random contracts (`src/compiler/fuzz-gen.ts` and `src/compiler/fuzz-addr.ts`,

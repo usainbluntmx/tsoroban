@@ -5,6 +5,7 @@ import {
   deployArgs,
   deployContract,
   parseContractId,
+  parseTransactionHash,
   type StellarRunResult,
 } from "../src/compiler/deploy.js";
 
@@ -13,6 +14,14 @@ const SAMPLE_OUTPUT = `🔗 https://lab.stellar.org/r/testnet/contract/CCWRCNHAN
 CCWRCNHANEK5IANJOJRFHJU5YKKIYEZOUWN22YJMGU64YBPAXV63X2EN`;
 
 const CONTRACT_ID = "CCWRCNHANEK5IANJOJRFHJU5YKKIYEZOUWN22YJMGU64YBPAXV63X2EN";
+
+const TX_HASH = "bf6d00d898339a59cb81ba707d2eb3f35264fcb2f4d6875d6fc3b38b71902234";
+const OUTPUT_WITH_TX = `ℹ️  Uploading contract WASM…
+🌎 Sending transaction…
+🔗 https://stellar.expert/explorer/testnet/tx/${TX_HASH}
+🔗 https://lab.stellar.org/r/testnet/contract/${CONTRACT_ID}
+✅ Deployed!
+${CONTRACT_ID}`;
 
 const STUB_BUILD: BuildOutcome = {
   diagnostics: [],
@@ -99,6 +108,11 @@ describe("deploy: argument and output parsing", () => {
     assert.equal(parseContractId("✅ Deployed!\n"), undefined);
     assert.equal(parseContractId("CBAD"), undefined);
   });
+
+  it("extracts the deploy transaction hash from the explorer link", () => {
+    assert.equal(parseTransactionHash(OUTPUT_WITH_TX), TX_HASH);
+    assert.equal(parseTransactionHash(SAMPLE_OUTPUT), undefined);
+  });
 });
 
 describe("deploy: orchestration", () => {
@@ -115,6 +129,7 @@ describe("deploy: orchestration", () => {
     });
     assert.equal(outcome.ok, true);
     assert.equal(outcome.contractId, CONTRACT_ID);
+    assert.equal(outcome.transactionHash, undefined);
     assert.equal(fake.calls.length, 1);
     assert.deepEqual(fake.calls[0]?.args, [
       "contract",
@@ -131,6 +146,21 @@ describe("deploy: orchestration", () => {
       "--admin",
       "GABC",
     ]);
+  });
+
+  it("returns the deploy transaction hash when the CLI prints it", () => {
+    const fake = fakeRunner({ status: 0, stdout: OUTPUT_WITH_TX, stderr: "" });
+    const outcome = deployContract("@contract\nexport class C {}\n", "c.ts", {
+      outRoot: "/tmp/tsoroban-out",
+      network: "testnet",
+      source: "dev",
+      ctorArgs: [],
+      buildRunner: stubBuild,
+      runner: fake.runner,
+    });
+    assert.equal(outcome.ok, true);
+    assert.equal(outcome.contractId, CONTRACT_ID);
+    assert.equal(outcome.transactionHash, TX_HASH);
   });
 
   it("reports the Stellar output when deploy fails", () => {

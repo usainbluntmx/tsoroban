@@ -147,6 +147,7 @@ export async function runDeploy(
   console.log(`wasm: ${wasmPath} (${outcome.wasmSize} bytes)`);
   console.log(`hash: ${outcome.wasmHash}`);
   console.log(`contract: ${outcome.contractId}`);
+  if (outcome.transactionHash) console.log(`tx: ${outcome.transactionHash}`);
   return 0;
 }
 

@@ -648,6 +648,16 @@ function bindLocal(next: FlowState, name: string, value: Expr | undefined, befor
       if (base !== undefined && !mentions(base.owner)) next.facts.add(`credit:${name}=${base.map}=${base.owner}`);
     }
   }
+  // `const nb = b + x; const nc = nb`: the credit survives a second copy.
+  if (value.kind === "ident") {
+    const source = value.rustName ?? value.name;
+    const prefix = `credit:${source}=`;
+    for (const fact of before.facts) {
+      if (!fact.startsWith(prefix)) continue;
+      const [map, owner] = fact.slice(prefix.length).split("=");
+      if (map !== undefined && owner !== undefined && !mentions(owner)) next.facts.add(`credit:${name}=${map}=${owner}`);
+    }
+  }
   const remainder = entitlement === undefined ? remainderOf(value, before, ctx) : undefined;
   if (remainder !== undefined && !mentions(remainder.owner)) {
     next.facts.add(`rem:${name}=${remainder.owner}`);
