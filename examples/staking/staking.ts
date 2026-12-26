@@ -88,6 +88,9 @@ export class Staking {
     if (this.reward <= 0n) {
       throw Error.InvalidAmount;
     }
+    if (this.period == 0n) {
+      throw Error.InvalidAmount;
+    }
     this.positions.set(who, { amount: s.amount + this.reward, since: now() });
     return s.amount + this.reward;
   }

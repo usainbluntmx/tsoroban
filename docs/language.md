@@ -594,6 +594,8 @@ Format: `file:line:col TSB### message`.
 - `examples/staking/staking.ts` — a staking pool: a struct balance in a `Map` (`Stake { amount,
   since }`), `now()`-based reward periods (`elapsed < this.period`), a `@view` getter pair and a
   cross-contract payout whose voucher is the staker's own checked and debited balance (TSB103).
+  The constructor cannot throw, so `reward <= 0` and `period == 0` are rejected on the first
+  `claim`.
 
 ## CLI
 

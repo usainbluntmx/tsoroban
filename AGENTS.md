@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 674 tests, no network needed
+npm test                         # tsc + node:test, 676 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -269,6 +269,9 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `'g' lets any caller overwrite 'this.owner', and 'f' pays the contract's own funds trusting it`.
   The voucher set follows copies (`this.owner = this.pend` adds `pend`), and when this message
   fires it removes the generic auth-based TSB101 for the same method. `Map` fields are excluded.
+  Each voucher stores `{ method, strong }`: a method that calls `requireAuth` on the field or
+  passes it as a call argument replaces a weaker one that only compares against it, so the
+  message names the method that really pays.
 - `// @allow TSB103: reason` (or `TSB101`), alone on the line immediately above a method,
   suppresses that warning (`MethodDecl.allowedWarnings`, parsed in parse.ts). The reason is
   required; a misplaced marker (blank line or comment between, `/* */`, trailing on the same

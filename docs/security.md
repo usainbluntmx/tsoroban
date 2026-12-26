@@ -81,7 +81,9 @@ and what a reviewer still has to check. Read this before deploying, especially o
   `@public setOwner(o) { o.requireAuth(); this.owner = o; }` next to a payout that calls
   `this.owner.requireAuth()` — the overwriting method gets an advisory `TSB101` even when it is
   `@public`: `'g' lets any caller overwrite 'this.owner', and 'f' pays the contract's own funds
-  trusting it`. The check follows copies: in a two-step owner transfer (`this.pend = o` then
+  trusting it`. The method named as the payer is one that authorizes the field or passes it to a
+  call; a method that only compares against the field is named only when no stronger witness
+  exists. The check follows copies: in a two-step owner transfer (`this.pend = o` then
   `this.owner = this.pend`) it reports whoever can write `this.pend`, so a proposal that skips
   `this.owner.requireAuth()` is flagged. It does not cover a `Map` whitelist field (an open
   registry is indistinguishable from a public market) and does not block mainnet; opt out with
@@ -172,7 +174,7 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (674 tests, no network) |
+| Subset + typing diagnostics | `npm test` (676 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |

@@ -2248,28 +2248,35 @@ class Validator {
    * @public methods: `@public setOwner(o) { o.requireAuth(); this.owner = o; }` hands the funds over.
    */
   private checkOpenVouchers(): void {
-    const vouchers = new Map<string, string>();
+    // The message names the method that actually pays; a method that only compares against the
+    // field is a weaker witness and is used only when no stronger one exists.
+    const vouchers = new Map<string, { method: string; strong: boolean }>();
+    const offer = (name: string, method: string, strong: boolean): void => {
+      const existing = vouchers.get(name);
+      if (!existing || (!existing.strong && strong)) vouchers.set(name, { method, strong });
+    };
     for (const { method, flow } of this.flows) {
       if (!flow.ownTransfer) continue;
-      const collect = (expr: Expr | undefined): void => {
+      const collect = (expr: Expr | undefined, strong: boolean): void => {
         if (!expr) return;
         walkExpr(expr, {
           onExpr: (node) => {
             if (node.kind !== "prop" || node.object.kind !== "this") return;
             const field = this.fields.get(node.name);
-            if (field && !isMap(field.type) && !vouchers.has(node.name)) vouchers.set(node.name, method.name);
+            if (field && !isMap(field.type)) offer(node.name, method.name, strong);
           },
         });
       };
       walkStatements(method.body, {
         onStmt: (stmt) => {
-          if (stmt.kind === "var") collect(stmt.init);
+          if (stmt.kind === "var") collect(stmt.init, false);
         },
         onExpr: (expr) => {
-          if (expr.kind === "call" && expr.callee.kind === "prop" && expr.callee.name === "requireAuth") collect(expr.callee.object);
+          if (expr.kind === "call" && expr.callee.kind === "prop" && expr.callee.name === "requireAuth") collect(expr.callee.object, true);
+          if (expr.kind === "call") for (const arg of expr.args) collect(arg, true);
           if (expr.kind === "binary" && ["==", "===", "!=", "!=="].includes(expr.op)) {
-            collect(expr.left);
-            collect(expr.right);
+            collect(expr.left, false);
+            collect(expr.right, false);
           }
         },
       });
@@ -2297,9 +2304,10 @@ class Validator {
             if (payout === undefined) return;
             for (const name of fieldsIn(stmt.value)) {
               const field = this.fields.get(name);
-              if (!field || isMap(field.type) || vouchers.has(name)) continue;
-              vouchers.set(name, payout);
-              changed = true;
+              if (!field || isMap(field.type)) continue;
+              const previous = vouchers.get(name);
+              offer(name, payout.method, payout.strong);
+              if (vouchers.get(name) !== previous) changed = true;
             }
           },
         });
@@ -2324,7 +2332,7 @@ class Validator {
       this.warn(
         "TSB101",
         method,
-        `'${method.name}' lets any caller overwrite 'this.${open}', and '${vouchers.get(open)}' pays the contract's own funds trusting it (authorize the stored address first, or put // @allow TSB101: reason above the method)`,
+        `'${method.name}' lets any caller overwrite 'this.${open}', and '${vouchers.get(open)?.method ?? ""}' pays the contract's own funds trusting it (authorize the stored address first, or put // @allow TSB101: reason above the method)`,
       );
     }
     for (const { method } of this.flows) {

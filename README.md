@@ -155,7 +155,7 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 | Vault | `examples/vault/vault.ts` | 3,240 B | `1f60f9bfcf8e6d4277e191ca13b5d48a23aa7e1a5270d62546bd0bf402d5dd70` | `CDWRK6AQTYYUGHE66ODJZL4WXJCSH6NXKE3NGSCUEVHFUWHRSMZS7EBK` |
 | Notes | `examples/notes/notes.ts` | 6,718 B | `5fe938eff01843182a83a6d1099b9e7083043c463b5be09cdcde90d72753087d` | `CCRLHUEU4NR4P5ZTH3LN7IPHBT66S63OTHZYKJQ5KJRIECB42L32VJPK` |
 | Board | `examples/board/board.ts` | 4,515 B | `13180ccf7ece79392014cabef6eaea471fc06caccc9a7b8ecbcfb358bb698448` | `CAZYXGLCYQ76FY5HZIK6IZPNA6M64IT2ENBZP5H56FBCWVDT2BLZU2LM` |
-| Staking | `examples/staking/staking.ts` | 4,592 B | `2640f84ac201162f2b44589a1b814fbe894db097eb70edfcae8f7663618039ba` | `CDGVIIIUCCLYA7TR4IFQ726RUUV7GFSBUBUP2LECK4YVA56QU6OYZ42D` |
+| Staking | `examples/staking/staking.ts` | 4,620 B | `2bbd3fb92334d869b6871d652a3b4499e85dc0787e17257ce311621afdfa1265` | `CCOJTZIDQO4K7UY4RNLD5PNUH2DPGWT4LG7RBNO4WL7RDLX3GGOM5QAT` |
 
 The on-chain wasm hash matches the local sha256 for every row
 (`stellar contract info hash --contract-id <id> --network testnet`).
@@ -350,7 +350,7 @@ Honest list of what a judge will not find in this repository:
   method that fails for another reason before `requireAuth()` with default arguments. Methods
   that can throw before `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no
   auth-rejection test (they have error tests instead). Business logic beyond these deterministic
-  paths is covered by the compiler suite (674 tests with golden Rust files) and the on-chain runs
+  paths is covered by the compiler suite (676 tests with golden Rust files) and the on-chain runs
   above.
 - **Differential fuzzing against a reference model.** `scripts/differential-fuzz.mjs` (CI) generates
   deterministic random contracts (`src/compiler/fuzz-gen.ts` and `src/compiler/fuzz-addr.ts`,
