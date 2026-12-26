@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 658 tests, no network needed
+npm test                         # tsc + node:test, 672 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -255,18 +255,26 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   numeric map (`isNumericMapField`), `b >= 0`, `b >= -x`; writing the balance back unchanged or
   increased is not a debit (`stateDebits` compares against the signer's entitlement).
   `remainderOf` (`rem:x=owner` / `remmap:x=map`) makes `r = b - x; if (r < 0) throw ...` prove the
-  same as `b >= x`. Whitelist entitlements come from `?? false` maps (`entwl:x=map`).
+  same as `b >= x`; `isCredit` rejects writing the balance plus anything (directly or through a
+  `credit:` fact on a local). Whitelist entitlements come from `?? false` maps (`entwl:x=map`).
+  A balance inside a struct (`Map<Address, Stake>`) is tracked per `i128`/`u128` field as
+  `stakes.amount` (`structBalances`, `amountFieldsOf`); `Map.has` on such a map does not vouch.
+  `unless:x=y` records the negated comparison in a boolean local (`bad = who != owner;
+  if (bad) throw`).
 - `dropMutatedLocals` drops `state:` from a local `Vec` once `push`/`set` stores a value that does
   not come from state. `dirty` tracks state fields overwritten with non-state values
   (`this.owner = to` makes the field no longer trusted).
 - `openWrites` + `checkOpenVouchers` add an advisory TSB101 on a method that lets any caller
   overwrite a state field another method trusts to pay out own funds (also when it is `@public`):
   `'g' lets any caller overwrite 'this.owner', and 'f' pays the contract's own funds trusting it`.
+  The voucher set follows copies (`this.owner = this.pend` adds `pend`), and when this message
+  fires it removes the generic auth-based TSB101 for the same method. `Map` fields are excluded.
 - `// @allow TSB103: reason` (or `TSB101`), alone on the line immediately above a method,
   suppresses that warning (`MethodDecl.allowedWarnings`, parsed in parse.ts). The reason is
   required; a misplaced marker (blank line or comment between, `/* */`, trailing on the same
-  line), an unknown code or an unused `@allow` is ignored and reported as TSB102
-  (`allowedWarningUsed`). Nothing can suppress TSB100. TSB101 (`authParamFinding`, with
+  line, between the decorator and the method, above the class), an unknown code or an unused
+  `@allow` is ignored and reported as TSB102 (`allowedWarningUsed`; `sourceComments` scans the
+  rest of the file). Nothing can suppress TSB100. TSB101 (`authParamFinding`, with
   `paramAliases`/`ownLocals`) stays advisory for scalar state writes. Both TSB100 and TSB103 block
   mainnet/MCP (`denyAuthWarnings`). `--deny-warnings` denies all warnings.
 - Chained `a ?? b ?? c` is legal when `b` is optional: the validator returns `Option<inner>` for

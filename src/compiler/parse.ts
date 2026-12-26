@@ -30,6 +30,18 @@ export interface ParseResult {
   diagnostics: Diagnostic[];
 }
 
+/** Every comment in the source (line and block), by offset. */
+function sourceComments(source: string): { pos: number; end: number }[] {
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, source);
+  const comments: { pos: number; end: number }[] = [];
+  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
+    if (token === ts.SyntaxKind.SingleLineCommentTrivia || token === ts.SyntaxKind.MultiLineCommentTrivia) {
+      comments.push({ pos: scanner.getTokenPos(), end: scanner.getTextPos() });
+    }
+  }
+  return comments;
+}
+
 export function parse(source: string, file: string): ParseResult {
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.ES2022, true);
   const syntaxErrors = typescriptSyntaxErrors(source, file, sourceFile);
@@ -855,6 +867,8 @@ export function parse(source: string, file: string): ParseResult {
 
     const fields: StateField[] = [];
     const methods: MethodDecl[] = [];
+    // Offsets of comments that already became a valid marker or got their TSB102 inside the loop.
+    const allowHandled = new Set<number>();
 
     for (const member of node.members) {
       const memberAt = pos(member);
@@ -996,6 +1010,7 @@ export function parse(source: string, file: string): ParseResult {
           const match = /^\/\/\s*@allow\s+(TSB\d{3})(?::\s*(.*))?$/.exec(raw);
           const code = match?.[1];
           const reason = match?.[2]?.trim() ?? "";
+          allowHandled.add(range.pos);
           if (code === "TSB101" || code === "TSB103") {
             if (ownLine && endLine0 === methodLine0 - 1 && reason !== "") {
               allowedWarnings.push(code);
@@ -1041,6 +1056,15 @@ export function parse(source: string, file: string): ParseResult {
       if (member.kind === ts.SyntaxKind.SemicolonClassElement) continue;
 
       err("TSB001", memberAt, "unsupported class member");
+    }
+
+    // Any other comment that mentions @allow (between a decorator and its method, above the
+    // class, or detached from a method) is ignored: report it instead of staying silent.
+    for (const comment of sourceComments(source)) {
+      if (allowHandled.has(comment.pos)) continue;
+      if (!/@allow\b/.test(source.slice(comment.pos, comment.end))) continue;
+      const { line, character } = sourceFile.getLineAndCharacterOfPosition(comment.pos);
+      warn("TSB102", { line: line + 1, col: character + 1 }, "@allow here is ignored: put // @allow TSB101: reason or // @allow TSB103: reason alone on the line immediately above the method (not between the decorator and the method, not above the class)");
     }
 
     return { kind: "contract", name: node.name.text, fields, methods, ...at };

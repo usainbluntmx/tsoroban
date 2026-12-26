@@ -312,7 +312,8 @@ describe("X5: per-method // @allow annotation", () => {
     to.requireAuth();
     tokenTransfer(this.tk, contractAddress(), to, x);
   }`);
-    assert.deepEqual(warningCodes(source), ["TSB103"]);
+    // The trailing comment is reported (TSB102) and ignored; only the second method warns.
+    assert.deepEqual(warningCodes(source), ["TSB102", "TSB103"]);
   });
 
   it("cannot allow TSB100", () => {

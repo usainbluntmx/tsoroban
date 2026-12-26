@@ -133,14 +133,14 @@ describe("Z4: remainder checks, boolean locals and whitelist loops stay clean", 
     });
   }
 
-  it("still warns for the inverted flag", () => {
+  it("accepts the inverted flag (bad = who != this.owner; if (bad) throw)", () => {
     const body = `drain(who: Address): void {
       who.requireAuth();
       const bad: bool = who != this.owner;
       if (bad) throw Error.Bad;
       tokenTransfer(this.tk, contractAddress(), who, 100n);
     }`;
-    assert.deepEqual(warningCodes(contractWith(body)), ["TSB103"]);
+    assert.deepEqual(warningCodes(contractWith(body)), []);
   });
 
   it("still warns for a flag that starts true", () => {

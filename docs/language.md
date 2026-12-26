@@ -365,11 +365,16 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
     another key, or after the transfer does not count, and writing the balance back unchanged or
     increased is not a debit; the value written is not compared with the balance read (a constant
     `this.bal.set(who, 1000000n)` still counts as a debit). Comparing with a remainder
-    (`r = b - x; if (r < 0n) throw ...`) is the same check. Vacuous comparisons do not count: `b >= 0n`, `b >= -x`, or `Map.has` on a
-    numeric `Map`); or the signer is in a state `Map` whitelist the path checks (`Map.has` or
-    `Map.get(...) ?? false` on a `Map<Address, bool>`, a comparison stored in a boolean local, or
-    a whitelist search loop). A `@public` method that lets any caller overwrite a field other
-    methods trust for a payout gets an advisory `TSB101` (`// @allow TSB101: reason` opts out). That
+    (`r = b - x; if (r < 0n) throw ...`) is the same check, and adding to the balance (`b + x`,
+    also through a local) is not a debit. Vacuous comparisons do not count: `b >= 0n`, `b >= -x`,
+    or `Map.has` on a numeric `Map`; the same rules apply to a balance stored in a struct field
+    of a `Map<Address, Struct>` (every `i128`/`u128` field is a balance, and `Map.has` on such a
+    map does not vouch)); or the signer is in a state `Map` whitelist the path checks (`Map.has`
+    or `Map.get(...) ?? false` on a `Map<Address, bool>`, a comparison stored in a boolean local
+    — including the negated form `const bad = who != this.owner; if (bad) throw ...` — or a
+    whitelist search loop). A `@public` method that lets any caller overwrite a field other
+    methods trust for a payout gets an advisory `TSB101` (`// @allow TSB101: reason` opts out);
+    this follows copies (`this.owner = this.pend` warns on whoever can write `this.pend`). That
     covers the normal vault/staking withdraw, an owner payout and a whitelisted claim. Everything
     else warns: signing a value that came from a parameter, a struct field, a `Vec` element or a
     `switch` binding; paying a parameter as the source; paying from a state field that holds
@@ -384,7 +389,8 @@ not renew it; for security expiry store a deadline and compare it with `now()`. 
     stored entitlement. `TSB100` cannot be allowed this way. A comment that mentions `@allow`
     without being a valid marker (missing reason, a blank line or another comment between it and
     the method, `/* ... */`, a code other than `TSB101`/`TSB103`) is ignored and gets **TSB102**,
-    and so does an `@allow` whose method no longer has that warning.
+    and so does an `@allow` whose method no longer has that warning, nor one between a decorator
+    and its method or above the class.
   - `--deny-warnings` on `build`/`deploy` makes all warnings fatal; mainnet deploys and the MCP
     tools deny `TSB100`/`TSB103` by default (`deploy --allow-warnings` overrides).
 - **`switch` is not a JavaScript switch**: cases do not fall through, `break` is rejected

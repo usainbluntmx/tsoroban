@@ -349,7 +349,7 @@ Honest list of what a judge will not find in this repository:
   method that fails for another reason before `requireAuth()` with default arguments. Methods
   that can throw before `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no
   auth-rejection test (they have error tests instead). Business logic beyond these deterministic
-  paths is covered by the compiler suite (658 tests with golden Rust files) and the on-chain runs
+  paths is covered by the compiler suite (672 tests with golden Rust files) and the on-chain runs
   above.
 - **Differential fuzzing against a reference model.** `scripts/differential-fuzz.mjs` (CI) generates
   deterministic random contracts (`src/compiler/fuzz-gen.ts` and `src/compiler/fuzz-addr.ts`,

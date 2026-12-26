@@ -146,6 +146,8 @@ interface FlowContext {
   isMapField: (field: string) => boolean;
   /** True when `this.<field>` is a Map whose values are numbers (balances, not a whitelist). */
   isNumericMapField: (field: string) => boolean;
+  /** Amount fields (i128/u128) of the struct stored in `this.<field>`: `Map<Address, Stake>` balances. */
+  amountFieldsOf: (field: string) => string[];
 }
 
 type ViolationReason = "before-auth" | "conditional";
@@ -482,6 +484,13 @@ function entitlementOf(expr: Expr, state: FlowState, ctx: FlowContext): Entitlem
     if (whitelistMap !== undefined) return { owner, map: whitelistMap, balance: false };
     return undefined;
   }
+  if (expr.kind === "prop" && !expr.enumOf && expr.object.kind === "ident") {
+    // `s.amount`, with `s = this.stakes.get(who) ?? { amount: 0n, ... }`.
+    const name = `${expr.object.rustName ?? expr.object.name}.${expr.name}`;
+    const owner = factValue(state, `ent:${name}=`);
+    const map = factValue(state, `entmap:${name}=`);
+    return owner === undefined || map === undefined ? undefined : { owner, map, balance: true };
+  }
   if (expr.kind !== "nullish" || expr.left.kind !== "call" || expr.left.callee.kind !== "prop") return undefined;
   const callee = expr.left.callee;
   if (callee.name !== "get" || callee.object.kind !== "prop" || callee.object.object.kind !== "this") return undefined;
@@ -492,6 +501,29 @@ function entitlementOf(expr: Expr, state: FlowState, ctx: FlowContext): Entitlem
   const owner = key ? factName(key, state) : undefined;
   if (owner === undefined) return undefined;
   return { owner, map: callee.object.name, balance: expr.right.kind === "number" };
+}
+
+/** `this.stakes.get(who) ?? { amount: 0n, ... }`: one balance per amount field, stored as `stakes.amount`. */
+function structBalances(value: Expr, state: FlowState, ctx: FlowContext): { field: string; owner: string; map: string }[] {
+  if (value.kind !== "nullish" || value.right.kind !== "object" || value.left.kind !== "call") return [];
+  const callee = value.left.callee;
+  if (callee.kind !== "prop" || callee.name !== "get" || callee.object.kind !== "prop" || callee.object.object.kind !== "this") return [];
+  const map = callee.object.name;
+  const key = value.left.args[0];
+  const owner = key ? factName(key, state) : undefined;
+  if (owner === undefined || !ctx.isMapField(map) || state.dirty.has(map)) return [];
+  const amounts = ctx.amountFieldsOf(map);
+  return value.right.props
+    .filter((item) => amounts.includes(item.name) && item.value.kind === "number" && Number(item.value.raw) === 0)
+    .map((item) => ({ field: item.name, owner, map: `${map}.${item.name}` }));
+}
+
+/** The stored balance itself, or that balance plus something, directly or through a local. */
+function isCredit(expr: Expr, map: string, owner: string | undefined, state: FlowState, ctx: FlowContext): boolean {
+  if (expr.kind === "ident" && state.facts.has(`credit:${expr.rustName ?? expr.name}=${map}=${owner}`)) return true;
+  const entitlement = entitlementOf(expr, state, ctx);
+  if (entitlement !== undefined && entitlement.map === map && entitlement.owner === owner) return true;
+  return expr.kind === "binary" && expr.op === "+" && (isCredit(expr.left, map, owner, state, ctx) || isCredit(expr.right, map, owner, state, ctx));
 }
 
 /** `balance - amount`, or a local holding it: what is left of a stored balance. */
@@ -544,8 +576,8 @@ function provenBy(test: Expr, outcome: boolean, state: FlowState, ctx: FlowConte
     if (entitlement === undefined && balance && zero) entitlement = remainderOf(balance, state, ctx);
     return entitlement === undefined ? none : new Set([entitlementFact(entitlement)]);
   }
-  if (outcome && test.kind === "ident") {
-    const prefix = `when:${test.rustName ?? test.name}=`;
+  if (test.kind === "ident") {
+    const prefix = `${outcome ? "when" : "unless"}:${test.rustName ?? test.name}=`;
     const proven = [...state.facts].filter((fact) => fact.startsWith(prefix)).map((fact) => `ok:${fact.slice(prefix.length)}`);
     if (proven.length > 0) return new Set(proven);
   }
@@ -555,7 +587,8 @@ function provenBy(test: Expr, outcome: boolean, state: FlowState, ctx: FlowConte
     if (test.kind === "call" && test.callee.kind === "prop" && test.callee.name === "has" && test.callee.object.kind === "prop" && test.callee.object.object.kind === "this" && !state.dirty.has(test.callee.object.name)) {
       const key = test.args[0] ? factName(test.args[0], state) : undefined;
       // An entry in a Map of balances only says the address has one: it still needs the check and the debit.
-      if (key !== undefined && !ctx.isNumericMapField(test.callee.object.name)) return new Set([`ok:${key}`]);
+      const field = test.callee.object.name;
+      if (key !== undefined && !ctx.isNumericMapField(field) && ctx.amountFieldsOf(field).length === 0) return new Set([`ok:${key}`]);
     }
   }
   return none;
@@ -604,6 +637,17 @@ function bindLocal(next: FlowState, name: string, value: Expr | undefined, befor
     next.facts.add(`ent:${name}=${entitlement.owner}`);
     next.facts.add(`${entitlement.balance ? "entmap" : "entwl"}:${name}=${entitlement.map}`);
   }
+  for (const item of structBalances(value, before, ctx)) {
+    if (mentions(item.owner)) continue;
+    next.facts.add(`ent:${name}.${item.field}=${item.owner}`);
+    next.facts.add(`entmap:${name}.${item.field}=${item.map}`);
+  }
+  if (value.kind === "binary" && value.op === "+") {
+    for (const part of [value.left, value.right]) {
+      const base = entitlementOf(part, before, ctx);
+      if (base !== undefined && !mentions(base.owner)) next.facts.add(`credit:${name}=${base.map}=${base.owner}`);
+    }
+  }
   const remainder = entitlement === undefined ? remainderOf(value, before, ctx) : undefined;
   if (remainder !== undefined && !mentions(remainder.owner)) {
     next.facts.add(`rem:${name}=${remainder.owner}`);
@@ -615,6 +659,12 @@ function bindLocal(next: FlowState, name: string, value: Expr | undefined, befor
     const proven = value.kind === "bool" ? before.facts : provenBy(value, true, before, ctx);
     for (const fact of proven) {
       if (fact.startsWith("ok:") && !mentions(fact.slice(3))) next.facts.add(`when:${name}=${fact.slice(3)}`);
+    }
+    // `bad = who != this.owner`: bad being false proves the comparison.
+    if (value.kind !== "bool") {
+      for (const fact of provenBy(value, false, before, ctx)) {
+        if (fact.startsWith("ok:") && !mentions(fact.slice(3))) next.facts.add(`unless:${name}=${fact.slice(3)}`);
+      }
     }
   }
   if (value.kind === "object") {
@@ -652,12 +702,14 @@ function stateDebits(expr: Expr, state: FlowState, ctx: FlowContext): string[] {
       const key = node.args[0];
       const name = key ? factName(key, state) : undefined;
       const value = node.args[1];
-      const sameBalance = (part: Expr): boolean => {
-        const entitlement = entitlementOf(part, state, ctx);
-        return entitlement !== undefined && entitlement.map === target.name && entitlement.owner === name;
-      };
       // Writing the balance back unchanged, or increased, is not a debit.
-      if (value && (sameBalance(value) || (value.kind === "binary" && value.op === "+" && (sameBalance(value.left) || sameBalance(value.right))))) return;
+      if (value && isCredit(value, target.name, name, state, ctx)) return;
+      if (value?.kind === "object" && name !== undefined) {
+        for (const item of value.props) {
+          const map = `${target.name}.${item.name}`;
+          if (!isCredit(item.value, map, name, state, ctx)) debits.push(`debit:${map}=${name}`);
+        }
+      }
       if (name !== undefined) debits.push(`debit:${target.name}=${name}`);
     },
   });
@@ -2171,7 +2223,7 @@ class Validator {
         this.warn(
           "TSB103",
           method,
-          `'${method.name}' sends the contract's own funds to an address chosen by the caller: it authorizes ${flow.payoutParam ? `parameter '${flow.payoutParam}'` : "an address"} without comparing it with state on every path (anyone can pass their own address; compare it with a stored owner/admin address, e.g. if (${flow.payoutParam ?? "who"} != this.owner) throw ..., check and debit a balance stored for it, or authorize the stored address directly)`,
+          `'${method.name}' sends the contract's own funds to an address chosen by the caller: it authorizes ${flow.payoutParam ? `parameter '${flow.payoutParam}'` : "an address"} without checking it against state on every path (for a withdrawal, check and debit the balance stored for it, e.g. const b = this.bal.get(${flow.payoutParam ?? "who"}) ?? 0n; if (b < x) throw ...; this.bal.set(${flow.payoutParam ?? "who"}, b - x); otherwise authorize a stored owner/admin address directly, or compare with it: if (${flow.payoutParam ?? "who"} != this.owner) throw ...)`,
         );
       } else if (finding && !finding.funds && method.isPublic !== true) {
         if (allows("TSB101")) this.noteAllowedWarning(method, "TSB101");
@@ -2222,6 +2274,37 @@ class Validator {
         },
       });
     }
+    // `this.owner = this.pending`: whoever can write `pending` ends up as the owner.
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const { method } of this.flows) {
+        const sources = new Map<string, Set<string>>();
+        const fieldsIn = (expr: Expr): Set<string> => {
+          const found = new Set<string>();
+          walkExpr(expr, {
+            onExpr: (node) => {
+              if (node.kind === "prop" && node.object.kind === "this") found.add(node.name);
+              if (node.kind === "ident") for (const name of sources.get(node.rustName ?? node.name) ?? []) found.add(name);
+            },
+          });
+          return found;
+        };
+        walkStatements(method.body, {
+          onStmt: (stmt) => {
+            if (stmt.kind === "var" && stmt.init) sources.set(stmt.rustName ?? stmt.name, fieldsIn(stmt.init));
+            if (stmt.kind !== "assign" || stmt.target.kind !== "state") return;
+            const payout = vouchers.get(stmt.target.name);
+            if (payout === undefined) return;
+            for (const name of fieldsIn(stmt.value)) {
+              const field = this.fields.get(name);
+              if (!field || isMap(field.type) || vouchers.has(name)) continue;
+              vouchers.set(name, payout);
+              changed = true;
+            }
+          },
+        });
+      }
+    }
     for (const { method, flow } of this.flows) {
       const ctx = this.flowContext(method);
       const open = [...flow.openWrites].find((name) => {
@@ -2233,6 +2316,11 @@ class Validator {
         this.noteAllowedWarning(method, "TSB101");
         continue;
       }
+      // The open-voucher message explains the risk better; drop the generic auth advisory for
+      // the same method so a `setOwner` without @public does not get two TSB101 warnings.
+      const generic = `'${method.name}' writes global state after authorizing parameter`;
+      const index = this.diagnostics.findIndex((d) => d.code === "TSB101" && d.message.startsWith(generic));
+      if (index >= 0) this.diagnostics.splice(index, 1);
       this.warn(
         "TSB101",
         method,
@@ -2329,6 +2417,11 @@ class Validator {
       isNumericMapField: (fieldName) => {
         const field = this.fields.get(fieldName);
         return field !== undefined && isMap(field.type) && ["u32", "i32", "u64", "i64", "u128", "i128"].includes(field.type.args[1]?.name ?? "");
+      },
+      amountFieldsOf: (fieldName) => {
+        const field = this.fields.get(fieldName);
+        const struct = field && isMap(field.type) ? this.structs.get(field.type.args[1]?.name ?? "") : undefined;
+        return (struct?.fields ?? []).filter((item) => item.type.name === "i128" || item.type.name === "u128").map((item) => item.name);
       },
     };
   }

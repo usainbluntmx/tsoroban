@@ -57,7 +57,10 @@ and what a reviewer still has to check. Read this before deploying, especially o
   address before the payout (`get(...) ?? 0` compared with the amount, then `Map.set(who, ...)`
   with the signer or an alias of it; the debit is tracked per path as a `debit:map=key` fact,
   so a debit inside one branch, on another key or after the transfer does not count), or when the
-  signer is in a state `Map` whitelist checked on the path (`has` or `get(...) ?? false`). Paths
+  signer is in a state `Map` whitelist checked on the path (`has` or `get(...) ?? false`).
+  A balance kept inside a struct (`Map<Address, Stake>` with an `i128`/`u128` amount field) is
+  tracked per amount field: the same check-and-debit rule applies, `Map.has` on that map does not
+  vouch, and writing the balance plus anything (directly or through a local) is not a debit. Paths
   are merged by intersection of the facts they proved, so a voucher that only holds on one branch
   does not count (`if (flag) { owner.requireAuth(); } else { who.requireAuth(); }` warns). Signers
   reached through parameters, struct fields, `Vec` elements, `switch` bindings or locals that
@@ -74,11 +77,15 @@ and what a reviewer still has to check. Read this before deploying, especially o
   the line immediately above it. Any new warning must be classified explicitly in `build.ts`
   (`denyAuthWarnings` vs `denyWarnings`).
 - **TSB101 also warns about open vouchers.** If a method lets any caller overwrite a state field
-  (or the `Map` whitelist field) that another method trusts to authorize a payout — for example
+  that another method trusts to authorize a payout — for example
   `@public setOwner(o) { o.requireAuth(); this.owner = o; }` next to a payout that calls
   `this.owner.requireAuth()` — the overwriting method gets an advisory `TSB101` even when it is
   `@public`: `'g' lets any caller overwrite 'this.owner', and 'f' pays the contract's own funds
-  trusting it`. It does not block mainnet; opt out with `// @allow TSB101: reason`.
+  trusting it`. The check follows copies: in a two-step owner transfer (`this.pend = o` then
+  `this.owner = this.pend`) it reports whoever can write `this.pend`, so a proposal that skips
+  `this.owner.requireAuth()` is flagged. It does not cover a `Map` whitelist field (an open
+  registry is indistinguishable from a public market) and does not block mainnet; opt out with
+  `// @allow TSB101: reason`.
 - **Limits of the payout analysis.** It does not compare the amount sent with the amount checked
   (`if (b < x)` then paying `y`), it does not count how many payouts run after a single debit (one
   debit inside a loop that pays once per iteration still passes), and it cannot tell an
@@ -165,7 +172,7 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (658 tests, no network) |
+| Subset + typing diagnostics | `npm test` (672 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
@@ -176,7 +183,7 @@ and what a reviewer still has to check. Read this before deploying, especially o
 | Literal state writes and Vec get ?? roundtrip on the host | `node scripts/literal-state-check.mjs` (CI) |
 | Static behavior expectations are conservative | `npm test` (`tests/review-round7.test.ts`, `tests/review-round10.test.ts`) and `node scripts/behavior-fixtures-check.mjs` (CI, 12 host-abort/growing-loop/V5 fixtures) |
 | `??` fallback only runs when the value is missing | `npm test` (`tests/review-round10.test.ts`) and the differential fuzzer (non-leaf `??` fallbacks) |
-| Own funds paid without a stored voucher (TSB103) block the gate | `npm test` (`tests/review-round10.test.ts`, `tests/review-round12.test.ts`: 19 drain variants must warn, 8 legitimate payouts must stay clean, the vault withdraw passes the mainnet gate; `tests/review-round13.test.ts`: balance vouchers need a same-path debit for the signer before the payout) |
+| Own funds paid without a stored voucher (TSB103) block the gate | `npm test` (`tests/review-round10.test.ts`, `tests/review-round12.test.ts`: 19 drain variants must warn, 8 legitimate payouts must stay clean, the vault withdraw passes the mainnet gate; `tests/review-round13.test.ts`: balance vouchers need a same-path debit for the signer before the payout; `tests/review-round15.test.ts`: struct-field balances, two-step owner transfers, credit via a local, the negated boolean flag and the TSB103 message order) |
 | A per-method `// @allow TSB103: reason` opts one method out | `npm test` (`tests/review-round12.test.ts`, `tests/review-round14.test.ts`: the reason is required and an invalid or unused `@allow` gets TSB102) |
 | Generated auth tests catch removed auth | `node scripts/auth-mutation-check.mjs` (CI: strips `require_auth()` on a throwing and a no-throw contract, test must fail) |
 | On-chain hash == local sha256 | `stellar contract info hash --contract-id <id> --network testnet` |
