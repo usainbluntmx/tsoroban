@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Generate the seven narration clips for docs/demo.mp4 with edge-tts (en-US-AndrewNeural).
+"""Generate the eight narration clips for docs/demo.mp4 with edge-tts (en-US-AndrewNeural).
 
 Usage:
   python3 scripts/make-demo-voices.py --out /path/to/voices [--voice ...] [--rate=-8%]
 
 Requires: edge-tts (pip install edge-tts, or set EDGE_TTS=/path/to/edge-tts), ffmpeg, ffprobe.
-Writes vo1.ogg .. vo7.ogg: 48 kHz mono Ogg/Vorbis, trailing silence trimmed, peak-limited.
+Writes vo1.ogg .. vo8.ogg: 48 kHz mono Ogg/Vorbis, trailing silence trimmed, peak-limited.
 The texts match the narration in docs/DEMO_SCRIPT.md; the -8% rate is the pace used in the
 published video (the previous cut was +5% and felt rushed).
 """
@@ -33,6 +33,9 @@ CLIPS = [
     "generated line back to its TypeScript origin, so a Rust reviewer can audit the output line by "
     "line. Cross-contract clients, payload enums, vectors and typed results all map to plain soroban "
     "SDK code.",
+    "Try it in the browser. The compiler runs in the page: edit the contract and the Rust on the "
+    "right regenerates; an unsupported type reports TSB001 on its line; hover a mapped Rust line and "
+    "its TypeScript source lights up. The same compiler as the CLI, no install.",
     "tsoroban test writes host unit tests next to the generated contract, behind cfg test so the "
     "wasm is untouched, and runs cargo test on them. One hundred fifty-seven tests pass across the "
     "nine examples.",
@@ -52,7 +55,7 @@ def run(cmd: list[str]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", required=True, help="directory for vo1.ogg .. vo7.ogg")
+    parser.add_argument("--out", required=True, help="directory for vo1.ogg .. vo8.ogg")
     parser.add_argument("--voice", default="en-US-AndrewNeural")
     parser.add_argument("--rate", default="-8%", help="edge-tts rate, e.g. -8%% or +5%%")
     args = parser.parse_args()

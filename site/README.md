@@ -89,7 +89,7 @@ The image copies only `index.html` and `assets/`, so `og.html`, the build script
 styles and fonts (there is no inline script or style in `index.html`), no-cache for the page and
 for `/assets/` so a deploy is picked up at once, 30-day cache only for `/assets/fonts/` (stable
 names, never edited), gzip for text assets, and the usual `nosniff` / `frame-ancestors` /
-`referrer` headers. Assets referenced from `index.html` and `app.js` carry `?v=4` (or later; `site.css` is at `?v=5`): bump that number
+`referrer` headers. Assets referenced from `index.html` and `app.js` carry a `?v=N` cache-buster (`site.css` is at `?v=5`, `demo.mp4` at `?v=6`): bump that number
 when `site.css`, `app.js`, `data.js`, `fonts.css` or `compiler.js` change, so browsers holding the
 old 30-day copy fetch the new one.
 

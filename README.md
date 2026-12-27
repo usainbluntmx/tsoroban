@@ -1,7 +1,7 @@
 # tsoroban
 
 **[Try it in your browser](https://tsoroban.zerotwolabs.xyz/)** ·
-[Watch the 1:55 demo](https://github.com/usainbluntmx/tsoroban/blob/main/docs/demo.mp4) ·
+[Watch the 2:13 demo](https://github.com/usainbluntmx/tsoroban/blob/main/docs/demo.mp4) ·
 [npm](https://www.npmjs.com/package/@zero-two-labs/tsoroban)
 
 Write Soroban smart contracts in **TypeScript**, deploy **auditable Rust**.
@@ -86,7 +86,7 @@ Other ways to run it:
 
 ```bash
 npm run demo                  # releases the open escrow below with the local `dev` identity
-# docs/demo.mp4               -> 1:55 narrated walkthrough (rendered by scripts/render-demo-video.py)
+# docs/demo.mp4               -> 2:13 narrated walkthrough (rendered by scripts/render-demo-video.py)
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
 bash scripts/verify-examples.sh   # compiles the nine examples and checks the wasm artifacts
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
@@ -409,11 +409,13 @@ Honest list of what a judge will not find in this repository:
   plain TypeScript, so Prettier formats it; `tsoroban fmt` formats the generated Rust with rustfmt.
   Ergonomic CLI helpers: `tsoroban init` (basic and token templates), `tsoroban doctor`,
   `tsoroban explain`.
-- **The demo video is rendered, not a screen recording.** `docs/demo.mp4` (1:55, 1280x720,
-  narrated, 2.8 MB) is generated from the repository's real commands, hashes, contract ids and test
-  counts by `scripts/render-demo-video.py` (`docs/DEMO_SCRIPT.md` has the narration and the
-  regeneration steps); a live screen recording is optional and not done. The GIF
-  (`docs/demo.gif`) and transcript (`docs/demo-transcript.txt`) are real captured runs.
+- **The demo video is generated, with one live browser section.** `docs/demo.mp4` (2:13, 1280x720,
+  narrated, 4.0 MB) is rendered from the repository's real commands, hashes, contract ids and test
+  counts by `scripts/render-demo-video.py`; section 5 is `docs/demo-site.mp4`, a live capture of
+  the browser compiler recorded by `scripts/record-demo-site.py` (edit → Rust regenerates, TSB001
+  on its line, hover the line map). `docs/DEMO_SCRIPT.md` has the narration and the regeneration
+  steps. The GIF (`docs/demo.gif`) and transcript (`docs/demo-transcript.txt`) are real captured
+  runs.
 
 ## Layout
 
@@ -457,7 +459,9 @@ docs/
   language.md       the accepted TypeScript subset, the Rust mapping, diagnostics
   security.md       trust boundaries, storage/auth/TTL rules, toolchain pins, residual risk
   performance.md    measured optimizations: startup, incremental builds, package size, CI
-  DEMO_SCRIPT.md    the 3-minute video script
+  demo.mp4          2:13 narrated walkthrough (scripts/render-demo-video.py)
+  demo-site.mp4     raw browser recording played as section 5 (scripts/record-demo-site.py)
+  DEMO_SCRIPT.md    the video script, narration and regeneration steps
   demo.gif          rendered demo run (scripts/render-demo-gif.py)
   demo-transcript.txt
 scripts/
@@ -467,6 +471,9 @@ scripts/
   deploy-examples.sh   deploys the examples to testnet and smoke tests them
   rust-tests.sh        runs the generated Rust host tests for every example
   render-demo-gif.py   renders docs/demo.gif from the transcript
+  render-demo-video.py renders docs/demo.mp4 from SECTIONS plus the narration clips
+  make-demo-voices.py  generates the eight narration clips (edge-tts, en-US-AndrewNeural, -8%)
+  record-demo-site.py  records docs/demo-site.mp4 (headless Chromium, CDP screencast)
 tests/
   *.test.ts         node:test suites, compiled alongside src
   expected/*.rs     golden Rust output for the nine examples

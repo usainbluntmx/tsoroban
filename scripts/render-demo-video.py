@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render docs/demo.mp4: a narrated 2-minute tour of tsoroban.
+"""Render docs/demo.mp4: a narrated tour of tsoroban with the live site in motion.
 
 Each section is a 1280x720 terminal/code card whose lines type themselves in, timed to a voice
 clip (edge TTS, generated separately). Frames are drawn with PIL and assembled with ffmpeg.
@@ -8,7 +8,8 @@ Usage:
   python3 scripts/render-demo-video.py --voices ~/.hermes/cache/scratch/demo-video \
       --out docs/demo.mp4
 
-Requires: PIL, ffmpeg, ffprobe, DejaVu fonts. The voice clips are vo1.ogg .. vo7.ogg.
+Requires: PIL, ffmpeg, ffprobe, DejaVu fonts. The voice clips are vo1.ogg .. vo8.ogg.
+The "in the browser" section plays docs/demo-site.mp4, recorded by scripts/record-demo-site.py.
 """
 from __future__ import annotations
 
@@ -121,8 +122,13 @@ SECTIONS = [
         ],
     },
     {
-        "title": "generated Rust tests",
+        "title": "the compiler in your browser",
         "voice": "vo5.ogg",
+        "clip": True,
+    },
+    {
+        "title": "generated Rust tests",
+        "voice": "vo6.ogg",
         "lines": [
             ("cmd", "tsoroban test examples/notes/notes.ts"),
             ("ok", "rust tests: 38 passed, 0 failed"),
@@ -137,7 +143,7 @@ SECTIONS = [
     },
     {
         "title": "Stellar testnet deployments",
-        "voice": "vo6.ogg",
+        "voice": "vo7.ogg",
         "lines": [
             ("out", "counter   CD7OUES5TKGJLKR2FFZ7XRJH4NZOLSDJFP2LIJ5GSAHKB7HZCATUMT4E    974 B"),
             ("out", "token     CB6T7R5HPAFFLCHLOP7NRNVZUCAB5JMI4AQHI5YH4O25N7LX3QGBQJUK  3,254 B"),
@@ -163,7 +169,7 @@ SECTIONS = [
     },
     {
         "title": "demo · agents · thanks",
-        "voice": "vo7.ogg",
+        "voice": "vo8.ogg",
         "lines": [
             ("cmd", "bash scripts/demo-fresh.sh"),
             ("ok", "own keys · deploy token + escrow · fund · release via typed TS bindings (~40 s)"),
@@ -280,8 +286,35 @@ def section_video(
     section: dict,
     voice_path: Path,
     workdir: Path,
+    site_clip: Path | None = None,
 ) -> Path:
-    audio = duration_of(voice_path) + 0.7
+    voice_seconds = duration_of(voice_path)
+    if section.get("clip"):
+        if site_clip is None or not site_clip.exists():
+            raise SystemExit(f"missing site clip for section {index + 1}: {site_clip}")
+        clip_seconds = duration_of(site_clip)
+        total = max(voice_seconds + 0.7, clip_seconds)
+        out = workdir / f"section-{index:02d}.mp4"
+        pad = max(0.0, total - clip_seconds)
+        run(
+            [
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-i", str(site_clip),
+                "-i", str(voice_path),
+                "-filter_complex",
+                f"[0:v]fps=30,scale={WIDTH}:{HEIGHT},format=yuv420p,"
+                f"tpad=stop_mode=clone:stop_duration={pad:.3f},"
+                f"trim=duration={total:.3f},setpts=PTS-STARTPTS[v];"
+                f"[1:a]aresample=48000,apad,atrim=0:{total:.3f},asetpts=N/SR/TB[a]",
+                "-map", "[v]", "-map", "[a]",
+                "-t", f"{total:.3f}",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "22",
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+                str(out),
+            ]
+        )
+        return out
+    audio = voice_seconds + 0.7
     font_bar = ImageFont.truetype(FONT_SANS_BOLD, 17)
     fonts = {
         "bar": font_bar,
@@ -352,9 +385,11 @@ def main() -> int:
     parser.add_argument("--voices", required=True, help="directory with vo1.ogg .. vo7.ogg")
     parser.add_argument("--out", required=True, help="output .mp4 path")
     parser.add_argument("--preview", type=int, default=-1, help="only render section N and exit")
+    parser.add_argument("--site-clip", default="docs/demo-site.mp4", help="recorded site clip for the browser section")
     args = parser.parse_args()
 
     voices = Path(args.voices).expanduser()
+    site_clip = Path(args.site_clip)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
 
@@ -362,7 +397,7 @@ def main() -> int:
         workdir = Path(tmp)
         if args.preview >= 0:
             section = SECTIONS[args.preview]
-            video = section_video(args.preview, section, voices / section["voice"], workdir)
+            video = section_video(args.preview, section, voices / section["voice"], workdir, site_clip)
             shutil.copy(video, out)
             print(f"preview section {args.preview} -> {out}")
             return 0
@@ -372,7 +407,7 @@ def main() -> int:
             if not voice_path.exists():
                 print(f"missing voice clip: {voice_path}")
                 return 1
-            part = section_video(index, section, voice_path, workdir)
+            part = section_video(index, section, voice_path, workdir, site_clip)
             parts.append(part)
             print(f"section {index + 1}/{len(SECTIONS)} ({section['title']}) rendered")
         list_file = workdir / "sections.txt"
