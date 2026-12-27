@@ -228,6 +228,8 @@
   ts.addEventListener("scroll", syncScroll);
 
   ts.addEventListener("input", () => {
+    clearHot();
+    clearHit();
     renderTS(ts.value);
     setState("busy", "compiling…");
     clearTimeout(compileTimer);
@@ -252,7 +254,7 @@
       }
       const ms = Math.max(1, Math.round(performance.now() - started));
       const failed = errors.length > 0;
-      compileInfo.textContent = failed ? "not compiled, Rust is from the last valid version" : `compiled in ${ms} ms`;
+      compileInfo.textContent = failed ? "not compiled" : `compiled in ${ms} ms`;
       showEditorDiags([...errors, ...warnings]);
       setStale(failed);
       if (errors.length > 0) {

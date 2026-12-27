@@ -18,7 +18,7 @@ python3 -m http.server 8766 --bind 127.0.0.1
    click a mapped Rust line to highlight and jump to its TypeScript line); live recompile on edit;
    `Copy Rust`. Errors and warnings show in a panel under the editor (`#ide-diags`) with code, line
    and message; when the source does not compile the Rust is dimmed (`.stale`), copy is disabled and
-   the footer says the Rust is from the last valid version. The first paint uses `assets/data.js`
+   the footer says `not compiled`. The first paint uses `assets/data.js`
    (precompiled), the compiler loads on idle or on first interaction.
 2. **Security** (`#security`): *"It catches contracts that can be drained."* Three real cases — open
    setter (`TSB101`), withdraw without debit (`TSB103`), credit written back (`TSB103`) — compiled
@@ -42,6 +42,7 @@ assets/compiler.js    GENERATED: the real compiler bundled for the browser (3.5 
 assets/fonts.css      @font-face for the three self-hosted variable fonts (latin)
 assets/fonts/*.woff2  Bricolage Grotesque, Instrument Sans, JetBrains Mono (139 KB total)
 assets/og.png         rendered share card (1200x630)
+assets/demo.mp4       copy of docs/demo.mp4, played by the hero link
 assets/favicon.svg    the "T." mark on ink (declared as image/svg+xml)
 build-data.mjs        node site/build-data.mjs    -> assets/data.js (needs `npm run build` in the repo)
 build-compiler.mjs    node site/build-compiler.mjs -> assets/compiler.js (esbuild via npx)
@@ -100,6 +101,7 @@ old 30-day copy fetch the new one.
 npm run build                      # in the repo root: refreshes dist/ (compiler bundle source)
 node site/build-data.mjs           # examples + testnet rows -> assets/data.js
 node site/build-compiler.mjs       # dist/ compiler -> assets/compiler.js (npx esbuild)
+cp docs/demo.mp4 site/assets/demo.mp4   # after re-rendering the demo: the site serves its own copy
 ```
 
 `og.html` is rendered at 1200x630 with headless Chromium (`--window-size=1200,630 --screenshot`)

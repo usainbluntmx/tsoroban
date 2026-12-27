@@ -356,7 +356,7 @@ h2 {
   .editor, .rust { height: 324px; }
   .tab, .case, .btn-copy { min-height: 44px; }
   .ide-foot-hint { display: none; }
-  .ide-foot { gap: 12px; }
+  .ide-foot { flex-wrap: wrap; gap: 8px 12px; }
   .facts { font-size: 12.5px; }
   .case-code { font-size: 12px; }
   .rust .rl { padding-left: 36px; }
