@@ -1,6 +1,6 @@
 {
   "name": "@zero-two-labs/tsoroban",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Write Soroban smart contracts in TypeScript. Compiles a typed TypeScript subset to auditable Rust for Stellar.",
   "license": "MIT",
   "type": "module",
@@ -53,7 +53,7 @@
     "type": "git",
     "url": "https://github.com/usainbluntmx/tsoroban.git"
   },
-  "homepage": "https://github.com/usainbluntmx/tsoroban#readme",
+  "homepage": "https://tsoroban.zerotwolabs.xyz/",
   "bugs": {
     "url": "https://github.com/usainbluntmx/tsoroban/issues"
   }

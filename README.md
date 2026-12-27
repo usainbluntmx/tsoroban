@@ -32,11 +32,11 @@ same storage semantics, same bindings.
   source and can be reviewed line by line; a source map links every generated line back to its
   TypeScript origin. Parentheses are minimal, receivers and arguments are borrowed, only non-`Copy`
   values are cloned, and all nine examples compile with `cargo rustc -- -D warnings`.
-- **Documented security model.** [`docs/security.md`](docs/security.md) covers what the compiler
+- **Documented security model.** [`docs/security.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/security.md) covers what the compiler
   does and does not change, storage/auth/TTL rules, the toolchain pins, keys and residual risk.
 - **Fast feedback.** `build` and `deploy` skip `stellar contract build` when the generated Rust
   and the wasm are unchanged (`--force` rebuilds); commands that do not need the compiler start in
-  ~0.1 s; the npm package ships only `dist/src`. [`docs/performance.md`](docs/performance.md) has
+  ~0.1 s; the npm package ships only `dist/src`. [`docs/performance.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/performance.md) has
   the measurements and what was deliberately skipped.
 
 ## How to run
@@ -144,9 +144,9 @@ that no stored owner, guard, debited balance or whitelist vouched for on every p
 (`deploy --allow-warnings` overrides, or opt a single method out with `// @allow TSB103: reason`
 on the line above it); the advisory `TSB101` never blocks them.
 
-See [docs/language.md](docs/language.md) for the accepted TypeScript subset, the Rust mapping and
-the `TSB###` diagnostics, [`docs/security.md`](docs/security.md) for the trust model and
-[`docs/performance.md`](docs/performance.md) for the measured optimizations. `AGENTS.md` has the
+See [docs/language.md](https://github.com/usainbluntmx/tsoroban/blob/main/docs/language.md) for the accepted TypeScript subset, the Rust mapping and
+the `TSB###` diagnostics, [`docs/security.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/security.md) for the trust model and
+[`docs/performance.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/performance.md) for the measured optimizations. `AGENTS.md` has the
 short version for AI agents.
 
 ## Verified testnet deployments
@@ -244,7 +244,7 @@ return `Error(Contract, #1)`.
 
 ## Demo
 
-![tsoroban demo](docs/demo.gif)
+![tsoroban demo](https://raw.githubusercontent.com/usainbluntmx/tsoroban/main/docs/demo.gif)
 
 The demo uses typed clients generated from the deployed contract specs
 (`npx @stellar/stellar-sdk generate`), reads the token balances of the escrow, the buyer and the
@@ -265,12 +265,12 @@ balances after:
   seller   1250000 -> 1500000
 ```
 
-The GIF and [`docs/demo-transcript.txt`](docs/demo-transcript.txt) come from a real run against an
+The GIF and [`docs/demo-transcript.txt`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/demo-transcript.txt) come from a real run against an
 earlier token and escrow instance (token `CDZYJBQ7…LN2`, escrow `CBFO6CNN…TNZ5`, released by that
 run); the deployments listed above are the current ones, and the escrow left open for inspection is
 fresh. `npm run demo` releases that open escrow; use `--read-only` to look without sending. See
-[`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) for the 3-minute video script (the demo video is
-optional for the hackathon) and [`demo/README.md`](demo/README.md) for the demo details.
+[`docs/DEMO_SCRIPT.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/DEMO_SCRIPT.md) for the 3-minute video script (the demo video is
+optional for the hackathon) and [`demo/README.md`](https://github.com/usainbluntmx/tsoroban/blob/main/demo/README.md) for the demo details.
 
 ## Agent tooling (MCP server and skill)
 
@@ -313,8 +313,8 @@ client; the other tools are unit tested with injected runners); during developme
 deployed the counter and ran `increment` / `value` on testnet. The CLI adds `init` (basic and token
 templates), `doctor`, `explain` and `fmt` (the emitted Rust formatted with `rustfmt`).
 
-[`skills/tsoroban/SKILL.md`](skills/tsoroban/SKILL.md) is an agent skill (Claude Code, Codex,
-Cursor, Hermes) with the workflow and the language cheat sheet, and [`llms.txt`](llms.txt) indexes
+[`skills/tsoroban/SKILL.md`](https://github.com/usainbluntmx/tsoroban/blob/main/skills/tsoroban/SKILL.md) is an agent skill (Claude Code, Codex,
+Cursor, Hermes) with the workflow and the language cheat sheet, and [`llms.txt`](https://github.com/usainbluntmx/tsoroban/blob/main/llms.txt) indexes
 the repository for agents.
 
 ## What is not done yet
