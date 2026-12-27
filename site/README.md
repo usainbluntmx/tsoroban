@@ -39,7 +39,8 @@ python3 -m http.server 8766 --bind 127.0.0.1
    generated snippet (`// L50` markers come from `emitRust`).
 4. **Testnet** (`#testnet`): the nine verified deployments parsed from the README table (id, wasm
    size, sha256), each id linking to stellar.expert.
-5. **Install** (`#install`): clone + build + `npm link`; notes that the package is not on npm yet.
+5. **Install** (`#install`): `npm install -g tsoroban`, then `init`, `check`, `test`; links to the npm
+   page and the language reference; notes `npx tsoroban` for no install.
 6. Footer: version, license, repository.
 
 ## Files
@@ -181,7 +182,6 @@ into `assets/og.png`.
 
 ## Not done yet
 
-- `npx tsoroban` cannot be advertised: the package is not published. The CTA is the repository.
 - The compiler bundle is 3.5 MB (1.06 MB gzip). A trimmed build (only `check`/`emit`) would shrink
   it, or the live editor could stay disabled on slow connections.
 - On iOS, focusing the 12.5 px editor textarea may zoom the page; a 16 px mobile editor size or a

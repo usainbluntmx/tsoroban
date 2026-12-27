@@ -41,17 +41,26 @@ same storage semantics, same bindings.
 
 ## How to run
 
+```bash
+npm install -g tsoroban      # or use `npx tsoroban` without installing
+
+tsoroban init my-token --template token
+tsoroban check my-token/my-token.ts
+tsoroban test my-token/my-token.ts    # generates the Rust tests and runs cargo test
+```
+
 Requirements: Node.js >= 22.12, Rust (stable) with the `wasm32v1-none` target, and the
 [Stellar CLI](https://github.com/stellar/stellar-cli). `rustfmt` is optional (only `tsoroban fmt`).
-`tsoroban doctor` checks all of it.
+`tsoroban doctor` checks all of it. `check`, `explain`, `fmt`, `mcp` and `lsp` need Node only;
+`build`, `test` and `deploy` also need the Rust toolchain and the Stellar CLI.
 
 ```bash
-# one-time setup
+# toolchain setup
 rustup default stable
 rustup target add wasm32v1-none
 # install the Stellar CLI (30.x): https://github.com/stellar/stellar-cli/releases
 
-# clone and test (no network needed)
+# from a clone (contributing, running the suite)
 git clone https://github.com/usainbluntmx/tsoroban.git
 cd tsoroban
 npm ci
@@ -277,8 +286,8 @@ server):
 }
 ```
 
-Install it with `npm install -g .` from a clone (or `npm link`); without a global install use
-`{"command": "node", "args": ["/abs/path/to/tsoroban/dist/src/cli.js", "mcp"]}`.
+The server ships in the npm package: after `npm install -g tsoroban` the config above works as is.
+Without a global install use `{"command": "npx", "args": ["-y", "tsoroban", "mcp"]}`.
 
 Editors can use the stdio LSP server instead: point the client's language-server command at
 `tsoroban-lsp` (or `node /abs/path/to/tsoroban/dist/src/cli.js lsp`) for `.ts` contract files and
@@ -391,8 +400,6 @@ Honest list of what a judge will not find in this repository:
   plain TypeScript, so Prettier formats it; `tsoroban fmt` formats the generated Rust with rustfmt.
   Ergonomic CLI helpers: `tsoroban init` (basic and token templates), `tsoroban doctor`,
   `tsoroban explain`.
-- **Not published to npm yet.** The package is installable from the repository (`npm install -g .`,
-  `npm pack`), not from the npm registry; the MCP config therefore points at the local install.
 - **The demo video is rendered, not a screen recording.** `docs/demo.mp4` (1:41, 1280x720,
   narrated, 2.4 MB) is generated from the repository's real commands, hashes, contract ids and test
   counts by `scripts/render-demo-video.py` (`docs/DEMO_SCRIPT.md` has the narration and the

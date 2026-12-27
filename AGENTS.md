@@ -366,4 +366,4 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 
 See "What is not done yet" in the README. In short: no floating point, no generics beyond
 `Map`/`Vec`/`Result`, struct fields are read-only, no `?` on `Result` (use `unwrapCall` or
-`switch`), LSP is diagnostics-only, not on npm yet, no mainnet deployment. Testnet only.
+`switch`), LSP is diagnostics-only, no mainnet deployment. Testnet only.
