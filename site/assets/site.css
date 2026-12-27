@@ -359,13 +359,17 @@ h2 {
   .nav { gap: 14px; font-size: 13.5px; }
   .nav a[href^="#"] { display: none; }
   .nav a { padding: 12px 2px; }
-  .hero { padding: 36px 20px 56px; }
+  .hero { padding: 24px 20px 48px; }
   .drain { padding: 40px 20px 72px; }
   .foot-in { padding: 22px 20px 36px; }
   .panes { grid-template-columns: minmax(0, 1fr); }
   .pane-ts { border-right: 0; border-bottom: 1px solid var(--border-soft); }
-  .hero-copy { gap: 20px; }
-  .stage { margin-top: 32px; }
+  .hero-copy { gap: 16px; }
+  .hero h1 { font-size: clamp(2.05rem, 8.4vw, 2.6rem); }
+  .hero .lede { font-size: 1rem; line-height: 1.5; }
+  .hero .actions { margin-top: 20px; }
+  .hero .facts { margin-top: 18px; }
+  .stage { margin-top: 22px; }
   .ide.compact .editor, .ide.compact .rust { max-height: 300px; }
   .tab, .case, .btn-copy { min-height: 44px; }
   .ide-bar { position: static; flex-wrap: wrap; row-gap: 4px; }
@@ -382,6 +386,11 @@ h2 {
   .btn-tour { margin-right: 0; }
   .facts { font-size: 12.5px; }
   .case-code { font-size: 12px; }
+}
+
+@media (max-width: 480px) {
+  .hero .actions { width: 100%; flex-wrap: nowrap; gap: 10px; }
+  .hero .btn { flex: 1 1 0; min-width: 0; min-height: 48px; padding: 0 14px; font-size: 15.5px; white-space: nowrap; }
 }
 
 /* ── shared section headers ──────────────────────────────────────────── */
