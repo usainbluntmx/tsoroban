@@ -1,0 +1,113 @@
+# tsoroban site
+
+The landing page for tsoroban. Static files only: no framework, no backend, no build step for the
+markup. The compiler itself is bundled for the browser and loads lazily.
+
+## Run it locally
+
+```bash
+cd site
+python3 -m http.server 8766 --bind 127.0.0.1
+# open http://127.0.0.1:8766/index.html
+```
+
+## Sections
+
+1. **Hero / compiler sandbox** (`#top`): tabs `token.ts`, `escrow.ts`, `staking.ts`; editable
+   TypeScript with syntax highlight and line numbers; generated Rust with its line map (hover or
+   click a mapped Rust line to highlight and jump to its TypeScript line); live recompile on edit;
+   `Copy Rust`. The first paint uses `assets/data.js` (precompiled), the compiler loads on idle or
+   on first interaction.
+2. **Security** (`#security`): three real cases — open setter (`TSB101`), withdraw without debit
+   (`TSB103`), credit written back (`TSB103`) — compiled live by the same `checkSource` the CLI uses.
+3. **Three ways in** (`#build`): TypeScript, Rust and agents; real command output and a real
+   generated snippet (`// L50` markers come from `emitRust`).
+4. **Testnet** (`#testnet`): the nine verified deployments parsed from the README table (id, wasm
+   size, sha256), each id linking to stellar.expert.
+5. **Install** (`#install`): clone + build + `npm link`; notes that the package is not on npm yet.
+6. Footer: version, license, repository.
+
+## Files
+
+```
+index.html            the page
+og.html               source of the 1200x630 share card
+assets/site.css       tokens, layout, syntax colors, responsive rules
+assets/app.js         sandbox, line map, live compile, security cases, ledger table
+assets/data.js        GENERATED: examples (TS, Rust, line map) + testnet rows from README
+assets/compiler.js    GENERATED: the real compiler bundled for the browser (3.5 MB, 1.06 MB gzip)
+assets/fonts.css      @font-face for the three self-hosted variable fonts (latin)
+assets/fonts/*.woff2  Bricolage Grotesque, Instrument Sans, JetBrains Mono (139 KB total)
+assets/og.png         rendered share card (1200x630)
+build-data.mjs        node site/build-data.mjs    -> assets/data.js (needs `npm run build` in the repo)
+build-compiler.mjs    node site/build-compiler.mjs -> assets/compiler.js (esbuild via npx)
+shims/                node:fs / node:path / node:crypto stubs for the browser bundle
+Dockerfile            nginx image for Dokploy
+nginx.conf            static server config: gzip, cache, security headers, CSP, /healthz
+docker/40-site-url.sh entrypoint hook: makes og:image / canonical absolute from SITE_URL
+PLAN.md               the design direction (type, palette, composition)
+```
+
+## Deploy with Dokploy
+
+Dokploy builds a Dockerfile per application and puts Traefik (with Let's Encrypt) in front.
+
+1. **Create → Application** for this repository.
+2. Provider: **Dockerfile**.
+   - Build path: `site`
+   - Dockerfile path: `site/Dockerfile`
+   - Port: `80`
+3. **Environment**: `SITE_URL=https://your-domain.tld` (no trailing slash). The entrypoint rewrites
+   `og:image`, `og:url` and the canonical link to absolute URLs. Without it those stay relative.
+4. **Domains**: add the domain, pick the certificate provider (Let's Encrypt), container port `80`.
+5. **Health check**: HTTP `/healthz` → 200 `ok`.
+6. Deploy. The first build uploads the image (~4 MB of static files; `compiler.js` is 3.5 MB, gzip
+   on the wire ~1 MB).
+
+The image copies only `index.html` and `assets/`, so `og.html`, the build scripts, `PLAN.md` and
+`README.md` never reach the server. `nginx.conf` sets a CSP that allows only same-origin scripts,
+styles and fonts (there is no inline script or style in `index.html`), 30-day cache for `/assets/`,
+no-cache for the page, gzip for text assets, and the usual `nosniff` / `frame-ancestors` /
+`referrer` headers.
+
+## How it works
+
+- `assets/compiler.js` is the repository's own `checkSource` + `emitRust` (from `dist/`) bundled
+  with esbuild as `window.TsorobanCompiler`. Compiling `examples/token` in the browser produced the
+  same sha256 as Node in the test session (82 ms).
+- `emitRust().lineMap` (`{ rustLine: tsLine }`) drives the hover/click mapping. TS line height is
+  fixed at 20 px so the highlight band lands exactly on the line.
+- The ledger table reads `DATA.contracts`, which `build-data.mjs` parses from the README table and
+  fails loudly if the row count is not nine.
+- The security cases are plain strings in `app.js`, compiled on demand; the diagnostic text is not
+  copied, it is produced by the compiler at runtime.
+
+## Regenerating
+
+```bash
+npm run build                      # in the repo root: refreshes dist/ (compiler bundle source)
+node site/build-data.mjs           # examples + testnet rows -> assets/data.js
+node site/build-compiler.mjs       # dist/ compiler -> assets/compiler.js (npx esbuild)
+```
+
+`og.html` is rendered at 1200x630 with headless Chromium (`--window-size=1200,630 --screenshot`)
+into `assets/og.png`.
+
+## Verified
+
+- 1440, 1024, 820, 768, 390 and 320 px: no horizontal overflow (`scrollWidth <= innerWidth`).
+- Real Tab navigation keeps a visible focus ring; `prefers-reduced-motion` disables transitions.
+- Contrast AA for text and code tokens (faint is 4.85:1 on panels; aqua 9.6:1; oxide 6.3:1).
+- Tap targets >= 44 px on mobile (text links in paragraphs excepted); in-page nav links collapse to
+  the repository link below 760 px so the top bar fits.
+- `ai-slop-master` scan: 20/100 before the new sections; rerun after every change
+  (`python3 <skill>/scripts/slop_scan.py <copy of site with index.html + css>`).
+- Fonts are self-hosted; the page makes no third-party request.
+
+## Not done yet
+
+- `npx tsoroban` cannot be advertised: the package is not published. The CTA is the repository.
+- The compiler bundle is 3.5 MB (1.06 MB gzip). A trimmed build (only `check`/`emit`) would shrink
+  it, or the live editor could stay disabled on slow connections.
+- On iOS, focusing the 12.5 px editor textarea may zoom the page; a 16 px mobile editor size or a
+  separate "edit" mode would avoid it.

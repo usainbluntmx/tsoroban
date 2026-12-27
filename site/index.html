@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tsoroban — TypeScript compiler for Soroban contracts</title>
+<meta name="description" content="tsoroban compiles a typed TypeScript subset to plain soroban-sdk Rust with a line map from every generated line back to the TypeScript that produced it. The compiler runs in this page.">
+<meta property="og:title" content="tsoroban — TypeScript compiler for Soroban contracts">
+<meta property="og:description" content="Write a typed TypeScript subset, get auditable soroban-sdk Rust with a line map. Try the compiler in the browser.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="./">
+<link rel="canonical" href="./">
+<meta property="og:image" content="assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0d1416">
+<link rel="stylesheet" href="assets/fonts.css">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="./" aria-label="tsoroban home">tsoroban<span aria-hidden="true">.</span></a>
+    <nav class="nav" aria-label="Primary">
+      <a href="#security">Security</a>
+      <a href="#build">Build</a>
+      <a href="#testnet">Testnet</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/usainbluntmx/tsoroban">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <h1 id="hero-title">A TypeScript compiler for Soroban contracts.</h1>
+      <p class="lede">It emits plain <code>soroban-sdk</code> Rust with no runtime and no macros of our own, plus a line map from every generated line back to the TypeScript that produced it.</p>
+      <div class="actions">
+        <button class="btn btn-primary" id="edit-example" type="button">Edit the example</button>
+        <a class="btn btn-ghost" href="https://github.com/usainbluntmx/tsoroban">Read the source</a>
+      </div>
+      <p class="facts">678 compiler tests, 157 generated Rust tests, nine contracts verified on Stellar testnet.</p>
+    </div>
+
+    <div class="stage">
+      <div class="ide" id="ide">
+        <div class="ide-progress" id="ide-progress" aria-hidden="true"></div>
+        <div class="ide-bar">
+          <div class="tabs" role="tablist" aria-label="Examples">
+            <button class="tab" role="tab" id="tab-token" data-example="token" aria-selected="true" aria-controls="ts-editor">token.ts</button>
+            <button class="tab" role="tab" id="tab-escrow" data-example="escrow" aria-selected="false" aria-controls="ts-editor" tabindex="-1">escrow.ts</button>
+            <button class="tab" role="tab" id="tab-staking" data-example="staking" aria-selected="false" aria-controls="ts-editor" tabindex="-1">staking.ts</button>
+          </div>
+          <div class="ide-state" id="ide-state" data-state="ok">
+            <span class="state-dot" aria-hidden="true"></span><span id="ide-state-text">ok</span>
+          </div>
+        </div>
+
+        <div class="panes">
+          <div class="pane pane-ts">
+            <div class="pane-head"><span class="pane-lang">TypeScript</span><span class="pane-file" id="ts-file">examples/token/token.ts</span></div>
+            <div class="editor" id="ts-editor" role="tabpanel" aria-labelledby="tab-token">
+              <div class="gutter" id="gutter" aria-hidden="true"></div>
+              <div class="code-wrap">
+                <pre class="hl" id="ts-hl" aria-hidden="true"></pre>
+                <div class="ts-hit" id="ts-hit" aria-hidden="true"></div>
+                <textarea id="ts" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="TypeScript source, editable; the Rust on the right is regenerated as you type"></textarea>
+              </div>
+            </div>
+          </div>
+
+          <div class="pane pane-rust">
+            <div class="pane-head"><span class="pane-lang">Rust</span><span class="pane-file" id="rs-file">out/token/src/lib.rs</span></div>
+            <div class="rust" id="rust" tabindex="0" aria-label="Generated Rust; hovering a mapped line highlights its TypeScript source"></div>
+          </div>
+        </div>
+
+        <div class="ide-foot">
+          <span id="compile-info" class="mono-fact">precompiled</span>
+          <span id="map-info" class="mono-fact">line map: 0 lines</span>
+          <span class="ide-foot-hint" id="map-hint">Hover a mapped Rust line to see its TypeScript source.</span>
+          <button class="btn-copy" id="copy-rust" type="button">Copy Rust</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="drain" id="security" aria-labelledby="drain-title">
+    <div class="drain-copy">
+      <h2 id="drain-title">TSB103 checks who is being trusted.</h2>
+      <p>A payout that authorizes a caller is only trusted when the balance stored for that caller is checked and debited on the same path. Open a setter to anyone and <code>TSB101</code> warns; credit a balance instead of debiting it and <code>TSB103</code> warns. The messages below come from the same compiler that runs in the CLI.</p>
+      <div class="cases" role="group" aria-label="Unsafe shapes">
+        <button class="case" type="button" data-case="owner" aria-pressed="true">Open setter</button>
+        <button class="case" type="button" data-case="noDebit" aria-pressed="false">Withdraw without debit</button>
+        <button class="case" type="button" data-case="credit" aria-pressed="false">Credit written back</button>
+      </div>
+      <p class="case-note" id="case-note"></p>
+    </div>
+
+    <div class="drain-panel">
+      <div class="pane-head"><span class="pane-lang">Contract</span><span class="pane-file" id="case-file">cases/owner.ts</span></div>
+      <pre class="case-code" id="case-code"></pre>
+      <div class="diag-head"><span class="pane-lang">Diagnostics</span><span class="mono-fact" id="diag-count"></span></div>
+      <div class="diags" id="diags" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section class="doors" id="build" aria-labelledby="build-title">
+    <div class="block-head">
+      <h2 id="build-title">One compiler, three ways in.</h2>
+    </div>
+    <div class="door">
+      <div class="door-copy">
+        <h3>If you write TypeScript</h3>
+        <p>A typed subset with explicit storage, authorization and errors. No floating point, no hidden runtime. The output is plain soroban-sdk Rust you can review line by line.</p>
+      </div>
+      <pre class="door-code"><span class="tok-com">$</span> tsoroban check examples/token/token.ts
+<span class="tok-ok">ok</span>
+<span class="tok-com">$</span> tsoroban build examples/token/token.ts --out out
+wasm: out/token/token.wasm (3254 bytes)
+hash: 3c279114d7189ff4786b2db5f093114e526450ccb664165ea64f1a1ea2952cca</pre>
+    </div>
+    <div class="door">
+      <div class="door-copy">
+        <h3>If you write Rust</h3>
+        <p>The same soroban-sdk 30.1.0 semantics: the same auth model, the same events, the same TTL rules, extended on use. Every generated line is tagged with the TypeScript line that produced it, so review is a diff against the source.</p>
+      </div>
+      <pre class="door-code"><span class="tok-com">// out/token/src/lib.rs, inside impl Token</span>
+        <span class="tok-com">// L50</span>
+        from.require_auth();
+        <span class="tok-com">// L51</span>
+        <span class="tok-kw">if</span> amount &lt; <span class="tok-num">0</span> {
+            <span class="tok-kw">return</span> Err(ContractError::InvalidAmount);
+        }</pre>
+    </div>
+    <div class="door">
+      <div class="door-copy">
+        <h3>If you build with agents</h3>
+        <p>An MCP server exposes the workspace over stdio: language, examples, explain, check, build, test, deploy and invoke. A small LSP server publishes the TSB diagnostics to your editor while the code is typed.</p>
+      </div>
+      <pre class="door-code"><span class="tok-com">$</span> tsoroban mcp            <span class="tok-com"># MCP over stdio, 8 tools</span>
+<span class="tok-com">$</span> tsoroban lsp            <span class="tok-com"># TSB diagnostics for editors</span>
+<span class="tok-com">$</span> tsoroban explain TSB103
+TSB103 — Warning: own funds sent without a stored voucher</pre>
+    </div>
+  </section>
+
+  <section class="ledger-sec" id="testnet" aria-labelledby="testnet-title">
+    <div class="block-head">
+      <h2 id="testnet-title">Nine contracts on Stellar testnet.</h2>
+      <p>Each row is a contract compiled from the example of the same name and deployed by <code>scripts/deploy-examples.sh</code> from this repository. The sha256 is the wasm built from source and the one the network reports (<code>stellar contract info hash</code>); a contract id opens in stellar.expert.</p>
+    </div>
+    <div class="ledger-wrap">
+      <table class="ledger">
+        <caption class="sr-only">Verified testnet deployments</caption>
+        <thead>
+          <tr><th scope="col">Example</th><th scope="col">Wasm</th><th scope="col">Contract id and sha256</th></tr>
+        </thead>
+        <tbody id="ledger-body"></tbody>
+      </table>
+      <p class="ledger-note">Instances and wasm entries were extended to ledger ~7,458,564, live until about 22 February 2027. Entries written by users keep their 30-day TTL.</p>
+    </div>
+  </section>
+
+  <section class="install" id="install" aria-labelledby="install-title">
+    <div class="install-copy">
+      <h2 id="install-title">Run it from a clone.</h2>
+      <p>The compiler is not on npm yet. Clone the repository and build it with Node 22.12 or newer and <code>npm link</code> to get the <code>tsoroban</code> command. <code>check</code>, <code>explain</code>, <code>fmt</code>, <code>mcp</code> and <code>lsp</code> run on Node alone; <code>build</code>, <code>test</code> and <code>deploy</code> also need the Rust toolchain and the Stellar CLI.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/usainbluntmx/tsoroban">Open the repository</a>
+        <a class="btn btn-ghost" href="https://github.com/usainbluntmx/tsoroban/blob/main/docs/language.md">Read the language reference</a>
+      </div>
+      <p class="facts">MIT license. 678 compiler tests, 157 generated Rust tests, nine wasm hashes verified on testnet.</p>
+    </div>
+    <div class="install-code">
+      <pre><span class="tok-com">$</span> git clone https://github.com/usainbluntmx/tsoroban
+<span class="tok-com">$</span> cd tsoroban &amp;&amp; npm install &amp;&amp; npm run build &amp;&amp; npm link
+<span class="tok-com">$</span> tsoroban check examples/staking/staking.ts
+<span class="tok-ok">ok</span>
+<span class="tok-com">$</span> tsoroban test examples/staking/staking.ts
+rust tests: 21 passed, 0 failed
+<span class="tok-com">$</span> tsoroban mcp          <span class="tok-com"># stdio, 8 tools</span></pre>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="foot-in">
+    <p>tsoroban 0.1.0, MIT licensed. Built for Stellar Hacks: Full Orbit.</p>
+    <p><a href="https://github.com/usainbluntmx/tsoroban">github.com/usainbluntmx/tsoroban</a></p>
+  </div>
+</footer>
+
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

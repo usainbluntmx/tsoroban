@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>tsoroban — share card</title>
+<link rel="stylesheet" href="assets/fonts.css">
+<style>
+  html, body { margin: 0; width: 1200px; height: 630px; background: #0d1416; color: #eae4d6; overflow: hidden; }
+  body { font-family: "Bricolage Grotesque", sans-serif; }
+  .wrap { height: 100%; padding: 56px 64px; box-sizing: border-box; display: flex; flex-direction: column; }
+  .brand { font-family: "JetBrains Mono", monospace; font-size: 26px; font-weight: 500; letter-spacing: -0.02em; }
+  .brand span { color: #6fd3e8; }
+  h1 { margin: 40px 0 0; max-width: 920px; font-size: 78px; line-height: 0.98; letter-spacing: -0.03em; font-weight: 700; }
+  .row { margin-top: auto; display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; }
+  .code { font-family: "JetBrains Mono", monospace; font-size: 19px; line-height: 1.75; color: #d7d1c2; }
+  .k { color: #6fd3e8; } .r { color: #e2894d; } .g { color: #d9c58a; } .c { color: #7e928c; }
+  .url { font-family: "JetBrains Mono", monospace; font-size: 20px; color: #94a5a0; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">tsoroban<span>.</span></div>
+  <h1>A TypeScript compiler for Soroban contracts.</h1>
+  <div class="row">
+    <div class="code">
+      <div><span class="k">const</span> b: i128 = this.bal.get(who) ?? <span class="g">0n</span>;</div>
+      <div><span class="c">// emits</span></div>
+      <div><span class="r">pub fn</span> withdraw(env: Env, who: Address, x: i128)</div>
+    </div>
+    <div class="url">github.com/usainbluntmx/tsoroban</div>
+  </div>
+</div>
+</body>
+</html>
