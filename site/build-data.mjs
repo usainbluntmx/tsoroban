@@ -39,7 +39,7 @@ for (const line of readme.split("\n")) {
 if (contracts.length !== 9) throw new Error(`expected 9 testnet rows in README, found ${contracts.length}`);
 
 const payload = {
-  version: "0.1.1",
+  version: "0.1.2",
   examples,
   contracts,
   counts: { compilerTests: 678, rustTests: 157 },
