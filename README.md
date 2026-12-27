@@ -1,5 +1,9 @@
 # tsoroban
 
+**[Try it in your browser](https://tsoroban.zerotwolabs.xyz/)** ·
+[Watch the 1:55 demo](https://github.com/usainbluntmx/tsoroban/blob/main/docs/demo.mp4) ·
+[npm](https://www.npmjs.com/package/@zero-two-labs/tsoroban)
+
 Write Soroban smart contracts in **TypeScript**, deploy **auditable Rust**.
 
 `tsoroban` compiles a small, explicitly typed subset of TypeScript into idiomatic Rust built on
@@ -293,6 +297,10 @@ works as is. Without a global install use
 Editors can use the stdio LSP server instead: point the client's language-server command at
 `tsoroban-lsp` (or `node /abs/path/to/tsoroban/dist/src/cli.js lsp`) for `.ts` contract files and
 it publishes the compiler diagnostics as you type.
+
+> **Editor shows red squiggles?** Add `// @ts-nocheck` as the first line of the contract. The
+> TypeScript language service does not know tsoroban's decorators; `tsoroban check` and
+> `tsoroban-lsp` still report every real error.
 
 | Tool | What it does |
 |---|---|
