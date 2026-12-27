@@ -13,12 +13,20 @@ python3 -m http.server 8766 --bind 127.0.0.1
 
 ## Sections
 
-1. **Hero / compiler sandbox** (`#top`): tabs `token.ts`, `escrow.ts`, `staking.ts`; editable
-   TypeScript with syntax highlight and line numbers; generated Rust with its line map (hover or
-   click a mapped Rust line to highlight and jump to its TypeScript line); live recompile on edit;
-   `Copy Rust`. Errors and warnings show in a panel under the editor (`#ide-diags`) with code, line
-   and message; when the source does not compile the Rust is dimmed (`.stale`), copy is disabled and
-   the footer says `not compiled`. The first paint uses `assets/data.js`
+1. **Hero / compiler sandbox** (`#top`): the headline sits left with the lede, buttons and facts
+   right, and the compiler window spans the full 1280 px below it. Both panels show the whole file:
+   they grow with the content and wrap long lines (no inner scroll, no clipped lines). The TS pane
+   is the textarea layered over a `<pre>`; each TS line is a block `.tl` with its number as
+   `::before`, so the gutter follows wrapped lines. Tabs `token.ts`, `escrow.ts`, `staking.ts`;
+   editable TypeScript; generated Rust with its line map (hover a mapped Rust line: it turns
+   oxide, its TS block gets `.hit`, the footer reads `Rust 65 is TypeScript 33`; click selects that
+   TS line and scrolls it into view); live recompile on edit; `Copy Rust`. Errors and warnings show
+   in a panel under the editor (`#ide-diags`); while the source has errors the Rust is dimmed
+   (`.stale`), copy is disabled and the footer says `not compiled`. The toolbar (tabs, state) and
+   the footer stick to the viewport edges while the window is on screen, so the state, the `line
+   map` counter and `Copy Rust` stay visible inside a long file. `Compact view` (bar button) caps
+   the panels at 540 px with their own scroll; it is the default on phones (whole file there is
+   ~12k px of scroll) and the button then reads `Full file`. The first paint uses `assets/data.js`
    (precompiled), the compiler loads on idle or on first interaction.
 2. **Security** (`#security`): *"It catches contracts that can be drained."* Three real cases — open
    setter (`TSB101`), withdraw without debit (`TSB103`), credit written back (`TSB103`) — compiled
@@ -87,8 +95,11 @@ old 30-day copy fetch the new one.
   same sha256 as Node in the test session (82 ms).
 - `emitRust().lineMap` (`{ rustLine: tsLine }`) tags the `// L32` comment lines. `spreadLineMap`
   in `app.js` hands each tag down to the block under it (until a blank line, a dedent or `Ok(())`),
-  so hovering the code maps back too: token 19 tags -> 38 mapped lines (of 117), and so on. TS line
-  height is fixed at 20 px so the highlight band lands exactly on the line.
+  so hovering the code maps back too: token 19 tags -> 38 mapped lines (of 117), and so on.
+- The textarea and the `<pre>` share font, size, line height, padding and `white-space: pre-wrap;
+  overflow-wrap: anywhere`; the textarea takes `height: 100%` of the `<pre>`, so both heights and
+  wrap points match exactly (measured: 1224 px each at 1440). `.hl .tl` blocks carry the line
+  numbers, so there is no separate gutter to keep in sync.
 - Editor diagnostics reuse `renderDiagnostic` (the same `.diag` markup as the security section).
 - The ledger table reads `DATA.contracts`, which `build-data.mjs` parses from the README table and
   fails loudly if the row count is not nine.
@@ -110,9 +121,16 @@ into `assets/og.png`.
 ## Verified
 
 - Editor with a broken source (`requireAuthx()`): panel shows `TSB009 error, line 50` and
-  `TSB100 warning, line 49`, `1 error` chip, footer "not compiled, Rust is from the last valid
-  version", `.rust.stale`, copy disabled; fixing it clears all of it (`ok`, `compiled in 136 ms`),
-  checked at 1440 and 390 without overflow with the panel open.
+  `TSB100 warning, line 49`, `1 error` chip, footer `not compiled`, `.rust.stale`, copy disabled;
+  fixing it clears all of it (`ok`, `compiled in 136 ms`), checked at 1440 and 390 without overflow
+  with the panel open.
+- Full file at 1440: TS 1224 px and Rust 3104 px (117 lines wrapped to 155), `scrollWidth ==
+  clientWidth` in both panels, textarea and pre heights equal; page 6787 px. Compact view: panels
+  540 px, page 4223 px. At 390/320 the page starts compact (7399 / 7972 px) and `Full file` brings
+  it to 12159 / 14132 px.
+- Hover `// L39` block -> `Rust 79 is TypeScript 40`: `.rl.hot` and `.tl[data-line="40"].hit`;
+  click focuses the textarea with the caret on line 40; toolbar and footer stick (`barTop 0`,
+  `footBottom == innerHeight`).
 - Hover on Rust code (not only on `// L` comments) turns on the TS hit band and the gutter line
   (`#ts-hit.on`, `.gl.hit` = 47 on `mint`).
 - 1440, 1024, 820, 768, 390 and 320 px: no horizontal overflow (`scrollWidth <= innerWidth`).

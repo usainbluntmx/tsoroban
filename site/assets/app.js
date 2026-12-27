@@ -55,9 +55,7 @@
   const ide = $("#ide");
   const ts = $("#ts");
   const tsHl = $("#ts-hl");
-  const gutter = $("#gutter");
   const rustEl = $("#rust");
-  const tsHit = $("#ts-hit");
   const stateEl = $("#ide-state");
   const stateText = $("#ide-state-text");
   const compileInfo = $("#compile-info");
@@ -65,12 +63,10 @@
   const ideDiags = $("#ide-diags");
   const tabButtons = [...document.querySelectorAll(".tab")];
 
-  const LH = parseFloat(getComputedStyle(ts).lineHeight) || 20.6;
-  const PADY = parseFloat(getComputedStyle(ts).paddingTop) || 12;
-
   let current = null;
   let rustText = "";
   let hitLine = null;
+  let mapInfoText = "";
   let compileTimer = null;
   let compileSeq = 0;
 
@@ -81,11 +77,14 @@
     else stateEl.removeAttribute("title");
   }
 
+  function setMapInfo(text) {
+    mapInfoText = text;
+    mapInfo.textContent = text;
+  }
+
   function renderTS(value) {
     const lines = value.split("\n");
-    tsHl.innerHTML = lines.map(hlTS).join("\n");
-    gutter.innerHTML = lines.map((_, i) => `<span class="gl" data-line="${i + 1}">${i + 1}</span>`).join("");
-    syncScroll();
+    tsHl.innerHTML = lines.map((line, i) => `<span class="tl" data-line="${i + 1}">${hlTS(line)}</span>`).join("");
   }
 
   function showEditorDiags(list) {
@@ -130,12 +129,6 @@
     rustEl.innerHTML = spans.join("");
   }
 
-  function syncScroll() {
-    tsHl.scrollTop = ts.scrollTop;
-    tsHl.scrollLeft = ts.scrollLeft;
-    gutter.scrollTop = ts.scrollTop;
-  }
-
   function selectTab(id) {
     for (const button of tabButtons) {
       const on = button.dataset.example === id;
@@ -155,17 +148,13 @@
     $("#ts-file").textContent = example.file;
     $("#rs-file").textContent = `out/${id}/src/lib.rs`;
     compileInfo.textContent = "precompiled";
-    mapInfo.textContent = `line map: ${Object.keys(example.lineMap).length} lines`;
+    setMapInfo(`line map: ${Object.keys(example.lineMap).length} lines`);
     setState("ok", "ok");
     showEditorDiags([]);
     setStale(false);
+    clearHot();
+    clearHit();
     selectTab(id);
-    // Start both panes on the first mapped function instead of the file header.
-    const mapped = Object.keys(example.lineMap).map(Number).sort((a, b) => a - b);
-    const first = mapped[0];
-    ts.scrollTop = first === undefined ? 0 : Math.max(0, example.lineMap[String(first)] - 5) * LH + PADY;
-    rustEl.scrollTop = first === undefined ? 0 : Math.max(0, first - 5) * LH + PADY;
-    syncScroll();
   }
 
   let hotRl = null;
@@ -178,21 +167,22 @@
 
   function clearHit() {
     if (hitLine === null) return;
-    tsHit.classList.remove("on");
-    const g = gutter.querySelector(`.gl[data-line="${hitLine}"]`);
-    if (g) g.classList.remove("hit");
+    const el = tsHl.querySelector(`.tl[data-line="${hitLine}"]`);
+    if (el) el.classList.remove("hit");
     hitLine = null;
   }
 
   function showTsLine(line) {
+    if (line === hitLine) return;
     clearHit();
-    const top = PADY + (line - 1) * LH - ts.scrollTop;
-    const g = gutter.querySelector(`.gl[data-line="${line}"]`);
-    if (g) g.classList.add("hit");
+    const el = tsHl.querySelector(`.tl[data-line="${line}"]`);
+    if (!el) return;
+    el.classList.add("hit");
     hitLine = line;
-    if (top < PADY - LH || top > PADY + ts.clientHeight) return;
-    tsHit.style.top = `${top}px`;
-    tsHit.classList.add("on");
+  }
+
+  function clearMapInfo() {
+    if (mapInfo.textContent !== mapInfoText) mapInfo.textContent = mapInfoText;
   }
 
   rustEl.addEventListener("mouseover", (event) => {
@@ -204,28 +194,31 @@
         rl.classList.add("hot");
       }
       showTsLine(Number(rl.dataset.ts));
+      mapInfo.textContent = `Rust ${rl.dataset.line} is TypeScript ${rl.dataset.ts}`;
     } else {
       clearHot();
       clearHit();
+      clearMapInfo();
     }
   });
   rustEl.addEventListener("mouseleave", () => {
     clearHot();
     clearHit();
+    clearMapInfo();
   });
 
   rustEl.addEventListener("click", (event) => {
     const rl = event.target.closest && event.target.closest(".rl[data-ts]");
     if (!rl) return;
     const line = Number(rl.dataset.ts);
+    const before = ts.value.split("\n").slice(0, line - 1).join("\n");
+    const pos = before.length + (line > 1 ? 1 : 0);
     ts.focus({ preventScroll: true });
-    ts.scrollTop = Math.max(0, (line - 4) * LH + PADY);
-    ts.setSelectionRange(ts.value.split("\n").slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0), ts.value.split("\n").slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0));
-    syncScroll();
+    ts.setSelectionRange(pos, pos);
     showTsLine(line);
+    const target = tsHl.querySelector(`.tl[data-line="${line}"]`);
+    if (target) target.scrollIntoView({ block: "center" });
   });
-
-  ts.addEventListener("scroll", syncScroll);
 
   ts.addEventListener("input", () => {
     clearHot();
@@ -250,7 +243,7 @@
         const emitted = compiler.emitRust(outcome.ir);
         rustText = emitted.rust;
         renderRust(emitted.rust, emitted.lineMap);
-        mapInfo.textContent = `line map: ${Object.keys(emitted.lineMap).length} lines`;
+        setMapInfo(`line map: ${Object.keys(emitted.lineMap).length} lines`);
       }
       const ms = Math.max(1, Math.round(performance.now() - started));
       const failed = errors.length > 0;
@@ -270,6 +263,19 @@
       if (seq === compileSeq) ide.dataset.busy = "0";
     }
   }
+
+  /* ── compact / full file toggle ──────────────────────────────────── */
+
+  const toggle = $("#ide-toggle");
+  function setCompact(on) {
+    ide.classList.toggle("compact", on);
+    toggle.setAttribute("aria-pressed", String(on));
+    toggle.textContent = on ? "Full file" : "Compact view";
+    toggle.title = on ? "Show the whole file" : "Fit the panels to the screen";
+  }
+  toggle.addEventListener("click", () => setCompact(!ide.classList.contains("compact")));
+  // Phones start compact: the whole Rust file would be ~12k px of scroll there.
+  if (window.matchMedia("(max-width: 760px)").matches) setCompact(true);
 
   /* ── tabs ────────────────────────────────────────────────────────── */
 

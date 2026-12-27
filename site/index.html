@@ -39,23 +39,26 @@
   <section class="hero" aria-labelledby="hero-title">
     <div class="hero-copy">
       <h1 id="hero-title">A TypeScript compiler for Soroban contracts.</h1>
-      <p class="lede">Write contracts in the language you already know, and still ship plain <code>soroban-sdk</code> Rust that an auditor can read. No runtime, no macros of our own, and a line map from each generated statement back to the TypeScript that produced it.</p>
-      <div class="actions">
-        <button class="btn btn-primary" id="edit-example" type="button">Edit the example</button>
-        <a class="btn btn-ghost" href="https://github.com/usainbluntmx/tsoroban">Read the source</a>
+      <div class="hero-side">
+        <p class="lede">Write contracts in the language you already know, and still ship plain <code>soroban-sdk</code> Rust that an auditor can read. No runtime, no macros of our own, and a line map from each generated statement back to the TypeScript that produced it.</p>
+        <div class="actions">
+          <button class="btn btn-primary" id="edit-example" type="button">Edit the example</button>
+          <a class="btn btn-ghost" href="https://github.com/usainbluntmx/tsoroban">Read the source</a>
+        </div>
+        <p class="facts">682 compiler tests, 157 generated Rust tests, nine contracts verified on Stellar testnet. <a class="demo-link" href="assets/demo.mp4">Watch the 1:41 demo</a></p>
       </div>
-      <p class="facts">682 compiler tests, 157 generated Rust tests, nine contracts verified on Stellar testnet. <a class="demo-link" href="assets/demo.mp4">Watch the 1:41 demo</a></p>
     </div>
 
     <div class="stage">
       <div class="ide" id="ide">
-        <div class="ide-progress" id="ide-progress" aria-hidden="true"></div>
         <div class="ide-bar">
+          <div class="ide-progress" id="ide-progress" aria-hidden="true"></div>
           <div class="tabs" role="tablist" aria-label="Examples">
             <button class="tab" role="tab" id="tab-token" data-example="token" aria-selected="true" aria-controls="ts-editor">token.ts</button>
             <button class="tab" role="tab" id="tab-escrow" data-example="escrow" aria-selected="false" aria-controls="ts-editor" tabindex="-1">escrow.ts</button>
             <button class="tab" role="tab" id="tab-staking" data-example="staking" aria-selected="false" aria-controls="ts-editor" tabindex="-1">staking.ts</button>
           </div>
+          <button class="tab ide-toggle" id="ide-toggle" type="button" aria-pressed="false" aria-label="Toggle compact view of the code panels">Compact view</button>
           <div class="ide-state" id="ide-state" data-state="ok">
             <span class="state-dot" aria-hidden="true"></span><span id="ide-state-text">ok</span>
           </div>
@@ -65,10 +68,8 @@
           <div class="pane pane-ts">
             <div class="pane-head"><span class="pane-lang">TypeScript</span><span class="pane-file" id="ts-file">examples/token/token.ts</span></div>
             <div class="editor" id="ts-editor" role="tabpanel" aria-labelledby="tab-token">
-              <div class="gutter" id="gutter" aria-hidden="true"></div>
               <div class="code-wrap">
                 <pre class="hl" id="ts-hl" aria-hidden="true"></pre>
-                <div class="ts-hit" id="ts-hit" aria-hidden="true"></div>
                 <textarea id="ts" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="TypeScript source, editable; the Rust on the right is regenerated as you type"></textarea>
               </div>
             </div>
