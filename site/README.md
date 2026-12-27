@@ -13,9 +13,9 @@ python3 -m http.server 8766 --bind 127.0.0.1
 
 ## Sections
 
-1. **Hero / compiler sandbox** (`#top`): the headline sits left with the lede, buttons and facts
-   right, and the compiler window spans the full 1280 px below it. Both panels show the whole file:
-   they grow with the content and wrap long lines (no inner scroll, no clipped lines). The TS pane
+1. **Hero / compiler sandbox** (`#top`): the headline, lede, buttons and facts are centered and
+   large, and the compiler window spans the full 1280 px below them at a fixed height (see `Compact
+   view` below). With `Full file` both panels show the whole file: they grow with the content and wrap long lines (no inner scroll, no clipped lines). The TS pane
    is the textarea layered over a `<pre>`; each TS line is a block `.tl` with its number as
    `::before`, so the gutter follows wrapped lines. Tabs `token.ts`, `escrow.ts`, `staking.ts`;
    editable TypeScript; generated Rust with its line map (hover a mapped Rust line: it turns
@@ -25,9 +25,13 @@ python3 -m http.server 8766 --bind 127.0.0.1
    (`.stale`), copy is disabled and the footer says `not compiled`. The toolbar (tabs, state) and
    the footer stick to the viewport edges while the window is on screen, so the state, the `line
    map` counter and `Copy Rust` stay visible inside a long file. `Compact view` (bar button) caps
-   the panels at 540 px with their own scroll; it is the default on phones (whole file there is
-   ~12k px of scroll) and the button then reads `Full file`. The first paint uses `assets/data.js`
-   (precompiled), the compiler loads on idle or on first interaction.
+   the panels at 440 px (300 px on phones) with their own scroll; it is the default, so a hovered Rust line and its
+   TS source are on screen together, and the button then reads `Full file`. Both panes open on the
+   first mapped function (not at the file header), and in compact view hovering a mapped Rust line
+   scrolls the TS pane to its source line without moving the page; the scroll lands on a line
+   boundary and is recomputed once the web fonts are in, because they change the wrap points. The
+   first paint uses `assets/data.js` (precompiled), the compiler loads on idle or on first
+   interaction.
 2. **Security** (`#security`): *"It catches contracts that can be drained."* Three real cases — open
    setter (`TSB101`), withdraw without debit (`TSB103`), credit written back (`TSB103`) — compiled
    live by the same `checkSource` the CLI uses.
@@ -84,7 +88,7 @@ The image copies only `index.html` and `assets/`, so `og.html`, the build script
 styles and fonts (there is no inline script or style in `index.html`), no-cache for the page and
 for `/assets/` so a deploy is picked up at once, 30-day cache only for `/assets/fonts/` (stable
 names, never edited), gzip for text assets, and the usual `nosniff` / `frame-ancestors` /
-`referrer` headers. Assets referenced from `index.html` and `app.js` carry `?v=2`: bump that number
+`referrer` headers. Assets referenced from `index.html` and `app.js` carry `?v=3`: bump that number
 when `site.css`, `app.js`, `data.js`, `fonts.css` or `compiler.js` change, so browsers holding the
 old 30-day copy fetch the new one.
 
@@ -124,10 +128,14 @@ into `assets/og.png`.
   `TSB100 warning, line 49`, `1 error` chip, footer `not compiled`, `.rust.stale`, copy disabled;
   fixing it clears all of it (`ok`, `compiled in 136 ms`), checked at 1440 and 390 without overflow
   with the panel open.
-- Full file at 1440: TS 1224 px and Rust 3104 px (117 lines wrapped to 155), `scrollWidth ==
-  clientWidth` in both panels, textarea and pre heights equal; page 6787 px. Compact view: panels
-  540 px, page 4223 px. At 390/320 the page starts compact (7399 / 7972 px) and `Full file` brings
-  it to 12159 / 14132 px.
+- Default (compact) at 1440: panels 440 px, page 4275 px; `Full file` gives TS 1224 px / Rust
+  3104 px (117 lines wrapped to 155) and a 6939 px page; back to compact 4275 px. At 1024 / 768 /
+  390 / 320 the page starts compact (5065 / 5073 / 7032 / 7510 px), panels 300 px on phones, no
+  horizontal overflow anywhere; `h1` 84 px (2 lines) at 1440, 63.5 px at 1024, 41.6 px at 390/320.
+- Panes open on Rust 62 / TS 32 (first mapped function), scrolled to both 147 px from the pane top
+  (one third of 440). Hovering Rust 95 gives `Rust 95 is TypeScript 50`: the TS pane scrolls from
+  512 to 784 with the page untouched (`scrollY` 0); the hit block sits at 228 px inside the 440 px
+  pane. The compact scroll snaps to a 20 px line grid so the first visible row is not cut.
 - Hover `// L39` block -> `Rust 79 is TypeScript 40`: `.rl.hot` and `.tl[data-line="40"].hit`;
   click focuses the textarea with the caret on line 40; toolbar and footer stick (`barTop 0`,
   `footBottom == innerHeight`).

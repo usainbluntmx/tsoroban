@@ -55,6 +55,7 @@
   const ide = $("#ide");
   const ts = $("#ts");
   const tsHl = $("#ts-hl");
+  const tsEditor = $("#ts-editor");
   const rustEl = $("#rust");
   const stateEl = $("#ide-state");
   const stateText = $("#ide-state-text");
@@ -155,6 +156,28 @@
     clearHot();
     clearHit();
     selectTab(id);
+    startAtFirstMapped(example);
+  }
+
+  // Start both panes on the first mapped function instead of the file header.
+  function startAtFirstMapped(example) {
+    const first = Math.min(...Object.keys(example.lineMap).map(Number));
+    if (!Number.isFinite(first)) return;
+    scrollPane(tsEditor, tsHl.querySelector(`.tl[data-line="${example.lineMap[String(first)]}"]`), true);
+    scrollPane(rustEl, rustEl.querySelector(`.rl[data-line="${first}"]`), true);
+  }
+
+  // Compact view only: brings a line into its own pane without moving the page. The final scroll
+  // lands on a line boundary so the first visible row is not cut in half.
+  function scrollPane(pane, el, force) {
+    if (!el) return;
+    const top = el.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    if (!force && top >= 0 && top + el.offsetHeight <= pane.clientHeight) return;
+    const first = pane.querySelector(".tl, .rl");
+    const pad = first ? first.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop : 0;
+    const line = parseFloat(getComputedStyle(el).lineHeight) || 20;
+    const raw = pane.scrollTop + top - pane.clientHeight / 3;
+    pane.scrollTop = Math.max(0, Math.round((raw - pad) / line) * line + pad);
   }
 
   let hotRl = null;
@@ -179,6 +202,7 @@
     if (!el) return;
     el.classList.add("hit");
     hitLine = line;
+    if (ide.classList.contains("compact")) scrollPane(tsEditor, el, false);
   }
 
   function clearMapInfo() {
@@ -217,7 +241,7 @@
     ts.setSelectionRange(pos, pos);
     showTsLine(line);
     const target = tsHl.querySelector(`.tl[data-line="${line}"]`);
-    if (target) target.scrollIntoView({ block: "center" });
+    if (target && !ide.classList.contains("compact")) target.scrollIntoView({ block: "center" });
   });
 
   ts.addEventListener("input", () => {
@@ -274,8 +298,9 @@
     toggle.title = on ? "Show the whole file" : "Fit the panels to the screen";
   }
   toggle.addEventListener("click", () => setCompact(!ide.classList.contains("compact")));
-  // Phones start compact: the whole Rust file would be ~12k px of scroll there.
-  if (window.matchMedia("(max-width: 760px)").matches) setCompact(true);
+  // Start compact everywhere: in the full view the Rust runs far past the TypeScript, so a hovered
+  // line and its source are not on screen together.
+  setCompact(true);
 
   /* ── tabs ────────────────────────────────────────────────────────── */
 
@@ -321,7 +346,7 @@
     if (!compilerPromise) {
       compilerPromise = new Promise((resolve, reject) => {
         const script = document.createElement("script");
-        script.src = "assets/compiler.js?v=2";
+        script.src = "assets/compiler.js?v=3";
         script.onload = () => resolve(window.TsorobanCompiler);
         script.onerror = () => reject(new Error("compiler failed to load"));
         document.head.appendChild(script);
@@ -548,6 +573,14 @@ export class Vault {
   setExample(DATA.examples[0].id);
   showCase("owner");
   renderLedger();
+
+  // Web fonts change the wrap points; once they are in, re-align the panes on the first mapped line.
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      const example = DATA.examples.find((item) => item.id === current);
+      if (example && ide.classList.contains("compact")) startAtFirstMapped(example);
+    });
+  }
 
   const start = () => loadCompiler().catch(() => {});
   if ("requestIdleCallback" in window) window.requestIdleCallback(start, { timeout: 2000 });

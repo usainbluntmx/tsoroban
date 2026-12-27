@@ -110,20 +110,23 @@ code { font-family: var(--font-mono); font-size: 0.86em; color: var(--fg); backg
 }
 
 .hero-copy {
-  display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4.4fr);
-  gap: 56px; align-items: end;
+  display: flex; flex-direction: column; align-items: center; gap: 28px; text-align: center;
 }
-.hero-side { padding-bottom: 4px; }
-.stage { margin-top: 46px; }
+.hero-side { display: flex; flex-direction: column; align-items: center; }
+.stage { margin-top: 52px; }
 
 h1 {
   margin: 0; font-family: var(--font-display); font-weight: 700;
   font-size: clamp(2.35rem, 4.5vw, 4rem); line-height: 1.03; letter-spacing: -0.03em;
   text-wrap: pretty;
 }
+.hero h1 { font-size: clamp(2.6rem, 6.2vw, 5.25rem); max-width: 22ch; text-wrap: balance; }
 
 .lede { margin: 0; max-width: 46ch; color: var(--fg-muted); font-size: 1.0625rem; line-height: 1.55; }
 .lede code { font-size: 0.82em; }
+.hero .lede { max-width: 64ch; font-size: clamp(1.0625rem, 1.5vw, 1.25rem); text-wrap: pretty; }
+.hero .actions { justify-content: center; }
+.hero .btn { min-height: 52px; padding: 0 26px; font-size: 17px; }
 
 .actions { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 
@@ -258,7 +261,7 @@ h1 {
 
 .ide-toggle { margin-left: auto; }
 
-.ide.compact .editor, .ide.compact .rust { max-height: 540px; overflow: auto; }
+.ide.compact .editor, .ide.compact .rust { max-height: 440px; overflow: auto; }
 
 .ide-foot {
   position: sticky; bottom: 0; z-index: 4;
@@ -345,10 +348,8 @@ h2 {
 /* ── responsive ──────────────────────────────────────────────────────── */
 
 @media (max-width: 1120px) {
-  .hero-copy, .drain { grid-template-columns: minmax(0, 1fr); gap: 26px; }
-  .hero-side { display: flex; flex-direction: column; align-items: flex-start; }
+  .drain { grid-template-columns: minmax(0, 1fr); gap: 26px; }
   .lede, .drain-copy p, .case-note { max-width: 58ch; }
-  .lede { margin-top: 4px; }
 }
 
 @media (max-width: 760px) {
@@ -361,7 +362,9 @@ h2 {
   .foot-in { padding: 22px 20px 36px; }
   .panes { grid-template-columns: minmax(0, 1fr); }
   .pane-ts { border-right: 0; border-bottom: 1px solid var(--border-soft); }
+  .hero-copy { gap: 20px; }
   .stage { margin-top: 32px; }
+  .ide.compact .editor, .ide.compact .rust { max-height: 300px; }
   .tab, .case, .btn-copy { min-height: 44px; }
   .ide-bar { position: static; flex-wrap: wrap; row-gap: 4px; }
   .tabs { flex: 1 1 100%; }
