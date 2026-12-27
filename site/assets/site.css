@@ -245,6 +245,8 @@ h1 {
 .rust .rl.hot { background: rgba(226, 137, 77, 0.2); }
 .rust .rl.hot::before { color: var(--fg); }
 
+.hl .tl, .rust .rl { transition: background-color 200ms ease-out; }
+
 /* syntax tokens */
 .tok-kw { color: var(--accent); }
 .pane-rust .tok-kw, .case-code .tok-kw { color: var(--rust); }
@@ -371,7 +373,13 @@ h2 {
   .ide-toggle { margin-left: 0; }
   .ide-state { margin-left: auto; }
   .ide-foot-hint { display: none; }
-  .ide-foot { position: static; flex-wrap: wrap; gap: 8px 12px; }
+  .ide-foot {
+    position: static; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 12px; align-items: center;
+  }
+  .ide-foot .mono-fact { white-space: normal; }
+  .ide-foot .btn-copy { width: 100%; }
+  .btn-tour { margin-right: 0; }
   .facts { font-size: 12.5px; }
   .case-code { font-size: 12px; }
 }
@@ -471,6 +479,33 @@ h3 {
   .ledger-cid .sha { margin-top: 4px; }
   .door-code, .install-code pre { font-size: 11.5px; }
 }
+
+/* ── motion ──────────────────────────────────────────────────────────── */
+
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes line-in { from { opacity: 0; transform: translateX(-6px); } }
+@keyframes glow { from { background-color: rgba(226, 137, 77, 0.34); } }
+@keyframes type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes appear { from { opacity: 0; } }
+
+.hero h1, .hero .lede, .hero .actions, .hero .facts, .hero .stage {
+  animation: rise 600ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+.hero .lede { animation-delay: 80ms; }
+.hero .actions { animation-delay: 160ms; }
+.hero .facts { animation-delay: 220ms; }
+.hero .stage { animation-delay: 280ms; }
+
+.rise { animation: rise 600ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+
+.rl.fresh { animation: glow 1400ms ease-out; }
+.tl.enter, .rl.enter { animation: line-in 220ms ease-out backwards; animation-delay: calc(var(--i) * 12ms); }
+
+.ln { display: block; width: max-content; }
+.type .ln { animation: appear var(--t) ease-out var(--d) backwards; }
+.type .ln-cmd { animation: type var(--t) steps(var(--n)) var(--d) backwards; }
+
+.btn-tour { margin-right: -8px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

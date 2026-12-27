@@ -88,7 +88,7 @@ The image copies only `index.html` and `assets/`, so `og.html`, the build script
 styles and fonts (there is no inline script or style in `index.html`), no-cache for the page and
 for `/assets/` so a deploy is picked up at once, 30-day cache only for `/assets/fonts/` (stable
 names, never edited), gzip for text assets, and the usual `nosniff` / `frame-ancestors` /
-`referrer` headers. Assets referenced from `index.html` and `app.js` carry `?v=3`: bump that number
+`referrer` headers. Assets referenced from `index.html` and `app.js` carry `?v=4`: bump that number
 when `site.css`, `app.js`, `data.js`, `fonts.css` or `compiler.js` change, so browsers holding the
 old 30-day copy fetch the new one.
 
@@ -100,6 +100,8 @@ old 30-day copy fetch the new one.
 - `emitRust().lineMap` (`{ rustLine: tsLine }`) tags the `// L32` comment lines. `spreadLineMap`
   in `app.js` hands each tag down to the block under it (until a blank line, a dedent or `Ok(())`),
   so hovering the code maps back too: token 19 tags -> 38 mapped lines (of 117), and so on.
+- `tabButtons` picks `.tab[data-example]` only, so `#ide-toggle` (which shares `.tab` for its look)
+  is not given `tabindex="-1"` and stays reachable with Tab.
 - The textarea and the `<pre>` share font, size, line height, padding and `white-space: pre-wrap;
   overflow-wrap: anywhere`; the textarea takes `height: 100%` of the `<pre>`, so both heights and
   wrap points match exactly (measured: 1224 px each at 1440). `.hl .tl` blocks carry the line
@@ -109,6 +111,25 @@ old 30-day copy fetch the new one.
   fails loudly if the row count is not nine.
 - The security cases are plain strings in `app.js`, compiled on demand; the diagnostic text is not
   copied, it is produced by the compiler at runtime.
+
+## Motion
+
+No library, all in `app.js` and the `motion` block of `site.css`. With `prefers-reduced-motion`
+nothing moves by itself; the tour can still be started by hand and then jumps without smooth scroll.
+
+- **Line map tour**: once a fifth of the panes is on screen (so it starts on 1440x900 and
+  1366x768 without scrolling), the window walks its own line map, one TypeScript line every 1.7 s
+  (`.hot` on the Rust block, `.hit` on its source, both panes scroll).
+  One pass. Hovering waits; a click, a touch or focus on the code stops it. `Play tour` / `Pause
+  tour` in the footer replays or stops it; it is disabled while the source has errors.
+- **Compile glow** (`.fresh`): after an edit, the Rust lines that changed glow once and the pane
+  goes to the first one. Renumbered `// L` tags do not count as changes.
+- **Tab switch** (`.enter`): the lines on screen come in one after another.
+- Below 760 px the footer becomes a 2x2 grid (precompiled / line map, Play tour / Copy Rust) so the
+  two buttons share a row.
+- **Terminals** (`.type`): commands are typed and output follows, once, on entering the screen.
+- **Entrance** (`rise`): hero on load, each block once on entering the screen. Nothing waits hidden:
+  the page is complete without scroll, without JavaScript and in a full-page capture.
 
 ## Regenerating
 
@@ -136,6 +157,14 @@ into `assets/og.png`.
   (one third of 440). Hovering Rust 95 gives `Rust 95 is TypeScript 50`: the TS pane scrolls from
   512 to 784 with the page untouched (`scrollY` 0); the hit block sits at 228 px inside the 440 px
   pane. The compact scroll snaps to a 20 px line grid so the first visible row is not cut.
+- Motion (with the page visible; a hidden tab gets no IntersectionObserver callbacks): the tour
+  starts by itself at 1440x900, 1024x768 and 1366x768 (`Pause tour`, two Rust lines `.hot`,
+  `Rust 64 is TypeScript 33`), advances every 1.7 s, waits while the pointer is over the panes,
+  stops on pointerdown in the code and on `Full file`. Editing `amount < 0n` -> `amount < 5n`
+  glows exactly one Rust line (`.fresh`, line 77); inserting a blank TS line glows none. Switching
+  tabs adds `.enter` to 32 lines. Scrolling to the doors adds `.type` to the 3 terminals (16
+  `.ln` rows, text complete). With `prefers-reduced-motion: reduce`: no auto tour, no `.ln`,
+  no `.rise`, h1 animation `none`, stage opacity 1; `Play tour` still works.
 - Hover `// L39` block -> `Rust 79 is TypeScript 40`: `.rl.hot` and `.tl[data-line="40"].hit`;
   click focuses the textarea with the caret on line 40; toolbar and footer stick (`barTop 0`,
   `footBottom == innerHeight`).

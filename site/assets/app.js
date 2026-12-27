@@ -6,6 +6,10 @@
   if (!DATA) return;
   const $ = (sel) => document.querySelector(sel);
 
+  // Motion is decoration: with "reduce motion" on, nothing below moves by itself.
+  const motionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  const calm = () => !motionQuery || motionQuery.matches;
+
   /* ── syntax highlighting ─────────────────────────────────────────── */
 
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -62,7 +66,8 @@
   const compileInfo = $("#compile-info");
   const mapInfo = $("#map-info");
   const ideDiags = $("#ide-diags");
-  const tabButtons = [...document.querySelectorAll(".tab")];
+  const tourButton = $("#tour-toggle");
+  const tabButtons = [...document.querySelectorAll(".tab[data-example]")];
 
   let current = null;
   let rustText = "";
@@ -96,6 +101,7 @@
   function setStale(on) {
     rustEl.classList.toggle("stale", on);
     copyButton.disabled = on;
+    tourButton.disabled = on;
   }
 
   // lineMap points at the "// L32" tags; the code under a tag belongs to it.
@@ -141,7 +147,9 @@
   function setExample(id) {
     const example = DATA.examples.find((item) => item.id === id);
     if (!example) return;
+    const switching = current !== null && current !== id;
     current = id;
+    rewindTour();
     ts.value = example.source;
     rustText = example.rust;
     renderTS(example.source);
@@ -157,6 +165,10 @@
     clearHit();
     selectTab(id);
     startAtFirstMapped(example);
+    if (switching) {
+      cascade(tsEditor, tsHl);
+      cascade(rustEl, rustEl);
+    }
   }
 
   // Start both panes on the first mapped function instead of the file header.
@@ -169,7 +181,7 @@
 
   // Compact view only: brings a line into its own pane without moving the page. The final scroll
   // lands on a line boundary so the first visible row is not cut in half.
-  function scrollPane(pane, el, force) {
+  function scrollPane(pane, el, force, smooth) {
     if (!el) return;
     const top = el.getBoundingClientRect().top - pane.getBoundingClientRect().top;
     if (!force && top >= 0 && top + el.offsetHeight <= pane.clientHeight) return;
@@ -177,7 +189,9 @@
     const pad = first ? first.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop : 0;
     const line = parseFloat(getComputedStyle(el).lineHeight) || 20;
     const raw = pane.scrollTop + top - pane.clientHeight / 3;
-    pane.scrollTop = Math.max(0, Math.round((raw - pad) / line) * line + pad);
+    const target = Math.max(0, Math.round((raw - pad) / line) * line + pad);
+    if (smooth && !calm() && pane.scrollTo) pane.scrollTo({ top: target, behavior: "smooth" });
+    else pane.scrollTop = target;
   }
 
   let hotRl = null;
@@ -195,14 +209,14 @@
     hitLine = null;
   }
 
-  function showTsLine(line) {
+  function showTsLine(line, smooth) {
     if (line === hitLine) return;
     clearHit();
     const el = tsHl.querySelector(`.tl[data-line="${line}"]`);
     if (!el) return;
     el.classList.add("hit");
     hitLine = line;
-    if (ide.classList.contains("compact")) scrollPane(tsEditor, el, false);
+    if (ide.classList.contains("compact")) scrollPane(tsEditor, el, false, smooth);
   }
 
   function clearMapInfo() {
@@ -265,8 +279,10 @@
       const warnings = outcome.diagnostics.filter((d) => d.severity === "warning");
       if (outcome.ir && errors.length === 0) {
         const emitted = compiler.emitRust(outcome.ir);
+        const before = rustText;
         rustText = emitted.rust;
         renderRust(emitted.rust, emitted.lineMap);
+        flashChanges(before, emitted.rust);
         setMapInfo(`line map: ${Object.keys(emitted.lineMap).length} lines`);
       }
       const ms = Math.max(1, Math.round(performance.now() - started));
@@ -288,6 +304,145 @@
     }
   }
 
+  /* ── motion: what a compile changed ──────────────────────────────── */
+
+  // Lines that differ after a compile glow once. The "// L32" numbers are ignored: adding a line in
+  // the TypeScript renumbers every tag below it and those lines did not really change.
+  function flashChanges(before, after) {
+    const norm = (text) => text.split("\n").map((line) => line.replace(/\/\/ L\d+/, "// L"));
+    const a = norm(before);
+    const b = norm(after);
+    let head = 0;
+    while (head < a.length && head < b.length && a[head] === b[head]) head++;
+    let tail = 0;
+    while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+    const changed = [...rustEl.children].slice(head, b.length - tail);
+    if (changed.length === 0) return;
+    for (const el of changed) el.classList.add("fresh");
+    if (ide.classList.contains("compact")) scrollPane(rustEl, changed[0], false, true);
+  }
+
+  // Tab switch: the lines on screen come in one after another.
+  function cascade(pane, holder) {
+    if (calm()) return;
+    const box = pane.getBoundingClientRect();
+    let i = 0;
+    for (const el of holder.children) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom <= box.top) continue;
+      if (rect.top >= box.bottom || i >= 40) break;
+      el.style.setProperty("--i", String(i++));
+      el.classList.add("enter");
+    }
+  }
+
+  /* ── motion: line map tour ───────────────────────────────────────── */
+
+  // Walks the line map by itself, one TypeScript line at a time, until someone uses the editor.
+  // One pass, only while the panes are on screen, and the footer button pauses or replays it.
+  const TOUR_STEP_MS = 1700;
+  const panesEl = ide.querySelector(".panes");
+  let tourOn = false;
+  let tourAt = 0;
+  let tourTimer = null;
+  let tourLines = [];
+  let tourVisible = false;
+  let tourHover = false;
+
+  function tourSteps() {
+    const steps = [];
+    let last = null;
+    for (const el of rustEl.querySelectorAll(".rl[data-ts]")) {
+      const line = Number(el.dataset.ts);
+      const next = last && last.line === line && last.els[last.els.length - 1].nextElementSibling === el;
+      if (next) last.els.push(el);
+      else steps.push((last = { line, els: [el] }));
+    }
+    return steps;
+  }
+
+  function clearTour() {
+    if (tourLines.length === 0) return;
+    for (const el of tourLines) el.classList.remove("hot");
+    tourLines = [];
+    clearHit();
+    clearMapInfo();
+  }
+
+  function rewindTour() {
+    clearTour();
+    tourAt = 0;
+  }
+
+  function setTour(on) {
+    tourOn = on;
+    tourButton.textContent = on ? "Pause tour" : "Play tour";
+    clearTimeout(tourTimer);
+    if (on) tourTimer = setTimeout(tourTick, 0);
+    else clearTour();
+  }
+
+  function tourTick() {
+    clearTimeout(tourTimer);
+    if (!tourOn) return;
+    tourTimer = setTimeout(tourTick, TOUR_STEP_MS);
+    if (tourHover || !tourVisible || document.hidden) return;
+    const steps = tourSteps();
+    if (tourAt >= steps.length) {
+      rewindTour();
+      setTour(false);
+      return;
+    }
+    clearTour();
+    const { line, els } = steps[tourAt++];
+    tourLines = els;
+    for (const el of els) el.classList.add("hot");
+    const end = els[els.length - 1].getBoundingClientRect().bottom;
+    scrollPane(rustEl, els[0], end > rustEl.getBoundingClientRect().bottom, true);
+    showTsLine(line, true);
+    mapInfo.textContent = `Rust ${els[0].dataset.line} is TypeScript ${line}`;
+  }
+
+  tourButton.addEventListener("click", () => {
+    if (!tourOn && !ide.classList.contains("compact")) setCompact(true);
+    tourVisible = true;
+    setTour(!tourOn);
+  });
+  // Touching, clicking or focusing the code hands it over to the visitor; hovering only waits.
+  for (const type of ["pointerdown", "focusin", "keydown"]) {
+    panesEl.addEventListener(type, () => {
+      if (tourOn) setTour(false);
+    });
+  }
+  panesEl.addEventListener("pointerenter", (event) => {
+    if (event.pointerType !== "mouse") return;
+    tourHover = true;
+    clearTour();
+  });
+  panesEl.addEventListener("pointerleave", () => {
+    tourHover = false;
+  });
+
+  function armTour() {
+    if (!("IntersectionObserver" in window)) return;
+    let armed = false;
+    new IntersectionObserver((entries) => {
+      tourVisible = entries[entries.length - 1].intersectionRatio >= 0.2;
+      if (!tourVisible || armed || calm()) return;
+      armed = true;
+      // Leave time to look at the window first; skip it if the visitor is already using it.
+      setTimeout(() => {
+        if (!tourTouched && !calm()) setTour(true);
+      }, 1400);
+    }, { threshold: [0, 0.2] }).observe(panesEl);
+  }
+  let tourTouched = false;
+  for (const type of ["pointerdown", "focusin"]) {
+    ide.addEventListener(type, () => {
+      tourTouched = true;
+    }, { once: true });
+  }
+
   /* ── compact / full file toggle ──────────────────────────────────── */
 
   const toggle = $("#ide-toggle");
@@ -297,7 +452,10 @@
     toggle.textContent = on ? "Full file" : "Compact view";
     toggle.title = on ? "Show the whole file" : "Fit the panels to the screen";
   }
-  toggle.addEventListener("click", () => setCompact(!ide.classList.contains("compact")));
+  toggle.addEventListener("click", () => {
+    setCompact(!ide.classList.contains("compact"));
+    if (tourOn) setTour(false);
+  });
   // Start compact everywhere: in the full view the Rust runs far past the TypeScript, so a hovered
   // line and its source are not on screen together.
   setCompact(true);
@@ -346,7 +504,7 @@
     if (!compilerPromise) {
       compilerPromise = new Promise((resolve, reject) => {
         const script = document.createElement("script");
-        script.src = "assets/compiler.js?v=3";
+        script.src = "assets/compiler.js?v=4";
         script.onload = () => resolve(window.TsorobanCompiler);
         script.onerror = () => reject(new Error("compiler failed to load"));
         document.head.appendChild(script);
@@ -568,17 +726,58 @@ export class Vault {
     body.append(fragment);
   }
 
+  /* ── motion: sections and terminals on scroll ────────────────────── */
+
+  // Commands are typed, output lines follow. Only the paint is animated (clip-path and opacity):
+  // the text is complete in the page from the start, for copy, search and screen readers.
+  function prepareTerminal(pre) {
+    let delay = 250;
+    const rows = pre.innerHTML.split("\n").map((html) => {
+      const row = document.createElement("span");
+      row.innerHTML = html;
+      const chars = Math.max(1, row.textContent.length);
+      const typed = row.textContent.startsWith("$");
+      const time = typed ? Math.min(900, chars * 18) : 200;
+      row.className = typed ? "ln ln-cmd" : "ln";
+      row.style.setProperty("--d", `${delay}ms`);
+      row.style.setProperty("--t", `${time}ms`);
+      row.style.setProperty("--n", String(chars));
+      delay += typed ? time + 120 : 90;
+      return row;
+    });
+    pre.replaceChildren(...rows);
+  }
+
+  // Nothing is hidden while it waits: a block only animates from the moment it enters the screen,
+  // so the page reads the same without scroll, without JavaScript and in a full-page capture.
+  function armReveals() {
+    if (calm() || !("IntersectionObserver" in window)) return;
+    const terminals = document.querySelectorAll(".door-code, .install-code pre");
+    terminals.forEach(prepareTerminal);
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.add(entry.target.matches("pre") ? "type" : "rise");
+        io.unobserve(entry.target);
+      }
+    });
+    const blocks = document.querySelectorAll(".drain-copy, .drain-panel, .block-head, .door-copy, .ledger-wrap, .install-copy");
+    for (const el of [...blocks, ...terminals]) io.observe(el);
+  }
+
   /* ── init ────────────────────────────────────────────────────────── */
 
   setExample(DATA.examples[0].id);
   showCase("owner");
   renderLedger();
+  armReveals();
+  armTour();
 
   // Web fonts change the wrap points; once they are in, re-align the panes on the first mapped line.
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => {
       const example = DATA.examples.find((item) => item.id === current);
-      if (example && ide.classList.contains("compact")) startAtFirstMapped(example);
+      if (example && !tourOn && ide.classList.contains("compact")) startAtFirstMapped(example);
     });
   }
 
