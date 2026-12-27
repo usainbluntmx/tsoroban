@@ -4,19 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tsoroban — TypeScript compiler for Soroban contracts</title>
-<meta name="description" content="tsoroban compiles a typed TypeScript subset to plain soroban-sdk Rust with a line map from every generated line back to the TypeScript that produced it. The compiler runs in this page.">
+<meta name="description" content="tsoroban compiles a typed TypeScript subset to plain soroban-sdk Rust with a line map from each generated statement back to the TypeScript that produced it. The compiler runs in this page.">
 <meta property="og:title" content="tsoroban — TypeScript compiler for Soroban contracts">
 <meta property="og:description" content="Write a typed TypeScript subset, get auditable soroban-sdk Rust with a line map. Try the compiler in the browser.">
 <meta property="og:type" content="website">
-<meta property="og:url" content="./">
-<link rel="canonical" href="./">
-<meta property="og:image" content="assets/og.png">
+<meta property="og:url" content="https://tsoroban.zerotwolabs.xyz/">
+<link rel="canonical" href="https://tsoroban.zerotwolabs.xyz/">
+<meta property="og:image" content="https://tsoroban.zerotwolabs.xyz/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#0d1416">
-<link rel="stylesheet" href="assets/fonts.css">
-<link rel="stylesheet" href="assets/site.css">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/fonts.css?v=2">
+<link rel="stylesheet" href="assets/site.css?v=2">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -38,12 +39,12 @@
   <section class="hero" aria-labelledby="hero-title">
     <div class="hero-copy">
       <h1 id="hero-title">A TypeScript compiler for Soroban contracts.</h1>
-      <p class="lede">It emits plain <code>soroban-sdk</code> Rust with no runtime and no macros of our own, plus a line map from every generated line back to the TypeScript that produced it.</p>
+      <p class="lede">Write contracts in the language you already know, and still ship plain <code>soroban-sdk</code> Rust that an auditor can read. No runtime, no macros of our own, and a line map from each generated statement back to the TypeScript that produced it.</p>
       <div class="actions">
         <button class="btn btn-primary" id="edit-example" type="button">Edit the example</button>
         <a class="btn btn-ghost" href="https://github.com/usainbluntmx/tsoroban">Read the source</a>
       </div>
-      <p class="facts">678 compiler tests, 157 generated Rust tests, nine contracts verified on Stellar testnet.</p>
+      <p class="facts">682 compiler tests, 157 generated Rust tests, nine contracts verified on Stellar testnet. <a class="demo-link" href="https://github.com/usainbluntmx/tsoroban/blob/main/docs/demo.mp4">Watch the 1:41 demo</a></p>
     </div>
 
     <div class="stage">
@@ -79,6 +80,8 @@
           </div>
         </div>
 
+        <div class="ide-diags" id="ide-diags" role="status" hidden></div>
+
         <div class="ide-foot">
           <span id="compile-info" class="mono-fact">precompiled</span>
           <span id="map-info" class="mono-fact">line map: 0 lines</span>
@@ -91,7 +94,7 @@
 
   <section class="drain" id="security" aria-labelledby="drain-title">
     <div class="drain-copy">
-      <h2 id="drain-title">TSB103 checks who is being trusted.</h2>
+      <h2 id="drain-title">It catches contracts that can be drained.</h2>
       <p>A payout that authorizes a caller is only trusted when the balance stored for that caller is checked and debited on the same path. Open a setter to anyone and <code>TSB101</code> warns; credit a balance instead of debiting it and <code>TSB103</code> warns. The messages below come from the same compiler that runs in the CLI.</p>
       <div class="cases" role="group" aria-label="Unsafe shapes">
         <button class="case" type="button" data-case="owner" aria-pressed="true">Open setter</button>
@@ -127,7 +130,7 @@ hash: 3c279114d7189ff4786b2db5f093114e526450ccb664165ea64f1a1ea2952cca</pre>
     <div class="door">
       <div class="door-copy">
         <h3>If you write Rust</h3>
-        <p>The same soroban-sdk 30.1.0 semantics: the same auth model, the same events, the same TTL rules, extended on use. Every generated line is tagged with the TypeScript line that produced it, so review is a diff against the source.</p>
+        <p>The same soroban-sdk 30.1.0 semantics: the same auth model, the same events, the same TTL rules, extended on use. Each generated statement is tagged with the TypeScript line that produced it, so review is a diff against the source.</p>
       </div>
       <pre class="door-code"><span class="tok-com">// out/token/src/lib.rs, inside impl Token</span>
         <span class="tok-com">// L50</span>
@@ -174,7 +177,7 @@ TSB103 — Warning: own funds sent without a stored voucher</pre>
         <a class="btn btn-primary" href="https://github.com/usainbluntmx/tsoroban">Open the repository</a>
         <a class="btn btn-ghost" href="https://github.com/usainbluntmx/tsoroban/blob/main/docs/language.md">Read the language reference</a>
       </div>
-      <p class="facts">MIT license. 678 compiler tests, 157 generated Rust tests, nine wasm hashes verified on testnet.</p>
+      <p class="facts">MIT license. 682 compiler tests, 157 generated Rust tests, nine wasm hashes verified on testnet.</p>
     </div>
     <div class="install-code">
       <pre><span class="tok-com">$</span> git clone https://github.com/usainbluntmx/tsoroban
@@ -195,7 +198,7 @@ rust tests: 21 passed, 0 failed
   </div>
 </footer>
 
-<script src="assets/data.js"></script>
-<script src="assets/app.js"></script>
+<script src="assets/data.js?v=2"></script>
+<script src="assets/app.js?v=2"></script>
 </body>
 </html>

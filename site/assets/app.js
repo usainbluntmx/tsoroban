@@ -62,6 +62,7 @@
   const stateText = $("#ide-state-text");
   const compileInfo = $("#compile-info");
   const mapInfo = $("#map-info");
+  const ideDiags = $("#ide-diags");
   const tabButtons = [...document.querySelectorAll(".tab")];
 
   const LH = parseFloat(getComputedStyle(ts).lineHeight) || 20.6;
@@ -87,10 +88,41 @@
     syncScroll();
   }
 
+  function showEditorDiags(list) {
+    ideDiags.replaceChildren(...list.map(renderDiagnostic));
+    ideDiags.hidden = list.length === 0;
+  }
+
+  function setStale(on) {
+    rustEl.classList.toggle("stale", on);
+    copyButton.disabled = on;
+  }
+
+  // lineMap points at the "// L32" tags; the code under a tag belongs to it.
+  function spreadLineMap(lines, lineMap) {
+    const out = {};
+    let tsLine = null;
+    let depth = 0;
+    lines.forEach((line, i) => {
+      const indent = line.length - line.trimStart().length;
+      const mapped = lineMap[String(i + 1)];
+      if (mapped) {
+        tsLine = mapped;
+        depth = indent;
+      } else if (line.trim() === "" || indent < depth || line.trim() === "Ok(())") {
+        tsLine = null;
+      }
+      if (tsLine !== null) out[String(i + 1)] = tsLine;
+    });
+    return out;
+  }
+
   function renderRust(rust, lineMap) {
-    const spans = rust.split("\n").map((line, i) => {
+    const lines = rust.split("\n");
+    const spread = spreadLineMap(lines, lineMap);
+    const spans = lines.map((line, i) => {
       const n = String(i + 1);
-      const tsLine = lineMap[n];
+      const tsLine = spread[n];
       const cls = tsLine ? "rl has-map" : "rl";
       const attr = tsLine ? ` data-ts="${tsLine}"` : "";
       return `<span class="${cls}" data-line="${n}"${attr}>${hlRust(line)}</span>`;
@@ -125,6 +157,8 @@
     compileInfo.textContent = "precompiled";
     mapInfo.textContent = `line map: ${Object.keys(example.lineMap).length} lines`;
     setState("ok", "ok");
+    showEditorDiags([]);
+    setStale(false);
     selectTab(id);
     // Start both panes on the first mapped function instead of the file header.
     const mapped = Object.keys(example.lineMap).map(Number).sort((a, b) => a - b);
@@ -217,7 +251,10 @@
         mapInfo.textContent = `line map: ${Object.keys(emitted.lineMap).length} lines`;
       }
       const ms = Math.max(1, Math.round(performance.now() - started));
-      compileInfo.textContent = `compiled in ${ms} ms`;
+      const failed = errors.length > 0;
+      compileInfo.textContent = failed ? "not compiled, Rust is from the last valid version" : `compiled in ${ms} ms`;
+      showEditorDiags([...errors, ...warnings]);
+      setStale(failed);
       if (errors.length > 0) {
         setState("error", `${errors.length} error${errors.length === 1 ? "" : "s"}`, errors.map((d) => `${d.code}: ${d.message}`).join("\n"));
       } else if (warnings.length > 0) {
@@ -276,7 +313,7 @@
     if (!compilerPromise) {
       compilerPromise = new Promise((resolve, reject) => {
         const script = document.createElement("script");
-        script.src = "assets/compiler.js";
+        script.src = "assets/compiler.js?v=2";
         script.onload = () => resolve(window.TsorobanCompiler);
         script.onerror = () => reject(new Error("compiler failed to load"));
         document.head.appendChild(script);

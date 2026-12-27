@@ -1,17 +1,27 @@
 #!/bin/sh
-# Runs from /docker-entrypoint.d before nginx starts: rewrites the relative OG / canonical URLs in
-# index.html to absolute ones when SITE_URL is set (e.g. SITE_URL=https://tsoroban.example).
+# Runs from /docker-entrypoint.d before nginx starts. index.html ships with the production origin
+# (https://tsoroban.zerotwolabs.xyz) in og:url, og:image and the canonical link; if SITE_URL is set
+# to a different origin, rewrite those three to it (or serve on another domain without rebuilding).
 set -eu
 
 html=/usr/share/nginx/html/index.html
-if [ ! -f "$html" ]; then
+[ -f "$html" ] || exit 0
+
+current=$(sed -n 's|.*<link rel="canonical" href="\([^"]*\)">.*|\1|p' "$html" | head -n 1)
+current=${current%/}
+
+if [ -z "${SITE_URL:-}" ]; then
+  echo "site-url: SITE_URL not set, keeping canonical origin ${current:-<none>}"
   exit 0
 fi
 
-if [ -n "${SITE_URL:-}" ]; then
-  url=$(printf '%s' "${SITE_URL%/}" | sed 's/[&|]/\\&/g')
-  sed -i "s|content=\"assets/og.png\"|content=\"${url}/assets/og.png\"|; s|href=\"\./\"|href=\"${url}/\"|; s|content=\"\./\"|content=\"${url}/\"|" "$html"
-  echo "site-url: absolute URLs -> ${url}"
-else
-  echo "site-url: SITE_URL not set, keeping relative OG/canonical URLs"
+url=${SITE_URL%/}
+if [ -z "$current" ] || [ "$url" = "$current" ]; then
+  echo "site-url: canonical origin already ${url}"
+  exit 0
 fi
+
+old=$(printf '%s' "$current" | sed 's/[.|&]/\\&/g')
+new=$(printf '%s' "$url" | sed 's/[&|]/\\&/g')
+sed -i "s|${old}|${new}|g" "$html"
+echo "site-url: canonical origin ${current} -> ${url}"

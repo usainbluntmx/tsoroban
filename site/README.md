@@ -16,10 +16,13 @@ python3 -m http.server 8766 --bind 127.0.0.1
 1. **Hero / compiler sandbox** (`#top`): tabs `token.ts`, `escrow.ts`, `staking.ts`; editable
    TypeScript with syntax highlight and line numbers; generated Rust with its line map (hover or
    click a mapped Rust line to highlight and jump to its TypeScript line); live recompile on edit;
-   `Copy Rust`. The first paint uses `assets/data.js` (precompiled), the compiler loads on idle or
-   on first interaction.
-2. **Security** (`#security`): three real cases — open setter (`TSB101`), withdraw without debit
-   (`TSB103`), credit written back (`TSB103`) — compiled live by the same `checkSource` the CLI uses.
+   `Copy Rust`. Errors and warnings show in a panel under the editor (`#ide-diags`) with code, line
+   and message; when the source does not compile the Rust is dimmed (`.stale`), copy is disabled and
+   the footer says the Rust is from the last valid version. The first paint uses `assets/data.js`
+   (precompiled), the compiler loads on idle or on first interaction.
+2. **Security** (`#security`): *"It catches contracts that can be drained."* Three real cases — open
+   setter (`TSB101`), withdraw without debit (`TSB103`), credit written back (`TSB103`) — compiled
+   live by the same `checkSource` the CLI uses.
 3. **Three ways in** (`#build`): TypeScript, Rust and agents; real command output and a real
    generated snippet (`// L50` markers come from `emitRust`).
 4. **Testnet** (`#testnet`): the nine verified deployments parsed from the README table (id, wasm
@@ -39,12 +42,13 @@ assets/compiler.js    GENERATED: the real compiler bundled for the browser (3.5 
 assets/fonts.css      @font-face for the three self-hosted variable fonts (latin)
 assets/fonts/*.woff2  Bricolage Grotesque, Instrument Sans, JetBrains Mono (139 KB total)
 assets/og.png         rendered share card (1200x630)
+assets/favicon.svg    the "T." mark on ink (declared as image/svg+xml)
 build-data.mjs        node site/build-data.mjs    -> assets/data.js (needs `npm run build` in the repo)
 build-compiler.mjs    node site/build-compiler.mjs -> assets/compiler.js (esbuild via npx)
 shims/                node:fs / node:path / node:crypto stubs for the browser bundle
 Dockerfile            nginx image for Dokploy
 nginx.conf            static server config: gzip, cache, security headers, CSP, /healthz
-docker/40-site-url.sh entrypoint hook: makes og:image / canonical absolute from SITE_URL
+docker/40-site-url.sh entrypoint hook: rewrites the canonical origin when SITE_URL differs
 PLAN.md               the design direction (type, palette, composition)
 ```
 
@@ -57,8 +61,10 @@ Dokploy builds a Dockerfile per application and puts Traefik (with Let's Encrypt
    - Build path: `site`
    - Dockerfile path: `site/Dockerfile`
    - Port: `80`
-3. **Environment**: `SITE_URL=https://your-domain.tld` (no trailing slash). The entrypoint rewrites
-   `og:image`, `og:url` and the canonical link to absolute URLs. Without it those stay relative.
+3. **Environment**: optional. `index.html` ships the production origin
+   (`https://tsoroban.zerotwolabs.xyz`) in `og:url`, `og:image` and the canonical link. Set
+   `SITE_URL=https://other-domain.tld` only to serve on another origin: the entrypoint rewrites
+   those three at boot (idempotent; no rebuild needed).
 4. **Domains**: add the domain, pick the certificate provider (Let's Encrypt), container port `80`.
 5. **Health check**: HTTP `/healthz` → 200 `ok`.
 6. Deploy. The first build uploads the image (~4 MB of static files; `compiler.js` is 3.5 MB, gzip
@@ -66,17 +72,23 @@ Dokploy builds a Dockerfile per application and puts Traefik (with Let's Encrypt
 
 The image copies only `index.html` and `assets/`, so `og.html`, the build scripts, `PLAN.md` and
 `README.md` never reach the server. `nginx.conf` sets a CSP that allows only same-origin scripts,
-styles and fonts (there is no inline script or style in `index.html`), 30-day cache for `/assets/`,
-no-cache for the page, gzip for text assets, and the usual `nosniff` / `frame-ancestors` /
-`referrer` headers.
+styles and fonts (there is no inline script or style in `index.html`), no-cache for the page and
+for `/assets/` so a deploy is picked up at once, 30-day cache only for `/assets/fonts/` (stable
+names, never edited), gzip for text assets, and the usual `nosniff` / `frame-ancestors` /
+`referrer` headers. Assets referenced from `index.html` and `app.js` carry `?v=2`: bump that number
+when `site.css`, `app.js`, `data.js`, `fonts.css` or `compiler.js` change, so browsers holding the
+old 30-day copy fetch the new one.
 
 ## How it works
 
 - `assets/compiler.js` is the repository's own `checkSource` + `emitRust` (from `dist/`) bundled
   with esbuild as `window.TsorobanCompiler`. Compiling `examples/token` in the browser produced the
   same sha256 as Node in the test session (82 ms).
-- `emitRust().lineMap` (`{ rustLine: tsLine }`) drives the hover/click mapping. TS line height is
-  fixed at 20 px so the highlight band lands exactly on the line.
+- `emitRust().lineMap` (`{ rustLine: tsLine }`) tags the `// L32` comment lines. `spreadLineMap`
+  in `app.js` hands each tag down to the block under it (until a blank line, a dedent or `Ok(())`),
+  so hovering the code maps back too: token 19 tags -> 38 mapped lines (of 117), and so on. TS line
+  height is fixed at 20 px so the highlight band lands exactly on the line.
+- Editor diagnostics reuse `renderDiagnostic` (the same `.diag` markup as the security section).
 - The ledger table reads `DATA.contracts`, which `build-data.mjs` parses from the README table and
   fails loudly if the row count is not nine.
 - The security cases are plain strings in `app.js`, compiled on demand; the diagnostic text is not
@@ -95,6 +107,12 @@ into `assets/og.png`.
 
 ## Verified
 
+- Editor with a broken source (`requireAuthx()`): panel shows `TSB009 error, line 50` and
+  `TSB100 warning, line 49`, `1 error` chip, footer "not compiled, Rust is from the last valid
+  version", `.rust.stale`, copy disabled; fixing it clears all of it (`ok`, `compiled in 136 ms`),
+  checked at 1440 and 390 without overflow with the panel open.
+- Hover on Rust code (not only on `// L` comments) turns on the TS hit band and the gutter line
+  (`#ts-hit.on`, `.gl.hit` = 47 on `mint`).
 - 1440, 1024, 820, 768, 390 and 320 px: no horizontal overflow (`scrollWidth <= innerWidth`).
 - Real Tab navigation keeps a visible focus ring; `prefers-reduced-motion` disables transitions.
 - Contrast AA for text and code tokens (faint is 4.85:1 on panels; aqua 9.6:1; oxide 6.3:1).
@@ -111,3 +129,4 @@ into `assets/og.png`.
   it, or the live editor could stay disabled on slow connections.
 - On iOS, focusing the 12.5 px editor textarea may zoom the page; a 16 px mobile editor size or a
   separate "edit" mode would avoid it.
+- The share card was not previewed in any social network; the tags are absolute now.
