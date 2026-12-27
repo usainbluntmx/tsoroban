@@ -39,8 +39,8 @@ python3 -m http.server 8766 --bind 127.0.0.1
    generated snippet (`// L50` markers come from `emitRust`).
 4. **Testnet** (`#testnet`): the nine verified deployments parsed from the README table (id, wasm
    size, sha256), each id linking to stellar.expert.
-5. **Install** (`#install`): `npm install -g tsoroban`, then `init`, `check`, `test`; links to the npm
-   page and the language reference; notes `npx tsoroban` for no install.
+5. **Install** (`#install`): `npm install -g @zero-two-labs/tsoroban`, then `init`, `check`, `test`;
+   links to the npm page and the language reference; notes `npx @zero-two-labs/tsoroban`.
 6. Footer: version, license, repository.
 
 ## Files

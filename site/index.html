@@ -174,15 +174,15 @@ TSB103 — Warning: own funds sent without a stored voucher</pre>
   <section class="install" id="install" aria-labelledby="install-title">
     <div class="install-copy">
       <h2 id="install-title">Install it.</h2>
-      <p>One npm package brings the compiler, the MCP server and the LSP. <code>check</code>, <code>explain</code>, <code>fmt</code>, <code>mcp</code> and <code>lsp</code> run on Node 22.12 or newer alone; <code>build</code>, <code>test</code> and <code>deploy</code> also need the Rust toolchain and the Stellar CLI. No install: <code>npx tsoroban</code>.</p>
+      <p>One npm package brings the compiler, the MCP server and the LSP. <code>check</code>, <code>explain</code>, <code>fmt</code>, <code>mcp</code> and <code>lsp</code> run on Node 22.12 or newer alone; <code>build</code>, <code>test</code> and <code>deploy</code> also need the Rust toolchain and the Stellar CLI. No install: <code>npx @zero-two-labs/tsoroban</code>.</p>
       <div class="actions">
-        <a class="btn btn-primary" href="https://www.npmjs.com/package/tsoroban">tsoroban on npm</a>
+        <a class="btn btn-primary" href="https://www.npmjs.com/package/@zero-two-labs/tsoroban">tsoroban on npm</a>
         <a class="btn btn-ghost" href="https://github.com/usainbluntmx/tsoroban/blob/main/docs/language.md">Read the language reference</a>
       </div>
       <p class="facts">MIT license. 682 compiler tests, 157 generated Rust tests, nine wasm hashes verified on testnet.</p>
     </div>
     <div class="install-code">
-      <pre><span class="tok-com">$</span> npm install -g tsoroban
+      <pre><span class="tok-com">$</span> npm install -g @zero-two-labs/tsoroban
 <span class="tok-com">$</span> tsoroban init my-token --template token
 <span class="tok-com">$</span> tsoroban check my-token/my-token.ts
 <span class="tok-ok">ok</span>

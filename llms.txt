@@ -26,7 +26,7 @@
 
 ## Agent interface
 
-- MCP server over stdio: `tsoroban-mcp` or `npx tsoroban mcp`
+- MCP server over stdio: `tsoroban-mcp` or `npx @zero-two-labs/tsoroban mcp`
 - `build`/`deploy` are incremental (skip the compiler when the emitted Rust and wasm are unchanged;
   `--force` rebuilds)
 - Tools: `tsoroban_language`, `tsoroban_examples`, `tsoroban_explain`, `tsoroban_check`,

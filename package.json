@@ -1,5 +1,5 @@
 {
-  "name": "tsoroban",
+  "name": "@zero-two-labs/tsoroban",
   "version": "0.1.0",
   "description": "Write Soroban smart contracts in TypeScript. Compiles a typed TypeScript subset to auditable Rust for Stellar.",
   "license": "MIT",
@@ -23,6 +23,9 @@
   ],
   "engines": {
     "node": ">=22.12.0"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

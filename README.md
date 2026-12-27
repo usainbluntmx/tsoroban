@@ -42,7 +42,7 @@ same storage semantics, same bindings.
 ## How to run
 
 ```bash
-npm install -g tsoroban      # or use `npx tsoroban` without installing
+npm install -g @zero-two-labs/tsoroban      # or `npx @zero-two-labs/tsoroban`
 
 tsoroban init my-token --template token
 tsoroban check my-token/my-token.ts
@@ -286,8 +286,9 @@ server):
 }
 ```
 
-The server ships in the npm package: after `npm install -g tsoroban` the config above works as is.
-Without a global install use `{"command": "npx", "args": ["-y", "tsoroban", "mcp"]}`.
+The server ships in the npm package: after `npm install -g @zero-two-labs/tsoroban` the config above
+works as is. Without a global install use
+`{"command": "npx", "args": ["-y", "@zero-two-labs/tsoroban", "mcp"]}`.
 
 Editors can use the stdio LSP server instead: point the client's language-server command at
 `tsoroban-lsp` (or `node /abs/path/to/tsoroban/dist/src/cli.js lsp`) for `.ts` contract files and

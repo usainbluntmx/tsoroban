@@ -14,7 +14,7 @@ contract they can audit that started as TypeScript.
 
 ## Tools
 
-If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx tsoroban mcp`), use its tools:
+If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx @zero-two-labs/tsoroban mcp`), use its tools:
 
 | Tool | Purpose |
 |---|---|
