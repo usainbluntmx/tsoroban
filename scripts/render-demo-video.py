@@ -45,7 +45,8 @@ SECTIONS = [
             ("h2", "Soroban contracts in TypeScript."),
             ("h2", "Deploy auditable Rust."),
             ("gap", ""),
-            ("out", "github.com/usainbluntmx/tsoroban"),
+            ("cmd", "npm install -g @zero-two-labs/tsoroban"),
+            ("out", "github.com/usainbluntmx/tsoroban  ·  tsoroban.zerotwolabs.xyz"),
             ("dim", "Stellar Hacks: Full Orbit  ·  v0.1  ·  soroban-sdk 30.1.0  ·  wasm32v1-none"),
         ],
     },
@@ -172,7 +173,9 @@ SECTIONS = [
             ("accent", "CLI          init · doctor · explain · fmt · check · build · test · deploy"),
             ("out", "682 compiler tests · 157 generated Rust tests · 720 differential host cases"),
             ("gap", ""),
+            ("cmd", "npm install -g @zero-two-labs/tsoroban"),
             ("hero", "github.com/usainbluntmx/tsoroban"),
+            ("out", "tsoroban.zerotwolabs.xyz  ·  npm @zero-two-labs/tsoroban"),
         ],
     },
 ]
@@ -278,7 +281,7 @@ def section_video(
     voice_path: Path,
     workdir: Path,
 ) -> Path:
-    audio = duration_of(voice_path) + 0.5
+    audio = duration_of(voice_path) + 0.7
     font_bar = ImageFont.truetype(FONT_SANS_BOLD, 17)
     fonts = {
         "bar": font_bar,
