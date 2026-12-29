@@ -194,7 +194,8 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 The on-chain wasm hash matches the local sha256 for every row
 (`stellar contract info hash --contract-id <id> --network testnet`).
 
-A deployed contract instance is archived about 7 days after its last use, so
+A deployed contract instance is archived about 7 days after the last successful call that touched
+`@instance` storage (a token `transfer` does not), so
 `scripts/deploy-examples.sh` ends by extending every instance and wasm entry by 1,000,000 ledgers
 (`stellar contract extend --id/--wasm-hash ... --durability persistent --ledgers-to-extend`,
 about 58 days). The contracts in this table were extended to at least ledger ~7,458,564

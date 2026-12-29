@@ -357,8 +357,8 @@ State lives in class fields with one storage decorator:
 The compiler emits `DataKey` variants in PascalCase, reads scalar fields with `unwrap_or(0)` /
 `unwrap_or(false)` (or `unwrap()` for `Address`/`String`/`Symbol`), and extends TTLs: instance 7 days
 (threshold 6), persistent 30 days (threshold 29), using `DAY_IN_LEDGERS = 17_280`. The instance TTL
-is extended at the top of every public function that touches instance storage, so early `Err`
-returns still extend it. Persistent entries are extended on reads and writes, only when they exist
+is extended at the top of every public function that touches instance storage. A call that returns
+`Err` or traps extends nothing, because the host rolls back its changes. Persistent entries are extended on reads and writes, only when they exist
 (`if __o.is_some()`): calling `extend_ttl` on a missing key traps with
 `Error(Storage, MissingValue)`. `@temporary` entries are extended on writes only — reading one does
 not renew it; for security expiry store a deadline and compare it with `now()` or
