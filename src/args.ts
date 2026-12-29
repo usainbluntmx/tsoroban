@@ -116,6 +116,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
       if (BOOLEAN_FLAGS.has(name)) {
         if (eq !== -1) {
+          // The Stellar CLI prints "--send=yes" in its own messages; accept it as the same switch.
+          const value = body.slice(eq + 1);
+          if (name === "send" && (value === "yes" || value === "true")) {
+            flags[name] = true;
+            continue;
+          }
           throw new UsageError(`flag '--${name}' does not take a value`);
         }
         flags[name] = true;

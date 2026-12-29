@@ -1,6 +1,6 @@
 {
   "name": "@zero-two-labs/tsoroban",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Write Soroban smart contracts in TypeScript. Compiles a typed TypeScript subset to auditable Rust for Stellar.",
   "license": "MIT",
   "type": "module",

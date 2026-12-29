@@ -697,16 +697,22 @@ function bindLocal(next: FlowState, name: string, value: Expr | undefined, befor
   if (value.kind === "binary" && value.op === "-" && value.left.kind === "ident") {
     copyCredits(value.left.rustName ?? value.left.name, name);
   }
-  // `const nb = b + x; const nc = nb * 1n` (or `nb / 1n`): multiplying or dividing by one keeps
-  // the same value, so the credit survives too.
-  const isOne = (node: Expr): boolean => node.kind === "number" && Number(node.raw) === 1;
-  if (value.kind === "binary" && (value.op === "*" || value.op === "/")) {
-    if (value.left.kind === "ident" && isOne(value.right)) {
+  // `const nb = b + x; const nc = nb * 2n` (`1n * nb`, `nb * 1n`): multiplying by a constant of at
+  // least one never lowers the value, so the credit survives; dividing is only safe by one, and
+  // multiplying by zero clears it.
+  const atLeastOne = (node: Expr): boolean =>
+    node.kind === "number" && Number.isInteger(Number(node.raw)) && Number(node.raw) >= 1;
+  const byOne = (node: Expr): boolean => node.kind === "number" && Number(node.raw) === 1;
+  if (value.kind === "binary" && value.op === "*") {
+    if (value.left.kind === "ident" && atLeastOne(value.right)) {
       copyCredits(value.left.rustName ?? value.left.name, name);
     }
-    if (value.op === "*" && value.right.kind === "ident" && isOne(value.left)) {
+    if (value.right.kind === "ident" && atLeastOne(value.left)) {
       copyCredits(value.right.rustName ?? value.right.name, name);
     }
+  }
+  if (value.kind === "binary" && value.op === "/" && value.left.kind === "ident" && byOne(value.right)) {
+    copyCredits(value.left.rustName ?? value.left.name, name);
   }
   // `const nb = b + x; const nc = nb`: the credit survives a second copy.
   if (value.kind === "ident") {

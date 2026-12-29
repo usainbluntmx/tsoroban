@@ -42,10 +42,10 @@ if (contracts.length < 9 || contracts.length !== readmeRows) {
 }
 
 const payload = {
-  version: "0.3.1",
+  version: "0.3.2",
   examples,
   contracts,
-  counts: { compilerTests: 704, rustTests: 188 },
+  counts: { compilerTests: 705, rustTests: 188 },
 };
 writeFileSync(out, `window.TSOROBAN_DATA = ${JSON.stringify(payload)};\n`);
 console.log(

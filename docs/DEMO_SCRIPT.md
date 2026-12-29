@@ -48,7 +48,7 @@ is the exception: it plays `docs/demo-site.mp4`, a live capture of the browser c
    every time. The notes contract switches over a typed result: insufficient balance, bad amount
    and abort each map to its own error code instead of trapping."
 8. **demo · agents · thanks** — `bash scripts/demo-fresh.sh`, MCP server (8 tools), LSP server, CLI
-   commands (including `invoke`), test counts (704 compiler tests, 188 generated Rust tests),
+   commands (including `invoke`), test counts (705 compiler tests, 188 generated Rust tests),
    `npm install -g @zero-two-labs/tsoroban`, repo and site links.
    "A typed TypeScript client generated from the contract spec releases a funded escrow on chain.
    For agents, an MCP server with eight tools writes, checks, builds, tests and deploys contracts,
