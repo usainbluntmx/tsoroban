@@ -138,6 +138,20 @@ describe("init", () => {
     assert.match(readme, /tsoroban check my-notes\.ts/);
     assert.match(readme, /tsoroban explain TSB003/);
     assert.equal(readFileSync(join(dir, ".gitignore"), "utf8"), "out/\n");
+    // the deploy command of every template passes exactly its constructor arguments
+    for (const template of ["basic", "token", "sep41"] as const) {
+      const name = `${template}-app`;
+      assert.equal(initProject({ name, outDir: root, template }).ok, true);
+      const code = readFileSync(join(root, name, `${name}.ts`), "utf8");
+      const text = readFileSync(join(root, name, "README.md"), "utf8");
+      const params = /@constructor\s+init\(([^)]*)\)/.exec(code);
+      const deploy = /^tsoroban deploy .* --alias (\S+) -- (.*)$/m.exec(text);
+      assert.ok(params && deploy, template);
+      const expected = params[1]!.split(",").map((param) => param.split(":")[0]!.trim());
+      const flags = [...deploy[2]!.matchAll(/--([a-z]+)/g)].map((match) => match[1]);
+      assert.deepEqual(flags, expected, template);
+      assert.equal(deploy[1], name);
+    }
   });
 
   it("scaffolds the token template and passes check", () => {

@@ -167,7 +167,21 @@ export class Token {
 }
 `;
 
+/** Constructor arguments and one simulated read per template, so the generated commands run as written. */
+const README_COMMANDS: Record<TemplateName, { constructorArgs: string; read: string }> = {
+  basic: { constructorArgs: "--owner G...", read: "value" },
+  token: {
+    constructorArgs: '--admin G... --decimals 7 --name "My Token" --symbol MTK',
+    read: "balance --owner G...",
+  },
+  sep41: {
+    constructorArgs: '--admin G... --decimals 7 --name "My Token" --symbol MTK',
+    read: "balance --id G...",
+  },
+};
+
 function readme(name: string, file: string, template: TemplateName): string {
+  const { constructorArgs, read } = README_COMMANDS[template];
   return `# ${name}
 
 A Soroban contract written in the tsoroban TypeScript subset (${template} template).
@@ -178,11 +192,18 @@ A Soroban contract written in the tsoroban TypeScript subset (${template} templa
 tsoroban check ${file}                                # validate the subset rules
 tsoroban build ${file}                                # emit Rust, build the wasm under out/
 tsoroban test ${file}                                 # generated Rust unit tests via cargo test
-tsoroban deploy ${file} --network testnet --source <identity> --alias my-${name}   # deploy with Stellar CLI
 \`\`\`
 
-With a constructor that takes arguments, pass them after \`--\` on deploy, for example
-\`tsoroban deploy ${file} --network testnet --source dev --alias my-${name} -- --owner G...\`.
+Deploy to testnet, then call it. The constructor arguments go after \`--\`. Replace \`dev\` with your
+Stellar CLI identity and \`G...\` with an address (\`stellar keys address dev\` prints yours):
+
+\`\`\`bash
+stellar keys generate dev --network testnet --fund    # once, if you have no identity yet
+tsoroban deploy ${file} --network testnet --source dev --alias ${name} -- ${constructorArgs}
+tsoroban invoke ${name} --network testnet --source dev -- ${read}
+\`\`\`
+
+\`invoke\` simulates by default; add \`--send\` before \`--\` to submit a transaction.
 
 Useful while developing:
 

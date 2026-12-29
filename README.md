@@ -203,58 +203,9 @@ the token above). From that moment `refund` requires the buyer's signature, not 
 by default. Earlier deployments in this README are kept as history; `tso-escrow-open`
 (`CCDHGCAQ…`) is the retired escrow from before the refund fix.
 
-Transactions from the verified runs:
-
-- escrow release (demo run): `d4da5af90b7b1372801560c4b5f428402d9fd45a249da307520822bd813dc886`
-- registry register/bump (deploy script run): tx `efc0fa77a07f3b9d31244fdc71fd05dbc76fad55e02c3213942a71e227bce488`
-- self-contained judge demo run: token `CAYPZOHUEPFIFAVFRPL3UEDBSWC6OD4GXRYI6JIY6GOWP4T5YLU2NH5X`, release tx
-  `c2793bfc7bcea8890b6538c5d571b0cd5ee5c77691c6a9360c585bfb4506895f`
-- escrow refund after the deadline, signed by the buyer (`tso-escrow-late`): balance 8,498,400 →
-  8,499,400, tx `22af6239f019b85a19767705556b44d911fe454a0625a1c6c05e16d7e033fe10`
-- escrow refund before the deadline, signed by the seller (`tso-escrow-cancel`): tx
-  `6975eedce876b1eb3fa2c1558e3e86b956893e588b867b9444407d00e9129542`
-- escrow release smoke with 700 units (`tso-escrow-release`): tx
-  `41b923cf812b57688ac28dd6202f9a4ef934128bc483424188e96ce01ef1a4af`; registry redeployed as
-  `tso-registry`: `register` → `has` true → `bump` 3 → 8 → `scoreOf` 8 → `count` 1
-- current `tso-escrow` funded (250,000 TSO): tx `ba23a1c9c888a2571fd92b0704b6f75f510203c32da26644010df94541f5079e`;
-  a zero-amount escrow is rejected in `fund` with `Error(Contract, #4)` (InvalidAmount)
-- previous `tso-registry` `CBZXHRN4…` (capacity 10, before the `register` cap): `register` tx
-  `b941c1ed3c1987a4c4e78a0955934c31274821a021f26980d55bb7794f3b80f7`, `bump` by 100 caps at 100,
-  `deactivate` tx `b7c8646683d9068865d990ef617da42671fbe50a5f72eb20a0704cd6672e4613` (has → false,
-  count → 0), re-`register` tx `397fecb4ef743c0c0d42e4d6115c2b9b099eb436c8f8672e5b3a29a0c7ebd8ef`
-  (has → true, count → 1, score 7)
-- current `tso-registry` `CBWHAYIJ…` (capacity 10): `register(dev, 500)` tx
-  `556a4d02da2e4bc0918607267fcf7940ac37de8506931c52fe6aeaf55f7d5bdc` → `has` true, `scoreOf` **100**
-  and `count` 1 (register clamps above 100), `bump(dev, 100)` tx
-  `b6377aa00c5e3e42c62faba70247a2c89d23af7eb82d9499d61067cf3149b3fa` → still 100
-- current `tso-staking` `CA7ASNY2…`: `fundRewards(dev, 1000)` tx
-  `966bea0aacad0d2ce9c46d1a143ee358d72eed6a891ca560c40fd08bed68f0d6` → pool 1000; `claim(dev)` tx
-  `393f569c5f2428b51050e73c0a3baf3d3ae58a953ae4d123673b6f2797a555d2` → position 15, pool 990
-  (an early `claim` is `#3 TooEarly`, and a claim with an empty pool is `#4 RewardsExhausted`)
-- current `tso-notes`: `add` tx `66b1f43e914e9bca2126955e30eb64afc720c32f6adb94001810c0c2373b0306`; `hasNote(0)`
-  → true with `pinnedCount` still 0 (pure view); `pin(0)` tx
-  `b02598c6f61486e7cacba30eaab0dd0b0f428e7a2ca449fa4e31cfd7a2007ce9` → `pinnedCount` 1; `pin(5)`
-  fails with `Error(Contract, #2)` (NotFound)
-
-The flows exercised on testnet: `mint` → `balance` → `transfer` (with `Error(Contract, #2)` on
-insufficient balance and `Error(Auth, InvalidAction)` without the owner's signature), `fund` →
-`release` (buyer) and `refund` on the escrow — before the deadline `refund` requires the seller's
-signature, from the deadline on it requires the buyer's, a second `release`/`refund` returns
-`#3 AlreadyReleased`, and `fund` rejects a non-positive amount with `#4 InvalidAmount` —,
-`register` (clamps above 100) → `has` → `bump` (while loop, struct field reads, `@temporary` write,
-cap at 100) → `deactivate` (`has` false, `total` 0) → `register` again reusing the slot →
-`scoreOf` → `count` on the registry, `addLine` → `pay` → `ship` on the order (`statusOf` returns
-`Created` → `Paid` → `Shipped`, `lineStatus` returns the enum stored in the map), and `deposit` →
-`withdraw` on the vault (which calls the token contract through its generated `TokenClient`:
-share and `tokenBalance` move 1000 → 600, and the token records the vault's own balance), and
-`add` → `noteAt` → `hasNote` (pure view) → `pin` (auth + Vec push on state, rejects unknown indexes
-with `#2 NotFound`) → `setTag` → `tagAt` on the notes (Vec state and locals, strings, `for` loops
-with `break`/`continue`); a `pay` with an amount larger than the balance returns
-`Error(Contract, #3)` — the `tryCall` boolean turning the token's error into `TransferFailed`
-instead of a trap), and `describe`/`apply` on the board take a `Command` `@union` value
-(`Pause` for the unit variant; `{"Rename":"alpha"}` and `{"Add":["G...","5"]}` for payload
-variants), switch over it, bind the payload and update state/events; `Pause` then makes `Add`
-return `Error(Contract, #1)`.
+Every transaction of the verified runs, and the flows exercised on testnet, are in
+[`docs/deployments.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/deployments.md). The escrow release of the recorded demo is
+`d4da5af90b7b1372801560c4b5f428402d9fd45a249da307520822bd813dc886`.
 
 ## Demo
 
@@ -339,95 +290,19 @@ the repository for agents.
 
 ## What is not done yet
 
-Honest list of what a judge will not find in this repository:
+- **It is a subset.** No floating point, `try/catch`, template literals, string concatenation,
+  ternaries, async or private helper methods. Structs are read-only values.
+- **Cross-contract errors stay local.** `Result<T>` and `InvokeError` cannot be stored, returned or
+  passed as parameters.
+- **Generated tests are not full coverage.** They check construction, storage, rejected calls without
+  a signature and results the compiler can prove; your business logic still needs its own tests.
+- **The differential fuzzer** does not cover `switch`, structs, enums or `@client` calls yet.
+- **Testnet only**, and nobody outside the project has audited the compiler or the example contracts.
+- **Minimal editor support.** The LSP server reports diagnostics; it has no completion or hover, and
+  there is no packaged extension.
 
-- **Subset limits.** No floating point, no `try/catch`, no template literals or string
-  concatenation, no `for...in`, no generics beyond `Map<K, V>`, `Vec<T>` and the built-in
-  `Result<T>`, no async, no `?.` or ternaries. `Vec<T>` elements cannot be `Vec`/`Map`/`void`/client
-  types. `switch` only matches on enums/`@union`/`Result`/`InvokeError` values (no JS fallthrough;
-  `break` is rejected).
-- **Two kinds of enums.** `enum Status { Created, Paid }` gives unit variants; `@union interface
-  Command { Pause: void; Rename(name: string): void }` gives a payload enum (tagged union),
-  compiled to a `#[contracttype]` enum with `Clone, Debug, Eq, PartialEq` and tuple variants.
-  Payloads are consumed with an exhaustive `switch` (match semantics, no fallthrough). Neither kind
-  has explicit variant values, and enum state has no default, so the constructor must set it.
-- **Structs are read-only values.** Fields can be read (`profile.score`) and literal values built,
-  but there is no `profile.score = x` and no per-field storage: a change rewrites the whole struct
-  through `Map.set` or a state assignment.
-- **Cross-contract errors are a local `Result`.** `tryCall(handle.method(...))` returns a typed
-  `Result<T>` (`Result<void>` for a void method) that is switched over with
-  `Result.Ok`/`Result.Err(err)`; `InvokeError.Contract(code)` carries the callee's contract error
-  code and `InvokeError.Abort` means the callee trapped or the host call failed. There is no `?`
-  operator: `unwrapCall(res, Error.X)` is the short form when every failure maps to one variant
-  (it unwraps `Ok` and `throw`s `Error.X` on `Err`), otherwise use `switch`. `Result` and
-  `InvokeError` only live in locals: they cannot be stored in state, returned, passed as
-  parameters, or placed in structs, events, `Map` or `Vec` (`TSB023`). Client methods take and
-  return value types (scalars, `Address`, `string`, `Symbol`, structs, enums, payload enums,
-  `Vec`, `void`) — no `Map`.
-- **Generated Rust tests cover more than smoke, not full behaviour.** `tsoroban test` emits
-  `constructor_registers_the_contract`, `constructor_stores_state` (asserting the storage entries
-  the constructor wrote), one `try_<fn>` smoke call per exported function, and — for methods where
-  every path that returns, throws or falls through calls `requireAuth()` before exiting — a
-  `<fn>_without_auth_is_rejected` test that runs with a real `Env::default()` (no `mock_all_auths`)
-  and asserts the host error shape (`matches!(result, Err(Err(_)))` when the method can throw,
-  `result.is_err()` otherwise); `<fn>_rejects_default_arguments` for methods where a static pass
-  over the AST with default arguments and the default constructor state proves a specific
-  contract error (for example `escrow.fund` → `InvalidAmount`, `escrow.refund` → `NotFunded`,
-  `registry.register` → `Full`, `notes.pin` → `NotFound`); `<fn>_returns_default_value` when the
-  default call is provably a concrete value or a success — scalars (`counter.increment` → `1u32`,
-  `order.totalQty()` → `0u32`), strings (`notes.labelOf` → `"s"`), unit enum variants
-  (`order.statusOf()` → `crate::Status::Created`), structs, `Result` successes
-  (`notes.add` → `Ok(Ok(1u32))`, `order.addLine` → `Ok(Ok(()))`) — and one
-  `<fn>_rejects_arguments_<n>` / `<fn>_returns_value_<n>` per parameter that can take a different
-  value (1 for integers, `true` for booleans, `"t"` for strings, the next unit enum variant for
-  enums, every field bumped for structs), with the other parameters at their defaults. The ten
-  examples generate 188 tests on the host: 52 default-argument behavior assertions, 25 generated
-  argument cases (one per overridable parameter plus an all-alternates combination) and 111
-  registration, state, smoke and auth tests. The static pass
-  (`src/compiler/static-eval.ts`) is conservative: switches, loops that may run, unknown branches,
-  `Address` parameters, `Vec` returns and payload enums are skipped, and a `@client` call or
-  `unwrapCall` counts as a possible abort; it also aborts a single case when its simulated path
-  could trap on the host (integer overflow/underflow, division by zero, `Vec.set` out of range,
-  reading an unset non-default state entry, `requireAuth()` twice in one call, a trap while
-  evaluating an `emit(...)` payload), clones values like the language does (a local `Vec` copy is
-  independent of state, and pushing an unknown element makes it unknown), and has a step budget. CI's mutation check cannot catch a
-  method that fails for another reason before `requireAuth()` with default arguments. Methods
-  that can throw before `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no
-  auth-rejection test (they have error tests instead). Business logic beyond these deterministic
-  paths is covered by the compiler suite (704 tests with golden Rust files) and the on-chain runs
-  above.
-- **Differential fuzzing against a reference model.** `scripts/differential-fuzz.mjs` (CI) generates
-  deterministic random contracts (`src/compiler/fuzz-gen.ts` and `src/compiler/fuzz-addr.ts`,
-  fixed seed, configurable with `FUZZ_SEED`/`FUZZ_CONTRACTS`/`FUZZ_FUNCTIONS`) whose kinds rotate
-  `u32` / `i64` / `i128` / `Address`. Integer contracts mix arithmetic in the chosen type
-  (including overflow/underflow and division by zero traps; the signed kinds also get negative
-  inputs, truncating division and remainder signs), state writes, `Map`, `Vec` (state and local
-  copies, `u32` contracts only because `Vec` indices and `len()` are `u32`), `while`/`for`/
-  `for...of`, `break`/`continue`, and sibling branches reusing the same local name. Address
-  contracts cover equality against state and `contractAddress()`, `Map<Address, u32>`,
-  `Vec<Address>`, `isEmpty()` and `requireAuth()` on the stored owner under a real `Env` without
-  `mock_all_auths()`, so the host must abort exactly the paths where the model reaches it. `??`
-  fallbacks mix plain leaves with subtraction, division and state reads, which checks that the
-  fallback only runs when the value is missing. A JavaScript reference model evaluates the same
-  AST and predicts a value or a host trap; every function is called with 3 inputs on a fresh
-  contract instance. Default: 8 contracts × 30 functions × 3 calls = **240 functions, 720 host
-  executions (259 traps, 461 values, 0 differences with the default seed)**. Any mismatch fails
-  `cargo test` and the script; it does not cover `switch`, structs, enums or `@client` calls yet.
-- **No mainnet deployment.** Everything is on testnet.
-- **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
-  `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`
-  diagnostics for opened/changed files (full-text sync); it has no completion or hover yet, and
-  there is no packaged editor extension — point any LSP client at `tsoroban-lsp`. The TS source is
-  plain TypeScript, so Prettier formats it; `tsoroban fmt` formats the generated Rust with rustfmt.
-  Ergonomic CLI helpers: `tsoroban init` (basic, token and sep41 templates), `tsoroban invoke`
-  (call a deployed contract; simulated read unless `--send`), `tsoroban doctor`, `tsoroban explain`.
-- **The demo video is generated, with one live browser section.** `docs/demo.mp4` (2:19, 1280x720,
-  narrated, 4.1 MB) is rendered from the repository's real commands, hashes, contract ids and test
-  counts by `scripts/render-demo-video.py`; section 5 is `docs/demo-site.mp4`, a live capture of
-  the browser compiler recorded by `scripts/record-demo-site.py` (edit → Rust regenerates, TSB001
-  on its line, hover the line map). `docs/DEMO_SCRIPT.md` has the narration and the regeneration
-  steps. The GIF (`docs/demo.gif`) and transcript (`docs/demo-transcript.txt`) are real captured
-  runs.
+The full list, with the reason for each limit, is in
+[`docs/limitations.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/limitations.md).
 
 ## Layout
 
@@ -470,6 +345,8 @@ llms.txt            agent index of the repository
 docs/
   language.md       the accepted TypeScript subset, the Rust mapping, diagnostics
   security.md       trust boundaries, storage/auth/TTL rules, toolchain pins, residual risk
+  deployments.md    transactions and flows of the verified testnet runs
+  limitations.md    what the compiler and its tests do not cover, in detail
   performance.md    measured optimizations: startup, incremental builds, package size, CI
   demo.mp4          2:19 narrated walkthrough (scripts/render-demo-video.py)
   demo-site.mp4     raw browser recording played as section 5 (scripts/record-demo-site.py)
@@ -496,7 +373,7 @@ tests/
 
 ## Roadmap
 
-1. **v0.1** — `check`, `build`, `test`, `deploy`, typed-client demo, structs, user enums,
+1. **v0.3** — `check`, `build`, `test`, `deploy`, `invoke`, typed-client demo, structs, user enums,
    cross-contract client bindings, string literals, `Vec<T>`, `for`/`break`/`continue`, `tryCall`,
    payload enums (`@union`) with `switch`, typed cross-contract `Result<T>`/`InvokeError`,
    generated Rust tests, ten deployed examples (done).
