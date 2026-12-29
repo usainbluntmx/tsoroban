@@ -37,7 +37,7 @@ python3 -m http.server 8766 --bind 127.0.0.1
    live by the same `checkSource` the CLI uses.
 3. **Three ways in** (`#build`): TypeScript, Rust and agents; real command output and a real
    generated snippet (`// L50` markers come from `emitRust`).
-4. **Testnet** (`#testnet`): the nine verified deployments parsed from the README table (id, wasm
+4. **Testnet** (`#testnet`): the ten verified deployments parsed from the README table (id, wasm
    size, sha256), each id linking to stellar.expert.
 5. **Install** (`#install`): `npm install -g @zero-two-labs/tsoroban`, then `init`, `check`, `test`;
    links to the npm page and the language reference; notes `npx @zero-two-labs/tsoroban`.

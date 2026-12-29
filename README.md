@@ -11,9 +11,9 @@ Write Soroban smart contracts in **TypeScript**, deploy **auditable Rust**.
 Stellar toolchain. The deployed contract is a regular Soroban contract: same spec, same auth model,
 same storage semantics, same bindings.
 
-> **Status:** working v0.1 for Stellar Hacks: Full Orbit. `check`, `build`, `test`, `fmt`,
+> **Status:** working v0.2 for Stellar Hacks: Full Orbit. `check`, `build`, `test`, `fmt`,
 > `deploy`, `init`, `doctor`, `explain`, the MCP server and a minimal LSP server work end to end;
-> nine examples are deployed to Stellar testnet, a tenth is a complete SEP-41 token checked with
+> ten examples are deployed to Stellar testnet, one of them a complete SEP-41 token checked with
 > `soroban-sdk`'s own `TokenClient`, a typed-client demo moves tokens through a fresh
 > escrow, and the compiler covers structs, enums, payload enums (`@union`) with `switch`, `Vec<T>`,
 > `for`/`for...of`/`break`/`continue`, string literals and typed cross-contract
@@ -171,6 +171,7 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 | Notes | `examples/notes/notes.ts` | 6,718 B | `5fe938eff01843182a83a6d1099b9e7083043c463b5be09cdcde90d72753087d` | `CCRLHUEU4NR4P5ZTH3LN7IPHBT66S63OTHZYKJQ5KJRIECB42L32VJPK` |
 | Board | `examples/board/board.ts` | 4,515 B | `13180ccf7ece79392014cabef6eaea471fc06caccc9a7b8ecbcfb358bb698448` | `CAZYXGLCYQ76FY5HZIK6IZPNA6M64IT2ENBZP5H56FBCWVDT2BLZU2LM` |
 | Staking | `examples/staking/staking.ts` | 5,441 B | `282febc2672fad81f65322d3a95a4549135e7baa04149eeb2d7e9ab295692dd7` | `CA7ASNY262GOSORXL3JSM5X4PBWBH66C5UHWEZ7EJHPPMSEUEYQUOGXB` |
+| Sep41 | `examples/sep41/sep41.ts` | 7,759 B | `bca3ce72ee2f42170820223e196fcf97416a3a1f219a62aab7221d0777f22a64` | `CAKGMPQL33MHPRONJH3BWIQIXGK3JSBNHMGIJUROM5KDQCJKFU3CKIYV` |
 
 The on-chain wasm hash matches the local sha256 for every row
 (`stellar contract info hash --contract-id <id> --network testnet`).
@@ -178,7 +179,7 @@ The on-chain wasm hash matches the local sha256 for every row
 A deployed contract instance is archived about 7 days after its last use, so
 `scripts/deploy-examples.sh` ends by extending every instance and wasm entry by 1,000,000 ledgers
 (`stellar contract extend --id/--wasm-hash ... --durability persistent --ledgers-to-extend`,
-about 58 days). The contracts in this table were extended on 2026-12-26 to ledger ~7,458,564
+about 58 days). The contracts in this table were extended to at least ledger ~7,458,564
 (about 22 February 2027). Per-key entries written by users (token balances, staking positions)
 keep the 30-day TTL the generated code gives them. A submitted transaction that touches an entry
 renews it once less than 29 days remain; simulated reads do not. `stellar contract extend --id`
@@ -494,8 +495,8 @@ tests/
 1. **v0.1** — `check`, `build`, `test`, `deploy`, typed-client demo, structs, user enums,
    cross-contract client bindings, string literals, `Vec<T>`, `for`/`break`/`continue`, `tryCall`,
    payload enums (`@union`) with `switch`, typed cross-contract `Result<T>`/`InvokeError`,
-   generated Rust tests, nine deployed examples (done).
-2. Publish the package to npm and deploy to mainnet.
+   generated Rust tests, ten deployed examples (done).
+2. Deploy to mainnet.
 3. Agent tooling: MCP server (`tsoroban mcp`) and skill (`skills/tsoroban`) (done); expand the
    tools.
 
