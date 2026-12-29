@@ -129,6 +129,35 @@ describe("parseArgs", () => {
       usageError(["deploy", "a.ts", "--network", "testnet", "--source", "dev", "--send"]),
       /'--send' is only accepted by 'invoke'/,
     );
+    // The Stellar CLI tells the user to rerun with --send=yes; the CLI accepts that spelling too.
+    const sendYes = parseArgs([
+      "invoke",
+      "CAKGMPQL33MHPRONJH3BWIQIXGK3JSBNHMGIJUROM5KDQCJKFU3CKIYV",
+      "--network",
+      "testnet",
+      "--source",
+      "dev",
+      "--send=yes",
+      "--",
+      "balance",
+      "--id",
+      "GABC",
+    ]);
+    assert.deepEqual(sendYes.flags, { network: "testnet", source: "dev", send: true });
+    assert.match(
+      usageError([
+        "invoke",
+        "CAKGMPQL33MHPRONJH3BWIQIXGK3JSBNHMGIJUROM5KDQCJKFU3CKIYV",
+        "--network",
+        "testnet",
+        "--source",
+        "dev",
+        "--send=maybe",
+        "--",
+        "balance",
+      ]),
+      /flag '--send' does not take a value/,
+    );
   });
 
   it("turns the tokens after '--' into an invoke call", () => {

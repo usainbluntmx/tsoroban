@@ -504,7 +504,7 @@
     if (!compilerPromise) {
       compilerPromise = new Promise((resolve, reject) => {
         const script = document.createElement("script");
-        script.src = "assets/compiler.js?v=6";
+        script.src = "assets/compiler.js?v=7";
         script.onload = () => resolve(window.TsorobanCompiler);
         script.onerror = () => reject(new Error("compiler failed to load"));
         document.head.appendChild(script);

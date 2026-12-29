@@ -12,7 +12,7 @@ Stellar toolchain. The deployed contract is a regular Soroban contract: same spe
 same storage semantics, same bindings.
 
 > **Status:** working v0.3 for Stellar Hacks: Full Orbit. `check`, `build`, `test`, `fmt`,
-> `deploy`, `init`, `doctor`, `explain`, the MCP server and a minimal LSP server work end to end;
+> `deploy`, `invoke`, `init`, `doctor`, `explain`, the MCP server and a minimal LSP server work end to end;
 > ten examples are deployed to Stellar testnet, one of them a complete SEP-41 token checked with
 > `soroban-sdk`'s own `TokenClient`, a typed-client demo moves tokens through a fresh
 > escrow, and the compiler covers structs, enums, payload enums (`@union`) with `switch`, `Vec<T>`,
@@ -140,7 +140,7 @@ node dist/src/cli.js build examples/token/token.ts --out out --print-rust
 node dist/src/cli.js test examples/token/token.ts        # generates src/tests.rs and runs cargo test
 node dist/src/cli.js deploy examples/token/token.ts --out out --network testnet --source dev \
   --alias my-token -- --admin G... --decimals 7 --name "Demo" --symbol DMO
-node dist/src/cli.js invoke my-token --network testnet --source dev -- balance --id G...
+node dist/src/cli.js invoke my-token --network testnet --source dev -- balance --owner G...
 node dist/src/cli.js invoke my-token --network testnet --source dev --send -- mint --to G... --amount 100
 ```
 

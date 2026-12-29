@@ -177,7 +177,7 @@ SECTIONS = [
             ("accent", "MCP server   8 tools: language, examples, explain, check, build, test, deploy, invoke"),
             ("accent", "LSP server   tsoroban-lsp  ->  TSB diagnostics in your editor"),
             ("accent", "CLI          init · invoke · doctor · explain · fmt · check · build · test · deploy"),
-            ("out", "704 compiler tests · 188 generated Rust tests · 720 differential host cases"),
+            ("out", "705 compiler tests · 188 generated Rust tests · 720 differential host cases"),
             ("gap", ""),
             ("cmd", "npm install -g @zero-two-labs/tsoroban"),
             ("hero", "github.com/usainbluntmx/tsoroban"),
