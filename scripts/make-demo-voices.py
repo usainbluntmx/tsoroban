@@ -37,11 +37,12 @@ CLIPS = [
     "right regenerates; an unsupported type reports TSB001 on its line; hover a mapped Rust line and "
     "its TypeScript source lights up. The same compiler as the CLI, no install.",
     "tsoroban test writes host unit tests next to the generated contract, behind cfg test so the "
-    "wasm is untouched, and runs cargo test on them. One hundred fifty-seven tests pass across the "
-    "nine examples.",
-    "Nine examples are deployed to Stellar testnet, and the hash reported on chain matches the "
-    "local wasm every time. The notes contract switches over a typed result: insufficient balance, "
-    "bad amount and abort each map to its own error code instead of trapping.",
+    "wasm is untouched, and runs cargo test on them. One hundred eighty-eight tests pass across the "
+    "ten examples.",
+    "Ten examples are deployed to Stellar testnet, including a complete SEP-41 token with expiring "
+    "allowances, burn and muxed addresses, and the hash reported on chain matches the local wasm "
+    "every time. The notes contract switches over a typed result: insufficient balance, bad amount "
+    "and abort each map to its own error code instead of trapping.",
     "A typed TypeScript client generated from the contract spec releases a funded escrow on chain. "
     "For agents, an MCP server with eight tools writes, checks, builds, tests and deploys contracts, "
     "and a minimal LSP server publishes diagnostics to editors. Everything is public: compiler, "

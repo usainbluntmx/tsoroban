@@ -1,9 +1,23 @@
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-export type TemplateName = "basic" | "token";
+export type TemplateName = "basic" | "token" | "sep41";
 
-export const TEMPLATES: TemplateName[] = ["basic", "token"];
+export const TEMPLATES: TemplateName[] = ["basic", "token", "sep41"];
+
+/** Directory of the installed package (or repo root during development). */
+const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+/** The complete SEP-41 example, without the language-server reference line. */
+function sep41Template(): string {
+  const source = readFileSync(resolve(PACKAGE_ROOT, "examples", "sep41", "sep41.ts"), "utf8");
+  return source
+    .split("\n")
+    .filter((line) => !line.startsWith("/// <reference"))
+    .join("\n")
+    .replace(/^\n+/, "");
+}
 
 const RESERVED_CLASS_NAMES = new Set([
   "Error",
@@ -187,7 +201,7 @@ export function initProject(options: InitOptions): InitResult {
   const template: TemplateName = options.template ?? "basic";
   const name = options.name;
   if (!TEMPLATES.includes(template)) {
-    return { ok: false, error: `unknown template '${template}' (expected basic or token)` };
+    return { ok: false, error: `unknown template '${template}' (expected basic, token or sep41)` };
   }
   if (name.length > 40 || !NAME_PATTERN.test(name)) {
     return {
@@ -204,7 +218,8 @@ export function initProject(options: InitOptions): InitResult {
     return { ok: false, error: `directory '${directory}' already exists and is not empty` };
   }
   const file = `${name}.ts`;
-  const source = template === "token" ? TOKEN_TEMPLATE : basicTemplate(pascal, file);
+  const source =
+    template === "token" ? TOKEN_TEMPLATE : template === "sep41" ? sep41Template() : basicTemplate(pascal, file);
   mkdirSync(directory, { recursive: true });
   const files = [
     { path: file, content: source },

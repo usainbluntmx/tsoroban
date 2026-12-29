@@ -32,7 +32,8 @@ the Stellar CLI is skipped (pass `--force` on the CLI to rebuild anyway).
 
 Without MCP, run the CLI: `tsoroban check <file.ts>`, `tsoroban build <file.ts> --out out [--force]`,
 `tsoroban deploy <file.ts> --network testnet --source <identity> --alias <name> -- <ctor args>`,
-`tsoroban build <file.ts> --print-rust`, `tsoroban init <name> [--template basic|token]`,
+`tsoroban invoke <id|alias> --network testnet --source <identity> [--send] -- <fn> [--arg value ...]`,
+`tsoroban build <file.ts> --print-rust`, `tsoroban init <name> [--template basic|token|sep41]`,
 `tsoroban explain <TSB###>`, `tsoroban doctor`, `tsoroban fmt <file.ts>`, `tsoroban lsp` (stdio
 language server for editors).
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
-import { isValidNetwork, NETWORKS, parseArgs, UsageError } from "./args.js";
+import { isValidNetwork, NETWORKS, parseArgs, parseInvokeCall, UsageError } from "./args.js";
 import { explainDiagnostic, listDiagnosticCodes } from "./compiler/explain.js";
 import { initProject, type TemplateName } from "./compiler/init.js";
 import { formatDiagnostic, hasErrors } from "./diagnostics.js";
@@ -25,9 +25,14 @@ Commands:
                                   --deny-warnings fails on any warning
                                   --allow-warnings skips the mainnet TSB100/TSB103 gate
   test <file.ts> [--out dir]      Generate and run the Rust unit tests with cargo test
+  invoke <id|alias> [options] -- <fn> [--arg value ...]
+                                  Call a deployed contract with the Stellar CLI
+                                  --network <testnet|mainnet|futurenet|localnet>
+                                  --source <identity>
+                                  --send submits the transaction (default: simulate only)
   fmt <file.ts> [--check]         Print the generated Rust formatted with rustfmt
                                   --check exits 1 when the emitted Rust is not clean
-  init <name> [--out dir] [--template basic|token]
+  init <name> [--out dir] [--template basic|token|sep41]
                                   Scaffold a contract project (default template: basic)
   doctor [--json]                 Check the toolchain: node, cargo, wasm32v1-none, stellar, rustfmt
   explain <code>                  Explain a TSB### diagnostic and how to fix it
@@ -39,7 +44,8 @@ Options:
   -h, --help                      Show this help
   -v, --version                   Print the version
 
-Anything after \`--\` is passed to the contract constructor when deploying.
+Anything after \`--\` is passed to the contract constructor when deploying, or is the function name
+and its --name value arguments when invoking.
 `;
 
 function readSource(file: string): string | undefined {
@@ -148,6 +154,57 @@ export async function runDeploy(
   console.log(`hash: ${outcome.wasmHash}`);
   console.log(`contract: ${outcome.contractId}`);
   if (outcome.transactionHash) console.log(`tx: ${outcome.transactionHash}`);
+  return 0;
+}
+
+export async function runInvoke(
+  contract: string,
+  flags: Record<string, string | boolean>,
+  passthrough: string[],
+): Promise<number> {
+  const network = flags["network"];
+  if (typeof network !== "string") {
+    console.error("tsoroban: 'invoke' needs --network <testnet|mainnet|futurenet|localnet>");
+    return 2;
+  }
+  if (!isValidNetwork(network)) {
+    console.error(`tsoroban: unknown network '${network}' (expected ${NETWORKS.join(", ")})`);
+    return 2;
+  }
+  const source = flags["source"];
+  if (typeof source !== "string") {
+    console.error("tsoroban: 'invoke' needs --source <identity>");
+    return 2;
+  }
+  const call = parseInvokeCall(passthrough);
+  if (typeof call === "string") {
+    console.error(`tsoroban: ${call}`);
+    return 2;
+  }
+  const { runInvokeTool } = await import("./mcp/tools.js");
+  let outcome;
+  try {
+    outcome = runInvokeTool({
+      contractId: contract,
+      fn: call.fn,
+      args: call.args,
+      network,
+      identity: source,
+      send: flags["send"] === true,
+    });
+  } catch (error) {
+    console.error(`tsoroban: ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
+  }
+  if (outcome.stdout) console.log(outcome.stdout);
+  if (outcome.stderr) console.error(outcome.stderr);
+  if (!outcome.ok) {
+    if (outcome.error) console.error(`tsoroban: ${outcome.error}`);
+    return 1;
+  }
+  const { parseTransactionHash } = await import("./compiler/deploy.js");
+  const transactionHash = parseTransactionHash(`${outcome.stdout}\n${outcome.stderr}`);
+  if (transactionHash) console.log(`tx: ${transactionHash}`);
   return 0;
 }
 
@@ -288,6 +345,8 @@ export async function main(argv: string[]): Promise<number> {
       return runBuild(parsed.file as string, parsed.flags);
     case "deploy":
       return runDeploy(parsed.file as string, parsed.flags, parsed.passthrough);
+    case "invoke":
+      return runInvoke(parsed.file as string, parsed.flags, parsed.passthrough);
     case "test":
       return runTest(parsed.file as string, parsed.flags);
     case "init":

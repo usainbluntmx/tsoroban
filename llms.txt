@@ -32,8 +32,9 @@
   `--force` rebuilds)
 - Tools: `tsoroban_language`, `tsoroban_examples`, `tsoroban_explain`, `tsoroban_check`,
   `tsoroban_build`, `tsoroban_test`, `tsoroban_deploy`, `tsoroban_invoke`
-- CLI: `tsoroban check|build|test|fmt|deploy|init|doctor|explain|mcp|lsp` (`build`/`deploy` accept
-  `--deny-warnings`; mainnet and the MCP tools deny warnings by default)
+- CLI: `tsoroban check|build|test|fmt|deploy|invoke|init|doctor|explain|mcp|lsp` (`build`/`deploy` accept
+  `--deny-warnings`; mainnet and the MCP tools deny warnings by default; `invoke` simulates unless
+  `--send`; `init --template basic|token|sep41`)
 - Read-only methods: `@view` (error TSB028 if it writes state, calls `tokenTransfer`, or calls a
   `@client` method not marked `// @view` / `// @view: ...` (or single-line `/** @view */`) on the
   line immediately above it; other mentions get TSB102); intentionally open methods `@public`

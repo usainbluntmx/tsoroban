@@ -150,6 +150,20 @@ describe("init", () => {
     assert.deepEqual(checkSource(source, "gold.ts").diagnostics, []);
   });
 
+  it("scaffolds the sep41 template and passes check", () => {
+    const root = mkdtempSync(join(tmpdir(), "tsoroban-init-sep41-"));
+    const result = initProject({ name: "usd-token", outDir: root, template: "sep41" });
+    assert.equal(result.ok, true);
+    assert.equal(result.template, "sep41");
+    const source = readFileSync(join(root, "usd-token", "usd-token.ts"), "utf8");
+    assert.match(source, /export class Sep41 \{/);
+    assert.match(source, /allowance\(from: Address, spender: Address\)/);
+    assert.doesNotMatch(source, /<reference/);
+    assert.deepEqual(checkSource(source, "usd-token.ts").diagnostics, []);
+    const parsed = parseArgs(["init", "usd-token", "--template", "sep41"]);
+    assert.deepEqual(parsed.flags, { template: "sep41" });
+  });
+
   it("rejects bad names, reserved class names, unknown templates and non-empty directories", () => {
     const root = mkdtempSync(join(tmpdir(), "tsoroban-init-bad-"));
     assert.match(initProject({ name: "MyApp", outDir: root }).error ?? "", /kebab-case/);
