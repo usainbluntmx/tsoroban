@@ -50,9 +50,9 @@ and docs an agent needs.
 
 | `npm pack --dry-run` | Before | After |
 |---|---|---|
-| packed size | 176.9 kB | 250.5 kB |
+| packed size | 176.9 kB | 256.4 kB |
 | unpacked size | 936.3 kB | 1.2 MB |
-| files | 107 | 79 |
+| files | 107 | 83 |
 
 All three bins (`tsoroban`, `tsoroban-mcp`, `tsoroban-lsp`) live under `dist/src` and the packed
 tarball was installed and exercised in a clean directory.
