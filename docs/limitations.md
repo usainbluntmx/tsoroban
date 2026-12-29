@@ -74,7 +74,8 @@ Honest list of what a judge will not find in this repository:
   contract instance. Default: 8 contracts × 30 functions × 3 calls = **240 functions, 720 host
   executions (259 traps, 461 values, 0 differences with the default seed)**. Any mismatch fails
   `cargo test` and the script; it does not cover `switch`, structs, enums or `@client` calls yet.
-- **No mainnet deployment.** Everything is on testnet.
+- **No mainnet deployment.** Everything is on testnet; [mainnet.md](mainnet.md) has the checklist
+  for a first mainnet deploy.
 - **Minimal LSP, no VS Code extension, no custom TS formatter.** `tsoroban lsp` (bin
   `tsoroban-lsp`) is a stdio Language Server Protocol server that publishes the `TSB###`
   diagnostics for opened/changed files (full-text sync); it has no completion or hover yet, and

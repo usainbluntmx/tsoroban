@@ -170,7 +170,8 @@ and what a reviewer still has to check. Read this before deploying, especially o
   cross the CLI arguments, the MCP protocol or the compiler.
 - **Testnet by default.** The documentation, demos and CI use testnet. `--network mainnet` is
   possible with the same flow but spends real XLM and requires an explicit decision by the operator.
-  Verify the contract id and the wasm hash on an explorer before sharing it.
+  Verify the contract id and the wasm hash on an explorer before sharing it. The pre-mainnet
+  checklist is [mainnet.md](mainnet.md).
 - **Anyone with an MCP client can act with the aliases you configured.** Treat the MCP/LSP servers
   as local developer tools; restrict which identities exist in the keystore of a machine that runs
   agents, and review agent-initiated `deploy`/`invoke` calls.
@@ -187,7 +188,7 @@ and what a reviewer still has to check. Read this before deploying, especially o
 | The SEP-41 example answers `soroban-sdk`'s `TokenClient` (ten methods, events, expired and missing allowances, overspending, wrong signer) | `node scripts/sep41-check.mjs` |
 | Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
 | Semantics match a JS reference model on random contracts | `node scripts/differential-fuzz.mjs` (CI, 240 functions / 720 host calls across u32, i64, i128 and Address contracts: 259 traps + 461 values, 0 differences; seed configurable) |
-| Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 19 contracts incl. `vec-empty-isempty`, `fallback-laziness`, `chained-nullish`, `vault-withdraw` and a `language-surface` contract using every documented method) |
+| Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 20 contracts incl. `vec-empty-isempty`, `fallback-laziness`, `chained-nullish`, `vault-withdraw` and a `language-surface` contract using every documented method) |
 | Literal state writes and Vec get ?? roundtrip on the host | `node scripts/literal-state-check.mjs` (CI) |
 | Static behavior expectations are conservative | `npm test` (`tests/review-round7.test.ts`, `tests/review-round10.test.ts`) and `node scripts/behavior-fixtures-check.mjs` (CI, 12 host-abort/growing-loop/V5 fixtures) |
 | `??` fallback only runs when the value is missing | `npm test` (`tests/review-round10.test.ts`) and the differential fuzzer (non-leaf `??` fallbacks) |

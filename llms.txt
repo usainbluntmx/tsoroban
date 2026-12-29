@@ -9,6 +9,8 @@
 - [Security model](docs/security.md): trust boundaries, storage/auth/TTL rules, toolchain pins, residual risk
 - [Performance notes](docs/performance.md): measured startup, incremental builds, package size and CI numbers
 - [Limitations](docs/limitations.md): what the compiler and its generated tests do not cover
+- [Pre-mainnet checklist](docs/mainnet.md): TTL per entry type, the warning gate, what the analysis does not prove
+- [Comparison with hand-written Rust](docs/comparison.md): wasm sizes and host resources for the counter and token examples
 - [Verified testnet runs](docs/deployments.md): transactions and flows exercised on testnet
 - [AGENTS.md](AGENTS.md): commands, rules and status for AI agents and judges
 - [README.md](README.md): what it is, who it is for, how to run, verified testnet deployments
