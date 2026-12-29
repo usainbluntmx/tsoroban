@@ -12,6 +12,7 @@ builds the wasm with the official Stellar toolchain. The deployed contract is a 
 - Security model (trust boundaries, storage/auth/TTL, keys, residual risk): [`docs/security.md`](docs/security.md)
 - Performance notes (measured optimizations, declined CSE with data): [`docs/performance.md`](docs/performance.md)
 - Pre-mainnet checklist (TTL per entry type, the `--deny-warnings` gate, what the analysis does not prove): [`docs/mainnet.md`](docs/mainnet.md)
+- Generated wasm vs hand-written Rust (sizes, host resources, how to reproduce): [`docs/comparison.md`](docs/comparison.md)
 - Language reference and diagnostics list (`TSB001`-`TSB028` + `TSB100`-`TSB103`): [`docs/language.md`](docs/language.md)
 - Public README (what, who for, how to run): [`README.md`](README.md)
 
@@ -38,6 +39,7 @@ bash scripts/rust-tests.sh       # generates and runs the Rust host tests (cargo
 node scripts/sep41-check.mjs     # calls the SEP-41 example through soroban-sdk's TokenClient (cargo test)
 bash scripts/demo-fresh.sh       # self-contained: own keys, deploys, funds, releases (~40 s)
 bash scripts/demo-sep41.sh       # SEP-41 token end to end: init template, deploy, mint, approve, transfer_from, muxed, burn
+bash scripts/compare-rust.sh     # generated wasm vs hand-written Rust: sizes, lines and host resources
 ```
 
 `bash scripts/demo-fresh.sh` is the one command that demonstrates everything. `npm run demo` also

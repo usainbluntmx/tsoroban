@@ -102,6 +102,7 @@ npm run demo                  # releases the open escrow below with the local `d
 # docs/demo.mp4               -> 2:19 narrated walkthrough (rendered by scripts/render-demo-video.py)
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
 bash scripts/demo-sep41.sh        # SEP-41 token end to end: init template, deploy, mint, approve, transfer_from, muxed transfer, burn
+bash scripts/compare-rust.sh      # generated wasm vs hand-written Rust: sizes, lines and host resources (docs/comparison.md)
 bash scripts/verify-examples.sh   # compiles the ten examples and checks the wasm artifacts
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
 node scripts/property-check.mjs   # compile 20 accepted corpus contracts with cargo check (CI)
@@ -168,7 +169,8 @@ on the line above it); the advisory `TSB101` never blocks them.
 See [docs/language.md](https://github.com/usainbluntmx/tsoroban/blob/main/docs/language.md) for the accepted TypeScript subset, the Rust mapping and
 the `TSB###` diagnostics, [`docs/security.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/security.md) for the trust model and
 [`docs/performance.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/performance.md) for the measured optimizations.
-[`docs/mainnet.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/mainnet.md) is the pre-mainnet checklist. `AGENTS.md` has the
+[`docs/mainnet.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/mainnet.md) is the pre-mainnet checklist;
+[`docs/comparison.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/comparison.md) compares the generated wasm with hand-written Rust. `AGENTS.md` has the
 short version for AI agents.
 
 ## Verified testnet deployments
@@ -364,6 +366,7 @@ docs/
   deployments.md    transactions and flows of the verified testnet runs
   limitations.md    what the compiler and its tests do not cover, in detail
   mainnet.md        what the toolchain enforces on mainnet and the pre-deploy checklist
+  comparison.md     generated wasm vs hand-written Rust: sizes and host resources
   performance.md    measured optimizations: startup, incremental builds, package size, CI
   demo.mp4          2:19 narrated walkthrough (scripts/render-demo-video.py)
   demo-site.mp4     raw browser recording played as section 5 (scripts/record-demo-site.py)
