@@ -312,6 +312,8 @@ class TestsEmitter {
     switch (name) {
       case "Address":
         return "soroban_sdk::Address";
+      case "MuxedAddress":
+        return "soroban_sdk::MuxedAddress";
       case "String":
         return "soroban_sdk::String";
       case "Symbol":
@@ -357,6 +359,8 @@ class TestsEmitter {
         return "false";
       case "Address":
         return "soroban_sdk::Address::generate(&env)";
+      case "MuxedAddress":
+        return "soroban_sdk::MuxedAddress::from(soroban_sdk::Address::generate(&env))";
       case "Symbol":
         return 'soroban_sdk::Symbol::new(&env, "s")';
       case "string":

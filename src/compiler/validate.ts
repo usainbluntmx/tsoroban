@@ -24,10 +24,13 @@ import {
   isScalar,
   isVec,
   sameType,
+  MUXED_ADDRESS,
   type TypeRef,
 } from "./types.js";
 
 const OPTION = "Option";
+/** Types an optional event field can have: data fields, never topics. */
+const OPTIONAL_EVENT_TYPES = new Set(["u32", "u64", "i64", "i128", "bool", "string"]);
 const NOT_VEC = Symbol("not-a-vec-call");
 const MAX_NAME = 30;
 const U32_MAX = 4294967295n;
@@ -48,6 +51,7 @@ const RESERVED_TYPES = new Set([
   "String",
   "Symbol",
   "Address",
+  "MuxedAddress",
   "Vec",
   "TokenClient",
   "IntoVal",
@@ -78,6 +82,26 @@ function optionOf(inner: TypeRef): TypeRef {
 }
 
 
+
+/** Largest ledger key the network accepts (contract_data_key_size_bytes). */
+const MAX_LEDGER_KEY_BYTES = 250;
+
+/** XDR size of a string or symbol: a length and the bytes, padded to four. */
+function xdrText(length: number): number {
+  return 4 + Math.ceil(length / 4) * 4;
+}
+
+/**
+ * XDR size of the ledger key `DataKey::Field(Struct { ... })`, counting account addresses and
+ * empty strings and symbols: what it takes before any text the caller chooses.
+ */
+function structKeyBytes(rustVariant: string, fields: { name: string; type: TypeRef }[]): number {
+  const valueBytes: Record<string, number> = { u32: 8, bool: 8, u64: 12, i64: 12, i128: 20, Address: 44 };
+  const variant = 4 + xdrText(rustVariant.length);
+  const entries = fields.map((field) => 4 + xdrText(field.name.length) + (valueBytes[field.type.name] ?? 8));
+  // Entry kind, contract address and durability; the enum as a vec; the struct as a map.
+  return 4 + 36 + 4 + 12 + variant + 12 + entries.reduce((sum, size) => sum + size, 0);
+}
 
 function isOption(type: TypeRef): boolean {
   return type.name === OPTION;
@@ -276,7 +300,7 @@ function containsEffect(expr: Expr, ctx: FlowContext): boolean {
   let found = false;
   walkExpr(expr, {
     onExpr: (node) => {
-      if (found || node.kind !== "call") return;
+      if (found || node.kind !== "call" || node.muxedPart !== undefined) return;
       const callee = node.callee;
       if (callee.kind === "ident") {
         if (callee.name === "tokenTransfer" || callee.name === "tryCall" || callee.name === "unwrapCall") {
@@ -302,6 +326,12 @@ function containsEffect(expr: Expr, ctx: FlowContext): boolean {
   return found;
 }
 
+/** `to.address()` on a MuxedAddress parameter stands for `to` itself. */
+function muxedSource(expr: Expr): Expr | undefined {
+  if (expr.kind !== "call" || expr.muxedPart !== "address" || expr.callee.kind !== "prop") return undefined;
+  return expr.callee.object;
+}
+
 function isContractAddressExpr(expr: Expr, state: FlowState): boolean {
   if (expr.kind === "call" && expr.callee.kind === "ident" && expr.callee.name === "contractAddress") {
     return true;
@@ -314,6 +344,8 @@ function isContractAddressExpr(expr: Expr, state: FlowState): boolean {
 function isMaybeOwnExpr(expr: Expr, state: FlowState): boolean {
   if (isContractAddressExpr(expr, state)) return false;
   if (expr.kind === "ident") return state.maybeLocals.has(expr.rustName ?? expr.name);
+  const muxed = muxedSource(expr);
+  if (muxed) return isMaybeOwnExpr(muxed, state);
   if (expr.kind === "prop" || expr.kind === "call") return true;
   if (expr.kind === "nullish") {
     return isMaybeOwnExpr(expr.left, state) || isMaybeOwnExpr(expr.right, state);
@@ -426,6 +458,8 @@ function contractAddressGuard(expr: Expr): { local: string; equal: boolean } | u
 
 /** Stable name of an address expression: a local/parameter, or a field path of one (`p.to`). */
 function factName(expr: Expr, state: FlowState): string | undefined {
+  const muxed = muxedSource(expr);
+  if (muxed) return factName(muxed, state);
   let raw: string | undefined;
   if (expr.kind === "ident") raw = expr.rustName ?? expr.name;
   else if (expr.kind === "prop" && !expr.enumOf && expr.object.kind !== "this") {
@@ -1267,7 +1301,9 @@ function authParamFinding(
   fields: Map<string, StateField>,
   ctx: FlowContext,
 ): AuthParamFinding | undefined {
-  const addressParams = method.params.filter((param) => param.type.name === "Address");
+  const addressParams = method.params.filter(
+    (param) => param.type.name === "Address" || param.type.name === MUXED_ADDRESS,
+  );
   if (addressParams.length === 0) return undefined;
   const paramNames = new Set(addressParams.map((param) => param.name));
   const authorized = new Set<string>();
@@ -1285,6 +1321,11 @@ function authParamFinding(
   const paramOf = (name: string): string | undefined => {
     if (paramNames.has(name)) return name;
     return paramAliases.get(name);
+  };
+  /** Same for an expression: a name, or `to.address()` on a MuxedAddress parameter. */
+  const paramOfExpr = (expr: Expr): string | undefined => {
+    const source = muxedSource(expr) ?? expr;
+    return source.kind === "ident" ? paramOf(source.name) : undefined;
   };
   const isStateExpr = (expr: Expr): boolean => {
     if (expr.kind === "prop" && !expr.enumOf && expr.object.kind === "this") return true;
@@ -1331,7 +1372,7 @@ function authParamFinding(
           }
           // Alias of an Address parameter (add-only, so a sibling block redeclaring the same name
           // cannot drop a real alias).
-          const aliasOf = init.kind === "ident" ? paramOf(init.name) : undefined;
+          const aliasOf = paramOfExpr(init);
           const declared = stmt.kind === "var" ? stmt.name : stmt.target.kind === "local" ? stmt.target.name : undefined;
           if (aliasOf !== undefined && declared !== undefined) paramAliases.set(declared, aliasOf);
         }
@@ -1346,8 +1387,8 @@ function authParamFinding(
       if (expr.kind !== "call" || expr.callee.kind !== "prop") return;
       const callee = expr.callee;
       if (callee.name === "requireAuth" && isStateExpr(callee.object)) stateAuth = true;
-      if (callee.name === "requireAuth" && callee.object.kind === "ident") {
-        const param = paramOf(callee.object.name);
+      if (callee.name === "requireAuth") {
+        const param = paramOfExpr(callee.object);
         if (param !== undefined) authorized.add(param);
       }
       if (
@@ -1397,12 +1438,12 @@ function authParamFinding(
     if (expr.kind !== "binary") return undefined;
     if (expr.op !== "==" && expr.op !== "!=" && expr.op !== "===" && expr.op !== "!==") return undefined;
     const equal = expr.op === "==" || expr.op === "===";
-    const leftParam = expr.left.kind === "ident" ? paramOf(expr.left.name) : undefined;
+    const leftParam = paramOfExpr(expr.left);
     if (leftParam !== undefined && isStateExpr(expr.right)) {
       if (!authorized.has(leftParam)) return undefined;
       return { param: leftParam, equal };
     }
-    const rightParam = expr.right.kind === "ident" ? paramOf(expr.right.name) : undefined;
+    const rightParam = paramOfExpr(expr.right);
     if (rightParam !== undefined && isStateExpr(expr.left)) {
       if (!authorized.has(rightParam)) return undefined;
       return { param: rightParam, equal };
@@ -1643,11 +1684,11 @@ class Validator {
       }
       const key = type.args[0] as TypeRef;
       const value = type.args[1] as TypeRef;
-      if (!isScalar(key)) {
+      if (!this.isMapKey(key)) {
         this.error(
           "TSB007",
           at,
-          `Map keys must be scalar types (got ${describe(key)}) in ${where}`,
+          `Map keys must be scalar types or structs of scalar fields (got ${describe(key)}) in ${where}`,
         );
         return false;
       }
@@ -1688,11 +1729,26 @@ class Validator {
       }
       return true;
     }
+    if (type.name === MUXED_ADDRESS) {
+      this.error(
+        "TSB002",
+        at,
+        `MuxedAddress is only allowed as a contract method parameter (got it in ${where}); store and pass on to.address()`,
+      );
+      return false;
+    }
     if (!this.isValueType(type)) {
       this.error("TSB002", at, `unknown type '${describe(type)}' in ${where}`);
       return false;
     }
     return true;
+  }
+
+  /** A Map key: a scalar, or a struct whose fields are all scalars (a composite key). */
+  private isMapKey(type: TypeRef): boolean {
+    if (isScalar(type)) return true;
+    const struct = this.structs.get(type.name);
+    return struct !== undefined && struct.fields.length > 0 && struct.fields.every((field) => isScalar(field.type));
   }
 
   private isValueType(type: TypeRef): boolean {
@@ -1910,7 +1966,14 @@ class Validator {
           this.error("TSB007", field, `Map is not allowed in event '${event.name}'`);
           continue;
         }
-        this.validateTypeRef(field.type, field, `event '${event.name}'`);
+        if (!this.validateTypeRef(field.type, field, `event '${event.name}'`)) continue;
+        if (field.optional === true && !OPTIONAL_EVENT_TYPES.has(field.type.name)) {
+          this.error(
+            "TSB012",
+            field,
+            `optional event field '${field.name}' must be a number, bool or string: Address and Symbol fields are topics and are always present`,
+          );
+        }
       }
     }
   }
@@ -2061,9 +2124,25 @@ class Validator {
         }
         const key = field.type.args[0] as TypeRef;
         const value = field.type.args[1] as TypeRef;
-        if (!isScalar(key)) {
-          this.error("TSB007", field, `Map key in '${field.name}' must be a scalar type`);
+        if (!this.isMapKey(key)) {
+          this.error(
+            "TSB007",
+            field,
+            `Map key in '${field.name}' must be a scalar type or a struct whose fields are all scalar`,
+          );
           continue;
+        }
+        const keyStruct = this.structs.get(key.name);
+        if (keyStruct) {
+          const bytes = structKeyBytes(pascalCase(field.name), keyStruct.fields);
+          if (bytes > MAX_LEDGER_KEY_BYTES) {
+            this.error(
+              "TSB007",
+              field,
+              `Map key '${key.name}' in '${field.name}' needs at least ${bytes} bytes and the network rejects ledger keys over ${MAX_LEDGER_KEY_BYTES}: use fewer fields or shorter names`,
+            );
+            continue;
+          }
         }
         if (value.name === "Result" || value.name === "InvokeError") {
           this.error("TSB023", field, `${describe(value)} cannot be stored in '${field.name}'`);
@@ -2163,6 +2242,7 @@ class Validator {
         this.error("TSB002", param, `parameter '${param.name}' cannot be void`);
         continue;
       }
+      if (param.type.name === MUXED_ADDRESS && !method.isConstructor) continue;
       this.validateTypeRef(param.type, param, `parameter '${param.name}'`);
     }
 
@@ -2180,7 +2260,9 @@ class Validator {
       hasExternal: false,
       movesOwnFunds: false,
       contractAddressLocals: new Set<string>(),
-      hasAddressParam: method.params.some((param) => param.type.name === "Address"),
+      hasAddressParam: method.params.some(
+        (param) => param.type.name === "Address" || param.type.name === MUXED_ADDRESS,
+      ),
       branchDepth: 0,
       loopDepth: 0,
       switchCaseDepth: 0,
@@ -2425,6 +2507,7 @@ class Validator {
     });
     const typeMayCarryAddress = (type: TypeRef): boolean =>
       type.name === "Address" ||
+      type.name === MUXED_ADDRESS ||
       isVec(type) ||
       this.structs.has(type.name) ||
       this.enums.has(type.name);
@@ -2987,7 +3070,7 @@ class Validator {
       this.error(
         "TSB011",
         at,
-        `${what}: Map.get(...) returns an optional value; unwrap it with '?? <default>'`,
+        `${what}: this value is optional (Map.get, Vec.get and MuxedAddress.id can miss); unwrap it with '?? <default>'`,
       );
       return;
     }
@@ -2995,7 +3078,7 @@ class Validator {
       this.error(
         code,
         at,
-        `${what}: expected ${describe(expected)}, got ${describe(actual)}`,
+        `${what}: expected ${describe(expected)}, got ${describe(actual)}${actual.name === MUXED_ADDRESS && expected.name === "Address" ? " (use .address())" : ""}`,
       );
     }
   }
@@ -3121,7 +3204,7 @@ class Validator {
           this.error(
             "TSB011",
             expr,
-            "'??' can only be applied to a Map.get(...) result",
+            "'??' can only be applied to an optional value: Map.get(...), Vec.get(...) or MuxedAddress.id()",
           );
           return undefined;
         }
@@ -3181,7 +3264,7 @@ class Validator {
       this.error(
         "TSB011",
         expr,
-        `Map.get(...) returns an optional value; unwrap it with '?? <default>' before reading '.${expr.name}'`,
+        `this value is optional (Map.get, Vec.get and MuxedAddress.id can miss); unwrap it with '?? <default>' before reading '.${expr.name}'`,
       );
       return undefined;
     }
@@ -3521,6 +3604,13 @@ class Validator {
           }
           return { name: "u64", args: [] };
         }
+        case "ledgerSequence": {
+          if (expr.args.length !== 0) {
+            this.error("TSB009", expr, "ledgerSequence() takes no arguments");
+            return undefined;
+          }
+          return { name: "u32", args: [] };
+        }
         default:
           this.error("TSB002", expr, `unknown function '${callee.name}'`);
           return undefined;
@@ -3535,6 +3625,10 @@ class Validator {
           callee.object.rustName = local.rustName;
           return this.inferClientCall(expr, callee.name, local.type.name, state);
         }
+      }
+      // MuxedAddress parameters: to.address() and to.id()
+      if (callee.object.kind === "ident" && state.locals.get(callee.object.name)?.type.name === MUXED_ADDRESS) {
+        return this.inferMuxedCall(expr, callee, state);
       }
       // Vec methods: len, isEmpty, get, push, set
       const vecResult = this.tryInferVecCall(expr, callee, state);
@@ -3634,6 +3728,29 @@ class Validator {
 
     this.error("TSB009", expr, "unsupported call expression");
     return undefined;
+  }
+
+  /** `to.address()` is the plain Address; `to.id()` is the u64 id of an `M...` address, or missing. */
+  private inferMuxedCall(
+    expr: Extract<Expr, { kind: "call" }>,
+    callee: Extract<Expr, { kind: "prop" }>,
+    state: FnState,
+  ): TypeRef | undefined {
+    this.infer(callee.object, undefined, state);
+    if (callee.name === "requireAuth") {
+      this.error("TSB008", expr, "requireAuth() is only available on Address values: use to.address().requireAuth()");
+      return undefined;
+    }
+    if (callee.name !== "address" && callee.name !== "id") {
+      this.error("TSB009", expr, `a MuxedAddress only supports .address() and .id(), not '.${callee.name}(...)'`);
+      return undefined;
+    }
+    if (expr.args.length !== 0) {
+      this.error("TSB009", expr, `MuxedAddress.${callee.name}() takes no arguments`);
+      return undefined;
+    }
+    expr.muxedPart = callee.name;
+    return callee.name === "address" ? { name: "Address", args: [] } : optionOf({ name: "u64", args: [] });
   }
 
   private tryInferVecCall(
@@ -3795,6 +3912,14 @@ class Validator {
       }
       const rawActual = this.infer(prop.value, undefined, state);
       let actual = rawActual;
+      if (field.optional === true && rawActual) {
+        // `to_muxed_id: to.id()` passes the optional id through; any other value is present.
+        if (isOption(rawActual) && prop.value.kind === "call" && prop.value.muxedPart === "id") {
+          actual = rawActual.args[0] as TypeRef;
+        } else {
+          prop.wrapSome = true;
+        }
+      }
       if (
         prop.value.kind === "string" &&
         field.type.name === "Symbol" &&
@@ -3821,7 +3946,7 @@ class Validator {
       }
     }
     for (const field of event.fields) {
-      if (!seen.has(field.name)) {
+      if (!seen.has(field.name) && field.optional !== true) {
         this.error("TSB012", objectArg, `event '${event.name}': missing field '${field.name}'`);
       }
     }
@@ -3853,7 +3978,7 @@ class Validator {
     let left = this.infer(expr.left, undefined, state);
     if (!left) return undefined;
     if (isOption(left)) {
-      this.error("TSB011", expr.left, "Map.get(...) returns an optional value; unwrap it with '?? <default>'");
+      this.error("TSB011", expr.left, "this value is optional (Map.get, Vec.get and MuxedAddress.id can miss); unwrap it with '?? <default>'");
       return undefined;
     }
     const right = this.infer(expr.right, left, state);

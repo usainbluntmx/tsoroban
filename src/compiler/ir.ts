@@ -9,6 +9,8 @@ import { isMap, type Durability, type TypeRef } from "./types.js";
 export interface IRField {
   name: string;
   type: TypeRef;
+  /** Optional @event field: emitted as Option<T>. */
+  optional?: boolean;
 }
 
 export interface IRStruct {
@@ -253,7 +255,11 @@ export function buildIR(ast: SubsetAST): ContractIR {
     })),
     events: ast.events.map((event) => ({
       name: event.name,
-      fields: event.fields.map((field) => ({ name: field.name, type: field.type })),
+      fields: event.fields.map((field) => ({
+        name: field.name,
+        type: field.type,
+        ...(field.optional === true ? { optional: true } : {}),
+      })),
     })),
     state,
     functions,

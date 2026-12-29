@@ -17,7 +17,7 @@ python3 -m http.server 8766 --bind 127.0.0.1
    large, and the compiler window spans the full 1280 px below them at a fixed height (see `Compact
    view` below). With `Full file` both panels show the whole file: they grow with the content and wrap long lines (no inner scroll, no clipped lines). The TS pane
    is the textarea layered over a `<pre>`; each TS line is a block `.tl` with its number as
-   `::before`, so the gutter follows wrapped lines. Tabs `token.ts`, `escrow.ts`, `staking.ts`;
+   `::before`, so the gutter follows wrapped lines. Tabs `token.ts`, `sep41.ts`, `escrow.ts`, `staking.ts`;
    editable TypeScript; generated Rust with its line map (hover a mapped Rust line: it turns
    oxide, its TS block gets `.hit`, the footer reads `Rust 65 is TypeScript 33`; click selects that
    TS line and scrolls it into view); live recompile on edit; `Copy Rust`. Errors and warnings show
@@ -109,7 +109,7 @@ old 30-day copy fetch the new one.
   numbers, so there is no separate gutter to keep in sync.
 - Editor diagnostics reuse `renderDiagnostic` (the same `.diag` markup as the security section).
 - The ledger table reads `DATA.contracts`, which `build-data.mjs` parses from the README table and
-  fails loudly if the row count is not nine.
+  fails loudly if it cannot read every row or there are fewer than nine.
 - The security cases are plain strings in `app.js`, compiled on demand; the diagnostic text is not
   copied, it is produced by the compiler at runtime.
 

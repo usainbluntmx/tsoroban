@@ -46,6 +46,7 @@ describe("validate: clean contracts", () => {
     "notes/notes.ts",
     "board/board.ts",
     "staking/staking.ts",
+    "sep41/sep41.ts",
   ]) {
     it(`accepts examples/${example}`, () => {
       const source = readFileSync(examplePath(example), "utf8");
@@ -205,8 +206,8 @@ describe("validate: storage", () => {
     "TSB007",
   );
   expectCode(
-    "Map with a struct key",
-    "interface K { a: u32 }\n" +
+    "Map with a struct key that has a Vec field",
+    "interface K { a: Vec<u32> }\n" +
       contract("  @persistent m: Map<K, i128>;\n  f(): void { }"),
     "TSB007",
   );

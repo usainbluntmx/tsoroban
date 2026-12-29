@@ -47,5 +47,6 @@ jobs:
       - run: node scripts/auth-mutation-check.mjs
       - run: node scripts/literal-state-check.mjs
       - run: node scripts/behavior-fixtures-check.mjs
+      - run: node scripts/sep41-check.mjs
       - run: node scripts/differential-fuzz.mjs
       - run: bash scripts/rust-tests.sh

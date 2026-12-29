@@ -21,7 +21,7 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 682 tests, no network needed
+npm test                         # tsc + node:test, 699 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
@@ -30,9 +30,10 @@ node dist/src/cli.js doctor                      # toolchain report (--json for 
 node dist/src/cli.js explain TSB003              # diagnostic help
 node dist/src/cli.js fmt examples/counter/counter.ts   # emitted Rust via rustfmt
 node dist/src/cli.js lsp                        # stdio LSP server (editor diagnostics)
-bash scripts/verify-examples.sh  # builds the nine examples with stellar contract build
+bash scripts/verify-examples.sh  # builds the ten examples with stellar contract build
 bash scripts/warnings-check.sh   # cargo rustc -D warnings on every generated crate (must be clean)
 bash scripts/rust-tests.sh       # generates and runs the Rust host tests (cargo test)
+node scripts/sep41-check.mjs     # calls the SEP-41 example through soroban-sdk's TokenClient (cargo test)
 bash scripts/demo-fresh.sh       # self-contained: own keys, deploys, funds, releases (~40 s)
 ```
 
@@ -68,6 +69,11 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 - Struct literals carry their resolved type on the AST node (`ObjectExpr.structName`, set by the
   validator, read by the emitter). Enum variant references carry `PropAccess.enumOf`. Keep that
   boundary: the emitter never re-infers types.
+- `CallExpr.muxedPart` marks `to.address()` / `to.id()` on a `MuxedAddress` parameter and
+  `ObjectExpr.props[].wrapSome` a present value of an optional event field; both are set by the
+  validator. The authorization analysis treats `to.address()` as `to` itself (`muxedSource`).
+- `tests/host/sep41.rs` holds the hand-written host tests that `scripts/sep41-check.mjs` appends to
+  the generated tests of `examples/sep41`. Change the example and those tests together.
 - Cross-contract clients: `src/compiler/emit-rust.ts` emits one `NameClient` struct per
   `@client interface` and tracks client handles per function (`clientHandles` set) to emit method
   calls on them; client handles are excluded from the clone pass. Client types are locals only and
@@ -195,7 +201,7 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   methods that return `Result`; scalars, strings, unit enum variants and structs are rendered,
   `Vec` and `Address` are not. Anything unknown (loops that may run, switch, external calls,
   unknown branches/origins, payload enums) or any host abort drops only that case; keep the
-  simulator conservative and re-run `scripts/rust-tests.sh` (157 tests) after changing it.
+  simulator conservative and re-run `scripts/rust-tests.sh` (188 tests) after changing it.
 - Static-eval must clone values on reads/assignments (`cloneValue`) so local Vec copies do not
   alias state, keep a step budget (`MAX_SIM_STEPS`), and set `mayTrap` for host aborts (negative or
   >u32 integer intermediates, /0 or %0, `Vec.set` on state, reading an unset non-default state
@@ -225,7 +231,7 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `#![allow(arithmetic_overflow)]` / `#![allow(unconditional_panic)]` attributes in emitted
   `lib.rs`: constant-folded traps must compile and trap at runtime. After changing emitter or
   semantics, regenerate `tests/expected/*.rs` (the lib header changed) and run
-  `node scripts/differential-fuzz.mjs` plus `scripts/rust-tests.sh` (157 tests).
+  `node scripts/differential-fuzz.mjs` plus `scripts/rust-tests.sh` (188 tests).
 - Own-funds flow: `switch` payload bindings enter maybeLocals when their type may carry an Address
   (`typeMayCarryAddress`), as do all non-scalar params; client args use `argMayCarryOwn` (object/
   array literals walk for contractAddress/maybe locals, other args require `isAddressTyped`).

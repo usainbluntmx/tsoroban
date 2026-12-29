@@ -48,8 +48,9 @@ export class Token {
 | `u32`, `u64`, `i64`, `i128` | Integers only. `u32` uses plain literals (`42`); the wider types use bigint literals (`42n`). Floats are rejected. Literals are range-checked with any unary `-` applied, so `i64::MIN` (`-9223372036854775808n`) and `i128::MIN` are valid while out-of-range literals are `TSB003`; unsigned types reject negative literals. |
 | `bool` | `true` / `false` |
 | `Address` | Accounts (`G...`) and contracts (`C...`). `addr.requireAuth()` is the only auth primitive. |
+| `MuxedAddress` | An address that may carry a `u64` id (`M...`), as SEP-41 `transfer` takes. Only as a contract method parameter: use `to.address()` (the `Address`) and `to.id()` (optional, unwrap it with `??` or pass it to an optional event field). Callers can pass a plain `Address`. |
 | `string`, `Symbol` | Soroban `String` and `Symbol`. String literals (`"text"`) become `String::from_str`; the same literal in a `Symbol` position becomes `Symbol::new`. |
-| `Map<K, V>` | Only as a `@persistent` state field. One ledger entry per key. `K` must be scalar. Methods: `get(k)` (must be unwrapped with `??`), `set(k, v)`, `has(k)`. |
+| `Map<K, V>` | Only as a `@persistent` state field. One ledger entry per key. `K` is a scalar or a struct whose fields are all scalar ([composite keys](#composite-map-keys)). Methods: `get(k)` (must be unwrapped with `??`), `set(k, v)`, `has(k)`. |
 | `Vec<T>` | Soroban `Vec`: state field (any durability), local, parameter, return type, struct field, `Map` value. `T` is a value type (no `void`, no nested `Vec`, no `Map`, no client type). Literals: `[1, 2, 3]` where a `Vec<T>` is expected. Methods: `len()`, `isEmpty()`, `get(i)` (optional, unwrap with `??`), `push(x)` and `set(i, x)` (mutable local or state field). |
 | `enum` | Unit-only `#[contracttype]` enum (`enum Status { Created, Paid }`). No explicit values (the `@error` enum is separate). Values are `Status.Paid`; `==` and `!=` work. Usable as state, parameter, return, struct field, `Map` value and event field; not as a `Map` key. |
 | `@union interface` | Payload enum (tagged union). `Name: void` is a unit variant; `Name(field: Type): void` is a variant that carries data. Read the payload with a `switch`. Emits `#[contracttype]` with tuple variants. |
@@ -212,7 +213,7 @@ pay(): void {
   two values of the same enum. Compare only enums of the same type; anything else is `TSB003`.
 - Emitted as `#[contracttype] #[derive(Clone, Debug, Eq, PartialEq)] pub enum Status { ... }`.
   Enums can be state fields (`@instance`, `@persistent`, `@temporary`), parameters, return types,
-  struct fields, `Map` values and event fields; `Map` keys must stay scalar (`TSB007`).
+  struct fields, `Map` values and event fields, but not `Map` keys (`TSB007`).
 - Enum state has no default value: reading an unset entry traps, so a `@constructor` must assign it.
 - The generated Rust tests default an enum argument to its first variant (for `@union` without unit
   variants, its first payload variant with default field values) and use the last unit variant as
@@ -301,6 +302,50 @@ me(owner: Address): u32 {
 - A contract can pass a struct parameter, store it, read it back, return it, and emit its fields in
   an event. Structs are stored as a single `#[contracttype]` value; there is no per-field storage.
 
+### Composite Map keys
+
+A `Map` takes a struct as its key when every field is a scalar. Each different combination of field
+values is its own ledger entry:
+
+```ts
+interface AllowanceKey { owner: Address; spender: Address }
+
+@persistent allowances: Map<AllowanceKey, i128>;
+
+allowance(from: Address, spender: Address): i128 {
+  return this.allowances.get({ owner: from, spender: spender }) ?? 0n;
+}
+```
+
+- The key can be a struct literal, a local or a parameter; `get`, `set` and `has` work as with any
+  other key.
+- The network rejects ledger keys over 250 bytes, and the field names count. Two `Address` fields
+  fit; three do not with names of ordinary length. When the fixed part of the key is already over
+  the limit, `check` reports `TSB007`. Text the caller chooses (`string`, `Symbol`) adds to that
+  size at run time.
+- Fields that are structs, enums, `Vec` or `Map` are `TSB007`.
+
+## Events
+
+An `@event` interface compiles to `#[contractevent]`: `Address` and `Symbol` fields are topics, the
+rest go in the data map under their own names, and the event name in snake_case is the first topic.
+A number, `bool` or `string` field can be optional:
+
+```ts
+@event
+export interface Transfer { from: Address; to: Address; amount: i128; to_muxed_id?: u64 }
+
+transfer(from: Address, to: MuxedAddress, amount: i128): void {
+  // ...
+  emit(Transfer, { from: from, to: to.address(), amount: amount, to_muxed_id: to.id() });
+}
+```
+
+- An optional field can be left out of `emit`; its entry is then absent from the data map. A value
+  is published as it is, and `to.id()` passes through whether it is there or not.
+- Topics are always present, so an optional `Address` or `Symbol` field is `TSB012`. Optional
+  members exist only in `@event` interfaces (`TSB001` elsewhere).
+
 ## State
 
 State lives in class fields with one storage decorator:
@@ -316,7 +361,8 @@ is extended at the top of every public function that touches instance storage, s
 returns still extend it. Persistent entries are extended on reads and writes, only when they exist
 (`if __o.is_some()`): calling `extend_ttl` on a missing key traps with
 `Error(Storage, MissingValue)`. `@temporary` entries are extended on writes only — reading one does
-not renew it; for security expiry store a deadline and compare it with `now()`. TTL constants
+not renew it; for security expiry store a deadline and compare it with `now()` or
+`ledgerSequence()`. TTL constants
 (and `DAY_IN_LEDGERS`) are emitted only when a generated body really references them.
 
 ## Functions
@@ -417,7 +463,7 @@ handle declaration, client method calls `handle.method(...)`, `tryCall(handle.me
 `v.len()`, `v.isEmpty()`, `v.get(i)`, `v.push(x)`, `v.set(i, x)`, struct literals with a known
 type, calls to the builtins below,
 `this.<map>.<get|set|has>`, `addr.requireAuth()`, arithmetic `+ - * / %`, comparisons
-`< <= > >= === !== == !=`, logical `&& ||`, unary `! -`, and `??` on `Map.get` / `Vec.get` results.
+`< <= > >= === !== == !=`, logical `&& ||`, unary `! -`, and `??` on `Map.get` / `Vec.get` / `MuxedAddress.id` results.
 
 - **`??` evaluates the fallback only when the value is missing** (`None`), like TypeScript's
   nullish coalescing: `this.prices.get(k) ?? oracle.fetch(k)` does not call the oracle when the
@@ -436,6 +482,7 @@ type, calls to the builtins below,
 | `tokenTransfer(token, from, to, amount)` | SEP-41 transfer through a token contract | `TokenClient::new(&env, &token).transfer(&from, &to, &amount)` |
 | `contractAddress()` | This contract's address | `env.current_contract_address()` |
 | `now()` | Ledger timestamp (seconds) | `env.ledger().timestamp()` |
+| `ledgerSequence()` | Current ledger number (`u32`) | `env.ledger().sequence()` |
 
 ## Emitted Rust
 
@@ -535,17 +582,17 @@ Format: `file:line:col TSB### message`.
 | Code | Meaning |
 |---|---|
 | TSB001 | Unsupported syntax or construct |
-| TSB002 | Unknown type, field, variant, function or identifier, a reserved enum or type name (`String`, `Symbol`, `Address`, `Vec`, `TokenClient`, `IntoVal`, `Val`, ...), or a recursive struct/union cycle |
+| TSB002 | Unknown type, field, variant, function or identifier, a reserved enum or type name (`String`, `Symbol`, `Address`, `MuxedAddress`, `Vec`, `TokenClient`, `IntoVal`, `Val`, ...), or a recursive struct/union cycle |
 | TSB003 | Numeric rule broken (floats, literal suffix/type mismatch, out of range), type mismatch (including struct literal fields), or a non-void method that can fall through |
 | TSB004 | Missing type annotation (parameter, method return, local) |
 | TSB005 | Identifier longer than 30 characters |
 | TSB006 | `throw` problem (unknown variant, missing `@error` enum, enum not named `Error`) |
-| TSB007 | `Map`/`Vec` misuse (wrong durability, non-scalar key, arity, invalid element/value type, `Map` in a union payload, collections in a parameter/struct/event where not allowed) |
+| TSB007 | `Map`/`Vec` misuse (wrong durability, a key that is not a scalar or a struct of scalars, a struct key over the ledger key limit, arity, invalid element/value type, `Map` in a union payload, collections in a parameter/struct/event where not allowed) |
 | TSB008 | `requireAuth()` on a non-`Address` |
 | TSB009 | Unsupported statement/expression/method call, field access on a non-struct, or an object literal with no known struct type |
 | TSB010 | Missing or duplicate `@contract` class |
 | TSB011 | Optional value used without `??` (or `??` applied to a non-optional) |
-| TSB012 | `emit` mismatch (unknown event, missing/extra/duplicate field, wrong field type) |
+| TSB012 | `emit` mismatch (unknown event, missing/extra/duplicate field, wrong field type, optional topic) |
 | TSB013 | `throw` or `requireAuth()` inside a `@constructor` |
 | TSB014 | State read inside a `@constructor` |
 | TSB015 | Duplicate name (type, field, method, parameter, local, variant) |
@@ -599,6 +646,11 @@ Format: `file:line:col TSB### message`.
   it or fails with `RewardsExhausted`), never from other stakers' deposits, and an emptied
   position restarts its period when staked again. The reward is flat per claim (not proportional
   to the stake) and a claim pays one period even after several.
+- `examples/sep41/sep41.ts` — a token with the complete SEP-41 interface: the ten methods with the
+  argument names of `soroban-sdk`'s `TokenInterface`, allowances under a struct key that expire by
+  ledger number, `transfer` to `M...` addresses and the `approve`, `transfer`, `mint` and `burn`
+  events. `scripts/sep41-check.mjs` calls it through the SDK's own `TokenClient`. `examples/token`
+  stays as the short version.
 
 ## CLI
 

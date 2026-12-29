@@ -11,6 +11,12 @@ interface Address {
   requireAuth(): void;
 }
 
+/** Accepts G..., C... and multiplexed M... addresses; only as a contract method parameter. */
+interface MuxedAddress {
+  address(): Address;
+  id(): u64 | undefined;
+}
+
 interface Map<K, V> {
   get(key: K): V | undefined;
   set(key: K, value: V): void;
@@ -21,3 +27,4 @@ declare function emit(event: unknown, fields: Record<string, unknown>): void;
 declare function tokenTransfer(token: Address, from: Address, to: Address, amount: i128): void;
 declare function contractAddress(): Address;
 declare function now(): u64;
+declare function ledgerSequence(): u32;

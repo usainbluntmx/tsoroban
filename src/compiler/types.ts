@@ -18,6 +18,9 @@ export const SCALAR_TYPES = [
   "string",
 ] as const;
 
+/** A `G...`, `C...` or multiplexed `M...` address: only a contract method parameter can have it. */
+export const MUXED_ADDRESS = "MuxedAddress";
+
 export function t(name: string, args: TypeRef[] = []): TypeRef {
   return { name, args };
 }

@@ -61,6 +61,8 @@ export interface CallExpr extends Position {
   throwsError?: boolean;
   /** Set by the validator when unwrapCall unwraps a Result<void>. */
   unwrapVoid?: boolean;
+  /** Set by the validator on `to.address()` / `to.id()` when `to` is a MuxedAddress parameter. */
+  muxedPart?: "address" | "id";
 }
 
 export interface BinaryExpr extends Position {
@@ -84,7 +86,8 @@ export interface UnaryExpr extends Position {
 
 export interface ObjectExpr extends Position {
   kind: "object";
-  props: { name: string; value: Expr }[];
+  /** `wrapSome` is set by the validator: a plain value given to an optional event field. */
+  props: { name: string; value: Expr; wrapSome?: boolean }[];
   /** Set by the validator when the literal is a struct value; read by the emitter. */
   structName?: string;
 }
@@ -239,6 +242,8 @@ export interface ErrorEnumDecl extends Position {
 export interface FieldDecl extends Position {
   name: string;
   type: TypeRef;
+  /** `name?: type`, only accepted in @event interfaces. */
+  optional?: boolean;
 }
 
 export interface ClientMethodDecl extends Position {
