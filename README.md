@@ -83,12 +83,25 @@ examples, funds the escrow, and releases it through the generated TypeScript bin
 pre-existing key, address or contract and takes about 40 seconds with a warm Rust target directory
 (the first `stellar contract build` compiles `soroban-sdk` once).
 
+### SEP-41 token in one command
+
+```bash
+bash scripts/demo-sep41.sh
+```
+
+It scaffolds the complete SEP-41 token from the `sep41` template in a temporary directory, deploys
+it with fresh testnet identities, and walks the interface: `mint`, `approve`, `transfer_from`,
+`transfer` to a `G...` and to a muxed `M...` address, `burn`, and an over-allowance call that must
+be rejected with `Error(Contract, #3)`. It prints every `tx` hash and event and takes about a
+minute; see [`docs/DEMO_SEP41.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/DEMO_SEP41.md).
+
 Other ways to run it:
 
 ```bash
 npm run demo                  # releases the open escrow below with the local `dev` identity
 # docs/demo.mp4               -> 2:19 narrated walkthrough (rendered by scripts/render-demo-video.py)
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
+bash scripts/demo-sep41.sh        # SEP-41 token end to end: init template, deploy, mint, approve, transfer_from, muxed transfer, burn
 bash scripts/verify-examples.sh   # compiles the ten examples and checks the wasm artifacts
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
 node scripts/property-check.mjs   # compile 20 accepted corpus contracts with cargo check (CI)
@@ -355,6 +368,7 @@ docs/
   demo.mp4          2:19 narrated walkthrough (scripts/render-demo-video.py)
   demo-site.mp4     raw browser recording played as section 5 (scripts/record-demo-site.py)
   DEMO_SCRIPT.md    the video script, narration and regeneration steps
+  DEMO_SEP41.md     the SEP-41 token demo (scripts/demo-sep41.sh)
   demo.gif          rendered demo run (scripts/render-demo-gif.py)
   demo-transcript.txt
 scripts/

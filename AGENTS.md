@@ -37,11 +37,13 @@ bash scripts/warnings-check.sh   # cargo rustc -D warnings on every generated cr
 bash scripts/rust-tests.sh       # generates and runs the Rust host tests (cargo test)
 node scripts/sep41-check.mjs     # calls the SEP-41 example through soroban-sdk's TokenClient (cargo test)
 bash scripts/demo-fresh.sh       # self-contained: own keys, deploys, funds, releases (~40 s)
+bash scripts/demo-sep41.sh       # SEP-41 token end to end: init template, deploy, mint, approve, transfer_from, muxed, burn
 ```
 
 `bash scripts/demo-fresh.sh` is the one command that demonstrates everything. `npm run demo` also
 works: it releases the open escrow listed in the README if the local `dev` identity exists, and
 otherwise falls back to read-only balances. `npm run demo -- --read-only` never sends.
+`bash scripts/demo-sep41.sh` is the same idea for the complete SEP-41 token (`docs/DEMO_SEP41.md`).
 
 Environment variables are optional and documented in the README (`TOKEN_ID`, `ESCROW_ID`,
 `DEMO_SELLER`, `DEMO_SOURCE`, `DEMO_SECRET`, `RPC_URL`, `CARGO_TARGET_DIR`).
