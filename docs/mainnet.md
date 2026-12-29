@@ -28,9 +28,10 @@ matter before a mainnet deploy; the details live in [security.md](security.md) a
 The compiler emits `extend_ttl` calls with fixed constants (`DAY_IN_LEDGERS = 17_280`, about five
 seconds per ledger):
 
-- **`@instance`** — one ledger entry per contract. 7-day bump (`7 * DAY`), 29→30-day threshold
-  (`6 * DAY`). Extended at the top of every public function that touches instance storage, so an
-  early `Err` return still extends it.
+- **`@instance`** — one ledger entry per contract. 7-day bump, 6-day threshold. Extended at the top
+  of every public function that touches instance storage, together with the contract's wasm entry.
+  Only a successful call counts: when a call returns `Err` or traps, the host rolls back its writes
+  and its TTL extensions.
 - **`@persistent`** — durable per-key data. 30-day bump, 29-day threshold. Extended on writes for
   the key written, and on reads only when the entry exists (`if __o.is_some()`; extending a missing
   key traps with `Error(Storage, MissingValue)`). A `Map<Address, T>` entry is extended per key on
@@ -40,10 +41,13 @@ seconds per ledger):
   of the logic.
 - TTL constants are emitted only when a generated body references them.
 
-On mainnet, persistent entries whose TTL runs out can be **archived**: the entry still exists in
-the ledger but must be restored (fees plus ledger rent) before the contract can read it again.
-Plan for that explicitly: keep entries alive from the contract's own write paths, restore archived
-entries from the client if users can hit them after inactivity, and budget the rent as state grows.
+Persistent and instance entries whose TTL runs out are **archived**, not deleted. Since Protocol 23
+a call can restore them automatically: simulation adds the archived entries to the transaction's
+restore list and they are restored before the contract runs, with the usual fees and rent. A
+transaction built without simulation has no restore list and fails on an archived entry;
+`RestoreFootprintOp` restores entries on demand. Expired temporary entries are deleted for good.
+Plan for that explicitly: keep entries alive from the contract's own write paths, simulate before
+sending, and budget the rent as state grows.
 A simulation (`tsoroban invoke` without `--send`) shows the resource estimate before a transaction
 is sent.
 
@@ -66,7 +70,7 @@ is sent.
 - `TSB101` (open vouchers) is advisory and does not block the mainnet gate; a `Map` whitelist is
   indistinguishable from a public market and is not covered.
 - The compiler is **not formally verified** and has had **no external audit**. Audit the generated
-  Rust: it is one small file per contract (1–6 KB of wasm), and the line map links every generated
+  Rust: it is one small file per contract (about 1–8 KB of wasm in the examples), and the line map links every generated
   statement to its TypeScript source.
 - The subset has no private helper methods, no temporary-storage maps, no `?` on `Result` (use
   `unwrapCall` or `switch`), read-only structs, and `Result`/`InvokeError` values cannot be stored
@@ -90,12 +94,15 @@ is sent.
 6. **Check the constructor arguments**, especially the admin address, and decide who custodies
    that key.
 7. **Plan TTL and rent** for every storage entry type (see above), including how archived
-   persistent entries would be restored after inactivity, and the wasm/instance entries the
-   contract cannot extend itself.
+   persistent entries would be restored after inactivity. The instance and wasm entries are
+   extended only by successful calls that touch instance storage; in the token examples only
+   `mint`, `decimals`, `name` and `symbol` do, so a token used only through `transfer` for about a
+   week needs `stellar contract extend`, even if it is used every day.
 8. **Plan upgrades.** The subset has no `update_current_contract_wasm` builtin: a new compiler
-   version means a new wasm, and a new contract unless you deploy a wrapper that calls the host.
-   Decide the migration path (new contract id plus state copy, or an audited wrapper) before
-   launch.
+   version means a new wasm and a new contract. A separate wrapper contract cannot upgrade it,
+   because that host function only replaces the wasm of the contract that calls it. Decide the
+   migration path (new contract id plus state copy, or an audited upgrade function added by hand
+   to the generated Rust) before launch.
 9. **Watch limits and events** after launch: fees are per instructions, memory and entries; a
    method that is near the per-invocation limits on testnet will not have more room on mainnet.
 
