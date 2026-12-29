@@ -11,6 +11,7 @@ builds the wasm with the official Stellar toolchain. The deployed contract is a 
 - Language reference: [`docs/language.md`](docs/language.md)
 - Security model (trust boundaries, storage/auth/TTL, keys, residual risk): [`docs/security.md`](docs/security.md)
 - Performance notes (measured optimizations, declined CSE with data): [`docs/performance.md`](docs/performance.md)
+- Pre-mainnet checklist (TTL per entry type, the `--deny-warnings` gate, what the analysis does not prove): [`docs/mainnet.md`](docs/mainnet.md)
 - Language reference and diagnostics list (`TSB001`-`TSB028` + `TSB100`-`TSB103`): [`docs/language.md`](docs/language.md)
 - Public README (what, who for, how to run): [`README.md`](README.md)
 
@@ -375,4 +376,5 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
 
 See [`docs/limitations.md`](docs/limitations.md). In short: no floating point, no generics beyond
 `Map`/`Vec`/`Result`, struct fields are read-only, no `?` on `Result` (use `unwrapCall` or
-`switch`), LSP is diagnostics-only, no mainnet deployment. Testnet only.
+`switch`), LSP is diagnostics-only, no mainnet deployment. Testnet only. The pre-mainnet checklist
+is [`docs/mainnet.md`](docs/mainnet.md).
