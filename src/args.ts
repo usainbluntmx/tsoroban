@@ -2,6 +2,7 @@ export const COMMANDS = [
   "check",
   "build",
   "deploy",
+  "invoke",
   "test",
   "mcp",
   "init",
@@ -38,6 +39,7 @@ const BOOLEAN_FLAGS = new Set([
   "force",
   "deny-warnings",
   "allow-warnings",
+  "send",
 ]);
 const VALUE_FLAGS = new Set([
   "out",
@@ -157,11 +159,14 @@ export function parseArgs(argv: string[]): ParsedArgs {
   if (file === undefined) {
     if (command === "init") throw new UsageError("'init' needs a <name> argument");
     if (command === "explain") throw new UsageError("'explain' needs a diagnostic code (for example TSB003)");
+    if (command === "invoke") {
+      throw new UsageError("'invoke' needs a <contract-id|alias> argument (the contract to call)");
+    }
     throw new UsageError(`'${command}' needs a <file.ts> argument`);
   }
 
-  if (passthrough.length > 0 && command !== "deploy") {
-    throw new UsageError("arguments after '--' are only accepted by 'deploy'");
+  if (passthrough.length > 0 && command !== "deploy" && command !== "invoke") {
+    throw new UsageError("arguments after '--' are only accepted by 'deploy' and 'invoke'");
   }
 
   const template = flags["template"];
@@ -169,8 +174,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     if (command !== "init") {
       throw new UsageError("'--template' is only accepted by 'init'");
     }
-    if (typeof template === "string" && template !== "basic" && template !== "token") {
-      throw new UsageError(`unknown template '${template}' (expected basic or token)`);
+    if (typeof template === "string" && template !== "basic" && template !== "token" && template !== "sep41") {
+      throw new UsageError(`unknown template '${template}' (expected basic, token or sep41)`);
     }
   }
   if (flags["check"] === true && command !== "fmt") {
@@ -188,6 +193,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   if (flags["allow-warnings"] === true && command !== "deploy") {
     throw new UsageError("'--allow-warnings' is only accepted by 'deploy'");
   }
+  if (flags["send"] === true && command !== "invoke") {
+    throw new UsageError("'--send' is only accepted by 'invoke'");
+  }
   if (flags["deny-warnings"] === true && flags["allow-warnings"] === true) {
     throw new UsageError("use either '--deny-warnings' or '--allow-warnings', not both");
   }
@@ -200,4 +208,35 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   return { action: command, file, flags, passthrough };
+}
+
+export interface InvokeCall {
+  fn: string;
+  args: Record<string, string>;
+}
+
+const INVOKE_FN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const INVOKE_ARG = /^--([A-Za-z_][A-Za-z0-9_]*)$/;
+
+/** Turns the tokens after `--` into the function name and its `--name value` arguments. */
+export function parseInvokeCall(passthrough: string[]): InvokeCall | string {
+  const [fn, ...rest] = passthrough;
+  if (fn === undefined) {
+    return "invoke needs a function name after '--' (for example: tsoroban invoke <id> --network testnet --source dev -- balance --id G...)";
+  }
+  if (!INVOKE_FN.test(fn)) return `'${fn}' is not a valid contract function name`;
+  const args: Record<string, string> = {};
+  for (let index = 0; index < rest.length; index += 2) {
+    const token = rest[index] as string;
+    const match = INVOKE_ARG.exec(token);
+    if (!match) {
+      return `invoke arguments must be --name value pairs after the function name (got '${token}')`;
+    }
+    const name = match[1] as string;
+    const value = rest[index + 1];
+    if (value === undefined) return `argument '--${name}' needs a value`;
+    if (Object.prototype.hasOwnProperty.call(args, name)) return `duplicate argument '--${name}'`;
+    args[name] = value;
+  }
+  return { fn, args };
 }

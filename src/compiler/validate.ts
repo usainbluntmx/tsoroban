@@ -697,6 +697,17 @@ function bindLocal(next: FlowState, name: string, value: Expr | undefined, befor
   if (value.kind === "binary" && value.op === "-" && value.left.kind === "ident") {
     copyCredits(value.left.rustName ?? value.left.name, name);
   }
+  // `const nb = b + x; const nc = nb * 1n` (or `nb / 1n`): multiplying or dividing by one keeps
+  // the same value, so the credit survives too.
+  const isOne = (node: Expr): boolean => node.kind === "number" && Number(node.raw) === 1;
+  if (value.kind === "binary" && (value.op === "*" || value.op === "/")) {
+    if (value.left.kind === "ident" && isOne(value.right)) {
+      copyCredits(value.left.rustName ?? value.left.name, name);
+    }
+    if (value.op === "*" && value.right.kind === "ident" && isOne(value.left)) {
+      copyCredits(value.right.rustName ?? value.right.name, name);
+    }
+  }
   // `const nb = b + x; const nc = nb`: the credit survives a second copy.
   if (value.kind === "ident") {
     const source = value.rustName ?? value.name;

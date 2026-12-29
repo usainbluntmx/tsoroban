@@ -663,7 +663,9 @@ tsoroban deploy ... --allow-warnings           # mainnet denies TSB100 by defaul
 tsoroban test <file.ts> [--out dir]            # generate the host tests and run cargo test
 tsoroban fmt <file.ts> [--check]               # print the emitted Rust formatted with rustfmt (--check exits 1 if it differs)
 tsoroban deploy <file.ts> --network <net> --source <identity> [--alias name] [-- <ctor args>]
-tsoroban init <name> [--out dir] [--template basic|token]
+tsoroban invoke <id|alias> --network <net> --source <identity> [--send] -- <fn> [--arg value ...]
+                                               # call a deployed contract (simulated read unless --send)
+tsoroban init <name> [--out dir] [--template basic|token|sep41]
                                                # scaffold <name>/ with <name>.ts, README.md and .gitignore
 tsoroban doctor [--json]                       # check node, cargo, wasm32v1-none, stellar and rustfmt
 tsoroban explain <code>                        # explain a TSB### diagnostic and how to fix it
@@ -675,12 +677,16 @@ Exit codes: `0` success, `1` diagnostics or tool failure (message on stderr), `2
 `deploy` requires `--network` (`testnet`, `mainnet`, `futurenet`, `localnet`) and `--source`; the
 constructor arguments go after `--`, exactly like `stellar contract deploy`. It prints `wasm:`,
 `hash:`, `contract:` and, when the Stellar CLI links the submitted transaction, `tx: <hash>`.
+`invoke` requires `--network` and `--source` and takes the function name plus its `--name value`
+arguments after `--`; without `--send` it only simulates (a read), with `--send` it signs and
+submits, printing the Stellar CLI output and `tx: <hash>` when the transaction is linked.
 
 - `fmt` runs `rustfmt --edition 2021` on the generated Rust (it formats the output, not the
   TypeScript source) and needs `rustfmt` on PATH (`rustup component add rustfmt`).
 - `init` validates the project name (kebab-case, at most 40 characters; the class name is its
   PascalCase form) and refuses to write into a non-empty directory. The `basic` template is a small
-  counter contract; `token` is the token example.
+  counter contract; `token` is the token example; `sep41` is the complete SEP-41 token example
+  (allowances with expiry, muxed transfers, burn).
 - `doctor` exits 1 only when a required check fails (node >= 22.12.0, cargo, the `wasm32v1-none`
   target, the Stellar CLI); a missing `rustfmt` is reported as optional. `--json` prints
   `{ ok, checks: [{ name, ok, required, detail, hint? }] }`.

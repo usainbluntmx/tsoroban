@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseArgs, UsageError } from "../src/args.js";
+import { parseArgs, parseInvokeCall, UsageError } from "../src/args.js";
 
 function usageError(argv: string[]): string {
   try {
@@ -95,15 +95,53 @@ describe("parseArgs", () => {
     assert.deepEqual(parsed.passthrough, ["--admin", "GABC", "--amount", "5"]);
   });
 
-  it("rejects '--' arguments for commands other than deploy", () => {
+  it("rejects '--' arguments for commands other than deploy and invoke", () => {
     assert.match(
       usageError(["check", "a.ts", "--", "--admin", "G"]),
-      /only accepted by 'deploy'/,
+      /only accepted by 'deploy' and 'invoke'/,
     );
     assert.match(
       usageError(["build", "a.ts", "--", "x"]),
-      /only accepted by 'deploy'/,
+      /only accepted by 'deploy' and 'invoke'/,
     );
+  });
+
+  it("parses invoke with --send and the function call after '--'", () => {
+    const parsed = parseArgs([
+      "invoke",
+      "CAKGMPQL33MHPRONJH3BWIQIXGK3JSBNHMGIJUROM5KDQCJKFU3CKIYV",
+      "--network",
+      "testnet",
+      "--source",
+      "dev",
+      "--send",
+      "--",
+      "balance",
+      "--id",
+      "GABC",
+    ]);
+    assert.equal(parsed.action, "invoke");
+    assert.equal(parsed.file, "CAKGMPQL33MHPRONJH3BWIQIXGK3JSBNHMGIJUROM5KDQCJKFU3CKIYV");
+    assert.deepEqual(parsed.flags, { network: "testnet", source: "dev", send: true });
+    assert.deepEqual(parsed.passthrough, ["balance", "--id", "GABC"]);
+    assert.match(usageError(["invoke"]), /'invoke' needs a <contract-id\|alias> argument/);
+    assert.match(
+      usageError(["deploy", "a.ts", "--network", "testnet", "--source", "dev", "--send"]),
+      /'--send' is only accepted by 'invoke'/,
+    );
+  });
+
+  it("turns the tokens after '--' into an invoke call", () => {
+    assert.deepEqual(parseInvokeCall(["transfer", "--from", "GA", "--to", "GB", "--amount", "10"]), {
+      fn: "transfer",
+      args: { from: "GA", to: "GB", amount: "10" },
+    });
+    assert.deepEqual(parseInvokeCall(["balance"]), { fn: "balance", args: {} });
+    assert.match(String(parseInvokeCall([])), /needs a function name after '--'/);
+    assert.match(String(parseInvokeCall(["bad name"])), /not a valid contract function name/);
+    assert.match(String(parseInvokeCall(["f", "from", "GA"])), /must be --name value pairs/);
+    assert.match(String(parseInvokeCall(["f", "--from"])), /argument '--from' needs a value/);
+    assert.match(String(parseInvokeCall(["f", "--a", "1", "--a", "2"])), /duplicate argument '--a'/);
   });
 
   it("rejects an unknown flag", () => {

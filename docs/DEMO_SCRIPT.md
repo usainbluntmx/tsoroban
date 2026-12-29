@@ -1,6 +1,6 @@
-# Demo video — docs/demo.mp4 (2:13, generated, narrated, one live browser section)
+# Demo video — docs/demo.mp4 (2:19, generated, narrated, one live browser section)
 
-`docs/demo.mp4` (1280x720, H.264 + AAC, 2:13) is a narrated tour rendered from the repository's own
+`docs/demo.mp4` (1280x720, H.264 + AAC, 2:19) is a narrated tour rendered from the repository's own
 commands, wasm hashes, contract ids and test counts with `scripts/render-demo-video.py`. Section 5
 is the exception: it plays `docs/demo-site.mp4`, a live capture of the browser compiler recorded by
 `scripts/record-demo-site.py`.
@@ -37,17 +37,19 @@ is the exception: it plays `docs/demo-site.mp4`, a live capture of the browser c
    right regenerates; an unsupported type reports TSB001 on its line; hover a mapped Rust line and
    its TypeScript source lights up. The same compiler as the CLI, no install."
 6. **generated Rust tests** — `tsoroban test examples/notes/notes.ts` → 38 passed; totals per
-   example (6·11·9·21·25·13·38·13·21 = 157).
+   example (6·11·9·21·25·13·38·13·21·31 = 188).
    "tsoroban test writes host unit tests next to the generated contract, behind cfg test so the
-   wasm is untouched, and runs cargo test on them. One hundred fifty-seven tests pass across the
-   nine examples."
-7. **Stellar testnet deployments** — contract ids and sizes; the notes `switch` over `Result` /
-   `InvokeError` with the observed error codes (#3/#4/#5).
-   "Nine examples are deployed to Stellar testnet, and the hash reported on chain matches the
-   local wasm every time. The notes contract switches over a typed result: insufficient balance,
-   bad amount and abort each map to its own error code instead of trapping."
+   wasm is untouched, and runs cargo test on them. One hundred eighty-eight tests pass across the
+   ten examples."
+7. **Stellar testnet deployments** — contract ids and sizes (counter, token, escrow, notes, sep41,
+   staking); the notes `switch` over `Result` / `InvokeError` with the observed error codes (#3/#4/#5).
+   "Ten examples are deployed to Stellar testnet, including a complete SEP-41 token with expiring
+   allowances, burn and muxed addresses, and the hash reported on chain matches the local wasm
+   every time. The notes contract switches over a typed result: insufficient balance, bad amount
+   and abort each map to its own error code instead of trapping."
 8. **demo · agents · thanks** — `bash scripts/demo-fresh.sh`, MCP server (8 tools), LSP server, CLI
-   commands, test counts, `npm install -g @zero-two-labs/tsoroban`, repo and site links.
+   commands (including `invoke`), test counts (704 compiler tests, 188 generated Rust tests),
+   `npm install -g @zero-two-labs/tsoroban`, repo and site links.
    "A typed TypeScript client generated from the contract spec releases a funded escrow on chain.
    For agents, an MCP server with eight tools writes, checks, builds, tests and deploys contracts,
    and a minimal LSP server publishes diagnostics to editors. Everything is public: compiler,
@@ -92,4 +94,4 @@ the timestamps in the script.
   and the browser section is a real recording of the deployed site (no mock-ups, no retiming of
   the edit or the error away from the narration).
 - Update every duration mention when the video changes: README, this file and the hero link on the
-  site (`Watch the 2:13 demo`).
+  site (`Watch the 2:19 demo`).

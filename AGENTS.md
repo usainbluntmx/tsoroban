@@ -21,11 +21,12 @@ Requirements: Node >= 22.12, Rust stable with the `wasm32v1-none` target, Stella
 
 ```bash
 npm ci
-npm test                         # tsc + node:test, 699 tests, no network needed
+npm test                         # tsc + node:test, 704 tests, no network needed
 node dist/src/cli.js check examples/token/token.ts
 node dist/src/cli.js build examples/token/token.ts --out out
 node dist/src/cli.js test examples/registry/registry.ts
-node dist/src/cli.js init my-notes --out /tmp     # scaffold (basic | token)
+node dist/src/cli.js init my-notes --out /tmp     # scaffold (basic | token | sep41)
+node dist/src/cli.js invoke <id|alias> --network testnet --source dev -- balance --id G...   # simulated read
 node dist/src/cli.js doctor                      # toolchain report (--json for machines)
 node dist/src/cli.js explain TSB003              # diagnostic help
 node dist/src/cli.js fmt examples/counter/counter.ts   # emitted Rust via rustfmt
@@ -265,7 +266,7 @@ Environment variables are optional and documented in the README (`TOKEN_ID`, `ES
   `remainderOf` (`rem:x=owner` / `remmap:x=map`) makes `r = b - x; if (r < 0) throw ...` prove the
   same as `b >= x`; `isCredit` rejects writing the balance plus anything (directly or through a
   `credit:` fact on a local, which `bindLocal` copies when the local is copied or added to:
-  `nc = nb`, `nc = nb + 1n`, `nc = nb - 1n`, and carries `rem:n.field` / `remmap:n.field` when a
+  `nc = nb`, `nc = nb + 1n`, `nc = nb - 1n`, `nc = nb * 1n`, `nc = nb / 1n`, and carries `rem:n.field` / `remmap:n.field` when a
   struct local is copied: `const m: St = n`). Whitelist entitlements come from `?? false` maps (`entwl:x=map`).
   A balance inside a struct (`Map<Address, Stake>`) is tracked per `i128`/`u128` field as
   `stakes.amount` (`structBalances`, `amountFieldsOf`); `Map.has` on such a map does not vouch.

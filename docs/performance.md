@@ -50,16 +50,16 @@ and docs an agent needs.
 
 | `npm pack --dry-run` | Before | After |
 |---|---|---|
-| packed size | 176.9 kB | 201.0 kB |
-| unpacked size | 936.3 kB | 977.8 kB |
-| files | 107 | 75 |
+| packed size | 176.9 kB | 250.5 kB |
+| unpacked size | 936.3 kB | 1.2 MB |
+| files | 107 | 79 |
 
 All three bins (`tsoroban`, `tsoroban-mcp`, `tsoroban-lsp`) live under `dist/src` and the packed
 tarball was installed and exercised in a clean directory.
 
 ## CI
 
-- The `test` job runs 699 tests in ~15 s.
+- The `test` job runs 704 tests in ~17 s.
 - The `examples` job builds all ten crates, compiles them with `-D warnings`, and runs the 188
   generated Rust tests (missing-auth rejections plus deterministic error/value assertions) in ~2 minutes from a cold
   cargo cache (soroban-sdk compile dominates), and runs the compile property: 20 extra crates
@@ -73,7 +73,7 @@ tarball was installed and exercised in a clean directory.
 
 ## Considered and declined: repeated state-read elimination (CSE)
 
-A scan of the nine examples found repeated reads of the same non-`Map` state field inside a
+A scan of the examples (done before the SEP-41 example was added) found repeated reads of the same non-`Map` state field inside a
 method: 8 methods, 12 repeated reads (`escrow.fund/release/refund`, `registry.register`,
 `order.pay/ship/cancel`, `notes.labelOf`). Almost all repeats sit across an `if` boundary or a
 cross-contract call, where a sound cache must be invalidated (a branch may write; a callee may

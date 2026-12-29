@@ -32,7 +32,7 @@ mono 13px/1.6. Body measure ≤ 62ch.
 │ h1 (5 cols)                         │ ide window (7 cols)        │
 │ lede                                │  tabs        state ok      │
 │ [Edit the example]  [Read source]   │  TS editor │ Rust output   │
-│ 678 compiler tests, 157 Rust…       │  compile ms │ line map      │
+│ 704 compiler tests, 188 Rust…       │  compile ms │ line map      │
 └─────────────────────────────────────┴────────────────────────────┘
 ┌ h2 + case toggles (5 cols) │ code + diagnostics (7 cols)          ┐  (id=security)
 └ footer ─ MIT · repo ──────────────────────────────────────────────┘
@@ -40,7 +40,7 @@ mono 13px/1.6. Body measure ≤ 62ch.
 **390.** Single column: top bar, h1, lede, actions, ide stacked (editor on top of Rust, both
 scroll), security stacked. No horizontal overflow inside any panel.
 
-**Principles.** One primary action per viewport. Every figure comes from the repo (678, 157, 9).
+**Principles.** One primary action per viewport. Every figure comes from the repo (704, 188, 10).
 Motion only on compile (sweep + line map); no scroll reveals.
 
 **The one risk.** A 3.5 MB compiler in the page. Answer: first paint uses precompiled `data.js`

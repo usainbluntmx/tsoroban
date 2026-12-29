@@ -1,7 +1,7 @@
 # tsoroban
 
 **[Try it in your browser](https://tsoroban.zerotwolabs.xyz/)** ·
-[Watch the 2:13 demo](https://github.com/usainbluntmx/tsoroban/blob/main/docs/demo.mp4) ·
+[Watch the 2:19 demo](https://github.com/usainbluntmx/tsoroban/blob/main/docs/demo.mp4) ·
 [npm](https://www.npmjs.com/package/@zero-two-labs/tsoroban)
 
 Write Soroban smart contracts in **TypeScript**, deploy **auditable Rust**.
@@ -11,7 +11,7 @@ Write Soroban smart contracts in **TypeScript**, deploy **auditable Rust**.
 Stellar toolchain. The deployed contract is a regular Soroban contract: same spec, same auth model,
 same storage semantics, same bindings.
 
-> **Status:** working v0.2 for Stellar Hacks: Full Orbit. `check`, `build`, `test`, `fmt`,
+> **Status:** working v0.3 for Stellar Hacks: Full Orbit. `check`, `build`, `test`, `fmt`,
 > `deploy`, `init`, `doctor`, `explain`, the MCP server and a minimal LSP server work end to end;
 > ten examples are deployed to Stellar testnet, one of them a complete SEP-41 token checked with
 > `soroban-sdk`'s own `TokenClient`, a typed-client demo moves tokens through a fresh
@@ -87,7 +87,7 @@ Other ways to run it:
 
 ```bash
 npm run demo                  # releases the open escrow below with the local `dev` identity
-# docs/demo.mp4               -> 2:13 narrated walkthrough (rendered by scripts/render-demo-video.py)
+# docs/demo.mp4               -> 2:19 narrated walkthrough (rendered by scripts/render-demo-video.py)
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
 bash scripts/verify-examples.sh   # compiles the ten examples and checks the wasm artifacts
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
@@ -140,6 +140,8 @@ node dist/src/cli.js build examples/token/token.ts --out out --print-rust
 node dist/src/cli.js test examples/token/token.ts        # generates src/tests.rs and runs cargo test
 node dist/src/cli.js deploy examples/token/token.ts --out out --network testnet --source dev \
   --alias my-token -- --admin G... --decimals 7 --name "Demo" --symbol DMO
+node dist/src/cli.js invoke my-token --network testnet --source dev -- balance --id G...
+node dist/src/cli.js invoke my-token --network testnet --source dev --send -- mint --to G... --amount 100
 ```
 
 `build` and `deploy` reuse the previous wasm when the emitted Rust is byte-identical and the wasm
@@ -326,8 +328,10 @@ The server never receives secrets: deploy and send-invoke take a Stellar CLI **i
 back as MCP `isError` results with the compiler diagnostics or the CLI output. The stdio server is
 covered by `tests/mcp.test.ts` (tools list, `check`, `language`, `examples` over a real stdio
 client; the other tools are unit tested with injected runners); during development it also
-deployed the counter and ran `increment` / `value` on testnet. The CLI adds `init` (basic and token
-templates), `doctor`, `explain` and `fmt` (the emitted Rust formatted with `rustfmt`).
+deployed the counter and ran `increment` / `value` on testnet. The CLI adds `invoke` (the same
+wrapper over `stellar contract invoke`: a simulated read by default, `--send` submits and prints
+`tx: <hash>`), `init` (basic, token and sep41 templates), `doctor`, `explain` and `fmt` (the
+emitted Rust formatted with `rustfmt`).
 
 [`skills/tsoroban/SKILL.md`](https://github.com/usainbluntmx/tsoroban/blob/main/skills/tsoroban/SKILL.md) is an agent skill (Claude Code, Codex,
 Cursor, Hermes) with the workflow and the language cheat sheet, and [`llms.txt`](https://github.com/usainbluntmx/tsoroban/blob/main/llms.txt) indexes
@@ -390,7 +394,7 @@ Honest list of what a judge will not find in this repository:
   method that fails for another reason before `requireAuth()` with default arguments. Methods
   that can throw before `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no
   auth-rejection test (they have error tests instead). Business logic beyond these deterministic
-  paths is covered by the compiler suite (699 tests with golden Rust files) and the on-chain runs
+  paths is covered by the compiler suite (704 tests with golden Rust files) and the on-chain runs
   above.
 - **Differential fuzzing against a reference model.** `scripts/differential-fuzz.mjs` (CI) generates
   deterministic random contracts (`src/compiler/fuzz-gen.ts` and `src/compiler/fuzz-addr.ts`,
@@ -415,10 +419,10 @@ Honest list of what a judge will not find in this repository:
   diagnostics for opened/changed files (full-text sync); it has no completion or hover yet, and
   there is no packaged editor extension — point any LSP client at `tsoroban-lsp`. The TS source is
   plain TypeScript, so Prettier formats it; `tsoroban fmt` formats the generated Rust with rustfmt.
-  Ergonomic CLI helpers: `tsoroban init` (basic and token templates), `tsoroban doctor`,
-  `tsoroban explain`.
-- **The demo video is generated, with one live browser section.** `docs/demo.mp4` (2:13, 1280x720,
-  narrated, 4.0 MB) is rendered from the repository's real commands, hashes, contract ids and test
+  Ergonomic CLI helpers: `tsoroban init` (basic, token and sep41 templates), `tsoroban invoke`
+  (call a deployed contract; simulated read unless `--send`), `tsoroban doctor`, `tsoroban explain`.
+- **The demo video is generated, with one live browser section.** `docs/demo.mp4` (2:19, 1280x720,
+  narrated, 4.1 MB) is rendered from the repository's real commands, hashes, contract ids and test
   counts by `scripts/render-demo-video.py`; section 5 is `docs/demo-site.mp4`, a live capture of
   the browser compiler recorded by `scripts/record-demo-site.py` (edit → Rust regenerates, TSB001
   on its line, hover the line map). `docs/DEMO_SCRIPT.md` has the narration and the regeneration
@@ -467,7 +471,7 @@ docs/
   language.md       the accepted TypeScript subset, the Rust mapping, diagnostics
   security.md       trust boundaries, storage/auth/TTL rules, toolchain pins, residual risk
   performance.md    measured optimizations: startup, incremental builds, package size, CI
-  demo.mp4          2:13 narrated walkthrough (scripts/render-demo-video.py)
+  demo.mp4          2:19 narrated walkthrough (scripts/render-demo-video.py)
   demo-site.mp4     raw browser recording played as section 5 (scripts/record-demo-site.py)
   DEMO_SCRIPT.md    the video script, narration and regeneration steps
   demo.gif          rendered demo run (scripts/render-demo-gif.py)
