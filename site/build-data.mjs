@@ -11,7 +11,7 @@ const out = join(root, "site", "assets", "data.js");
 mkdirSync(dirname(out), { recursive: true });
 
 // examples shown in the sandbox
-const EXAMPLE_IDS = ["token", "escrow", "staking"];
+const EXAMPLE_IDS = ["token", "sep41", "escrow", "staking"];
 
 const examples = EXAMPLE_IDS.map((id) => {
   const file = `examples/${id}/${id}.ts`;
@@ -24,7 +24,7 @@ const examples = EXAMPLE_IDS.map((id) => {
 
 // verified testnet rows (README "Verified testnet deployments" table)
 const readme = readFileSync(join(root, "README.md"), "utf8");
-const rowPattern = /^\| ([A-Z][A-Za-z]+) \| `examples\/[a-z]+\/[a-z]+\.ts` \| ([\d,]+) B \| `([0-9a-f]{64})` \| `(C[A-Z2-7]{55})` \|$/;
+const rowPattern = /^\| ([A-Z][A-Za-z0-9-]+) \| `examples\/[a-z0-9]+\/[a-z0-9]+\.ts` \| ([\d,]+) B \| `([0-9a-f]{64})` \| `(C[A-Z2-7]{55})` \|$/;
 const contracts = [];
 for (const line of readme.split("\n")) {
   const match = rowPattern.exec(line);
@@ -36,13 +36,16 @@ for (const line of readme.split("\n")) {
     contract: match[4],
   });
 }
-if (contracts.length !== 9) throw new Error(`expected 9 testnet rows in README, found ${contracts.length}`);
+const readmeRows = readme.split("\n").filter((line) => /^\| .*`examples\/.*\| `C/.test(line)).length;
+if (contracts.length < 9 || contracts.length !== readmeRows) {
+  throw new Error(`expected every testnet row of the README (at least 9), read ${contracts.length} of ${readmeRows}`);
+}
 
 const payload = {
-  version: "0.1.2",
+  version: "0.2.0",
   examples,
   contracts,
-  counts: { compilerTests: 678, rustTests: 157 },
+  counts: { compilerTests: 699, rustTests: 188 },
 };
 writeFileSync(out, `window.TSOROBAN_DATA = ${JSON.stringify(payload)};\n`);
 console.log(

@@ -67,8 +67,9 @@ const CATALOG: DiagnosticHelp[] = [
     code: "TSB007",
     title: "Map or Vec misuse",
     meaning:
-      "Map is only allowed as a @persistent state field whose key is a scalar type and whose value is a value type; Vec<T> takes one value type that is not void, Vec, Map or a client; collections are rejected in payloads, struct fields, parameters that are Map, and other places the subset forbids.",
+      "Map is only allowed as a @persistent state field whose key is a scalar type or a struct of scalar fields and whose value is a value type; Vec<T> takes one value type that is not void, Vec, Map or a client; collections are rejected in payloads, struct fields, parameters that are Map, and other places the subset forbids. A struct key must fit the network limit of 250 bytes per ledger key.",
     hints: [
+      "For a key made of two values, declare a struct: interface AllowanceKey { owner: Address; spender: Address } and Map<AllowanceKey, i128>.",
       "Use Map<Address, i128> or Map<u32, Profile> as a @persistent field and write it with .set(key, value) and .get(key) ?? default.",
       "Use Vec<u32>, Vec<string>, Vec<MyStruct> or Vec<MyUnion>; do not nest Vec inside Vec or Map inside Vec.",
       "Use @persistent (not @instance/@temporary) for Map state fields.",
@@ -101,7 +102,7 @@ const CATALOG: DiagnosticHelp[] = [
     code: "TSB011",
     title: "Optional value used without ??",
     meaning:
-      "Map.get(key) and Vec.get(index) return an optional value that must be unwrapped with ?? default before use; ?? may only be applied to those optionals.",
+      "Map.get(key), Vec.get(index) and MuxedAddress.id() return an optional value that must be unwrapped with ?? default before use; ?? may only be applied to those optionals.",
     hints: [
       "Write const current: i128 = this.balances.get(owner) ?? 0n; and const n: Note = notes.get(i) ?? fallback;.",
       "Do not use ?? on non-optional values (for example a Map field read without .get).",

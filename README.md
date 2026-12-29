@@ -11,9 +11,10 @@ Write Soroban smart contracts in **TypeScript**, deploy **auditable Rust**.
 Stellar toolchain. The deployed contract is a regular Soroban contract: same spec, same auth model,
 same storage semantics, same bindings.
 
-> **Status:** working v0.1 for Stellar Hacks: Full Orbit. `check`, `build`, `test`, `fmt`,
+> **Status:** working v0.2 for Stellar Hacks: Full Orbit. `check`, `build`, `test`, `fmt`,
 > `deploy`, `init`, `doctor`, `explain`, the MCP server and a minimal LSP server work end to end;
-> nine examples are deployed to Stellar testnet, a typed-client demo moves tokens through a fresh
+> ten examples are deployed to Stellar testnet, one of them a complete SEP-41 token checked with
+> `soroban-sdk`'s own `TokenClient`, a typed-client demo moves tokens through a fresh
 > escrow, and the compiler covers structs, enums, payload enums (`@union`) with `switch`, `Vec<T>`,
 > `for`/`for...of`/`break`/`continue`, string literals and typed cross-contract
 > `Result<T>`/`InvokeError` (with `unwrapCall` as the short form). What is not finished yet is
@@ -35,7 +36,7 @@ same storage semantics, same bindings.
 - **Auditable, warning-free output.** The generated Rust is committed next to the TypeScript
   source and can be reviewed line by line; a source map links every generated line back to its
   TypeScript origin. Parentheses are minimal, receivers and arguments are borrowed, only non-`Copy`
-  values are cloned, and all nine examples compile with `cargo rustc -- -D warnings`.
+  values are cloned, and all ten examples compile with `cargo rustc -- -D warnings`.
 - **Documented security model.** [`docs/security.md`](https://github.com/usainbluntmx/tsoroban/blob/main/docs/security.md) covers what the compiler
   does and does not change, storage/auth/TTL rules, the toolchain pins, keys and residual risk.
 - **Fast feedback.** `build` and `deploy` skip `stellar contract build` when the generated Rust
@@ -88,15 +89,16 @@ Other ways to run it:
 npm run demo                  # releases the open escrow below with the local `dev` identity
 # docs/demo.mp4               -> 2:13 narrated walkthrough (rendered by scripts/render-demo-video.py)
 npm run demo -- --read-only   # reads on-chain balances only; works with no key at all
-bash scripts/verify-examples.sh   # compiles the nine examples and checks the wasm artifacts
+bash scripts/verify-examples.sh   # compiles the ten examples and checks the wasm artifacts
 bash scripts/warnings-check.sh    # compiles every generated crate with cargo rustc -- -D warnings
-node scripts/property-check.mjs   # compile 19 accepted corpus contracts with cargo check (CI)
+node scripts/property-check.mjs   # compile 20 accepted corpus contracts with cargo check (CI)
 node scripts/behavior-fixtures-check.mjs # tsoroban test on U1/U2/V5 host-abort fixtures (CI)
+node scripts/sep41-check.mjs      # calls the SEP-41 example through soroban-sdk's TokenClient on the host (CI)
 node scripts/differential-fuzz.mjs  # 240 random functions × 3 inputs vs JS model on host (CI)
 node scripts/literal-state-check.mjs # roundtrip numeric literal state writes and Vec get ?? on the host
 node scripts/auth-mutation-check.mjs # generated auth tests must fail when require_auth() is stripped
-bash scripts/deploy-examples.sh   # deploys the nine examples to testnet, smoke tests them and extends their TTL (~58 days)
-bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the nine examples
+bash scripts/deploy-examples.sh   # deploys the ten examples to testnet, smoke tests them and extends their TTL (~58 days)
+bash scripts/rust-tests.sh        # generates and runs the Rust host tests for the ten examples
 node dist/src/cli.js test examples/registry/registry.ts
 ```
 
@@ -169,6 +171,7 @@ Produced by `tsoroban build` / `tsoroban deploy` from the TypeScript sources on 
 | Notes | `examples/notes/notes.ts` | 6,718 B | `5fe938eff01843182a83a6d1099b9e7083043c463b5be09cdcde90d72753087d` | `CCRLHUEU4NR4P5ZTH3LN7IPHBT66S63OTHZYKJQ5KJRIECB42L32VJPK` |
 | Board | `examples/board/board.ts` | 4,515 B | `13180ccf7ece79392014cabef6eaea471fc06caccc9a7b8ecbcfb358bb698448` | `CAZYXGLCYQ76FY5HZIK6IZPNA6M64IT2ENBZP5H56FBCWVDT2BLZU2LM` |
 | Staking | `examples/staking/staking.ts` | 5,441 B | `282febc2672fad81f65322d3a95a4549135e7baa04149eeb2d7e9ab295692dd7` | `CA7ASNY262GOSORXL3JSM5X4PBWBH66C5UHWEZ7EJHPPMSEUEYQUOGXB` |
+| Sep41 | `examples/sep41/sep41.ts` | 7,759 B | `bca3ce72ee2f42170820223e196fcf97416a3a1f219a62aab7221d0777f22a64` | `CAKGMPQL33MHPRONJH3BWIQIXGK3JSBNHMGIJUROM5KDQCJKFU3CKIYV` |
 
 The on-chain wasm hash matches the local sha256 for every row
 (`stellar contract info hash --contract-id <id> --network testnet`).
@@ -176,15 +179,20 @@ The on-chain wasm hash matches the local sha256 for every row
 A deployed contract instance is archived about 7 days after its last use, so
 `scripts/deploy-examples.sh` ends by extending every instance and wasm entry by 1,000,000 ledgers
 (`stellar contract extend --id/--wasm-hash ... --durability persistent --ledgers-to-extend`,
-about 58 days). The contracts in this table were extended on 2026-12-26 to ledger ~7,458,564
+about 58 days). The contracts in this table were extended to at least ledger ~7,458,564
 (about 22 February 2027). Per-key entries written by users (token balances, staking positions)
 keep the 30-day TTL the generated code gives them. A submitted transaction that touches an entry
 renews it once less than 29 days remain; simulated reads do not. `stellar contract extend --id`
 covers only the instance, so to extend one entry add `--key-xdr <key>`.
 
-The token example is a compact showcase, not a complete SEP-41 token: it has balances, `transfer`,
-`mint` and the `admin`/`name`/`symbol`/`decimals` metadata, but no `approve`/`allowance` /
-`transfer_from`/`burn`, and the metadata fields have no getters yet.
+There are two token examples. `examples/token` is the short one: balances, `transfer` and `mint`.
+[`examples/sep41`](https://github.com/usainbluntmx/tsoroban/blob/main/examples/sep41/sep41.ts) has the complete
+[SEP-41](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0041.md) interface:
+`allowance`, `approve`, `balance`, `transfer` (to `G...`, `C...` and `M...` addresses),
+`transfer_from`, `burn`, `burn_from`, `decimals`, `name` and `symbol`, with their events and with
+allowances that expire. `node scripts/sep41-check.mjs` compares its method signatures with
+`soroban-sdk`'s `TokenInterface` and calls every method through the SDK's `TokenClient`, failures
+included.
 
 An open escrow funded with 250,000 TSO (token above) is left for inspection:
 `CBYOX4XHUEDU5X2GZAZIHLY2LJBG7IMGJGU5PLBI7F4LZIEGU44SQTTC` (alias `tso-escrow`, buyer `dev`,
@@ -368,9 +376,9 @@ Honest list of what a judge will not find in this repository:
   (`notes.add` → `Ok(Ok(1u32))`, `order.addLine` → `Ok(Ok(()))`) — and one
   `<fn>_rejects_arguments_<n>` / `<fn>_returns_value_<n>` per parameter that can take a different
   value (1 for integers, `true` for booleans, `"t"` for strings, the next unit enum variant for
-  enums, every field bumped for structs), with the other parameters at their defaults. The nine
-  examples generate 157 tests on the host: 44 default-argument behavior assertions, 21 generated
-  argument cases (one per overridable parameter plus an all-alternates combination) and 92
+  enums, every field bumped for structs), with the other parameters at their defaults. The ten
+  examples generate 188 tests on the host: 52 default-argument behavior assertions, 25 generated
+  argument cases (one per overridable parameter plus an all-alternates combination) and 111
   registration, state, smoke and auth tests. The static pass
   (`src/compiler/static-eval.ts`) is conservative: switches, loops that may run, unknown branches,
   `Address` parameters, `Vec` returns and payload enums are skipped, and a `@client` call or
@@ -382,7 +390,7 @@ Honest list of what a judge will not find in this repository:
   method that fails for another reason before `requireAuth()` with default arguments. Methods
   that can throw before `requireAuth()` with defaults (`escrow.fund`/`refund`) still have no
   auth-rejection test (they have error tests instead). Business logic beyond these deterministic
-  paths is covered by the compiler suite (682 tests with golden Rust files) and the on-chain runs
+  paths is covered by the compiler suite (699 tests with golden Rust files) and the on-chain runs
   above.
 - **Differential fuzzing against a reference model.** `scripts/differential-fuzz.mjs` (CI) generates
   deterministic random contracts (`src/compiler/fuzz-gen.ts` and `src/compiler/fuzz-addr.ts`,
@@ -448,7 +456,7 @@ src/
 examples/
   counter/counter.ts   token/token.ts   escrow/escrow.ts   registry/registry.ts
   order/order.ts       vault/vault.ts    notes/notes.ts     board/board.ts
-  staking/staking.ts
+  staking/staking.ts   sep41/sep41.ts
 demo/
   index.ts          typed-client demo: reads balances, releases the escrow
   clients/          bindings generated from the deployed contract specs
@@ -470,13 +478,15 @@ scripts/
   warnings-check.sh    compiles every generated crate with cargo rustc -- -D warnings
   deploy-examples.sh   deploys the examples to testnet and smoke tests them
   rust-tests.sh        runs the generated Rust host tests for every example
+  sep41-check.mjs      calls the SEP-41 example through soroban-sdk's TokenClient
   render-demo-gif.py   renders docs/demo.gif from the transcript
   render-demo-video.py renders docs/demo.mp4 from SECTIONS plus the narration clips
   make-demo-voices.py  generates the eight narration clips (edge-tts, en-US-AndrewNeural, -8%)
   record-demo-site.py  records docs/demo-site.mp4 (headless Chromium, CDP screencast)
 tests/
   *.test.ts         node:test suites, compiled alongside src
-  expected/*.rs     golden Rust output for the nine examples
+  expected/*.rs     golden Rust output for the ten examples
+  host/sep41.rs     host tests appended by scripts/sep41-check.mjs
   expected/registry-tests.rs   golden generated Rust test module
 ```
 
@@ -485,8 +495,8 @@ tests/
 1. **v0.1** — `check`, `build`, `test`, `deploy`, typed-client demo, structs, user enums,
    cross-contract client bindings, string literals, `Vec<T>`, `for`/`break`/`continue`, `tryCall`,
    payload enums (`@union`) with `switch`, typed cross-contract `Result<T>`/`InvokeError`,
-   generated Rust tests, nine deployed examples (done).
-2. Publish the package to npm and deploy to mainnet.
+   generated Rust tests, ten deployed examples (done).
+2. Deploy to mainnet.
 3. Agent tooling: MCP server (`tsoroban mcp`) and skill (`skills/tsoroban`) (done); expand the
    tools.
 

@@ -596,15 +596,18 @@ export function parse(source: string, file: string): ParseResult {
 
   // ---------- declarations ----------
 
-  function parseFields(members: ts.NodeArray<ts.TypeElement>): FieldDecl[] | undefined {
+  function parseFields(
+    members: ts.NodeArray<ts.TypeElement>,
+    allowOptional: boolean,
+  ): FieldDecl[] | undefined {
     const fields: FieldDecl[] = [];
     for (const member of members) {
       if (!ts.isPropertySignature(member)) {
         err("TSB001", pos(member), "only plain 'name: type' members are supported");
         return undefined;
       }
-      if (member.questionToken) {
-        err("TSB001", pos(member), "optional members are not supported");
+      if (member.questionToken && !allowOptional) {
+        err("TSB001", pos(member), "optional members are only supported in @event interfaces");
         return undefined;
       }
       if (!ts.isIdentifier(member.name)) {
@@ -616,6 +619,7 @@ export function parse(source: string, file: string): ParseResult {
       fields.push({
         name: member.name.text,
         type: typeFromNode(typeNode),
+        ...(member.questionToken ? { optional: true } : {}),
         ...pos(member),
       });
     }
@@ -1143,7 +1147,7 @@ export function parse(source: string, file: string): ParseResult {
         err("TSB001", at, "interface inheritance is not supported");
         continue;
       }
-      const fields = parseFields(statement.members);
+      const fields = parseFields(statement.members, decorators.names.includes("event"));
       if (!fields) continue;
       if (decorators.names.includes("event")) {
         const event: EventDecl = {

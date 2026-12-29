@@ -19,7 +19,7 @@ If the tsoroban MCP server is configured (`tsoroban-mcp`, or `npx @zero-two-labs
 | Tool | Purpose |
 |---|---|
 | `tsoroban_language` | Read the accepted subset, emitted Rust and every `TSB###` diagnostic. **Call first.** |
-| `tsoroban_examples` | List examples (`counter`, `token`, `escrow`, `registry`, `order`, `vault`, `notes`, `board`, `staking`) or get one source |
+| `tsoroban_examples` | List examples (`counter`, `token`, `escrow`, `registry`, `order`, `vault`, `notes`, `board`, `staking`, `sep41`) or get one source |
 | `tsoroban_explain` | Explain a `TSB###` diagnostic code (meaning + fix hints); use after a failed `tsoroban_check` |
 | `tsoroban_check` | Validate `code` or `file`; returns `{ ok, diagnostics }` |
 | `tsoroban_build` | Emit Rust + `stellar contract build`; returns wasm path, size, sha256 |
@@ -40,7 +40,7 @@ language server for editors).
 
 1. `tsoroban_language` (or read `docs/language.md`) — do not guess the subset.
 2. Pick the closest example with `tsoroban_examples` (`counter`, `token`, `escrow`, `registry`,
-   `order`, `vault`, `notes`, `board`, `staking`); for a new project start from `tsoroban init <name>`.
+   `order`, `vault`, `notes`, `board`, `staking`, `sep41`); for a new project start from `tsoroban init <name>`.
 3. Write the contract to a `.ts` file, then `tsoroban_check` until `ok` is true. Fix every
    diagnostic by its code; do not work around the validator.
 4. `tsoroban_build` — read the generated Rust if the user wants an auditable review
@@ -94,7 +94,8 @@ export class Vault {
 
 - **Types:** `u32` (plain literals `42`), `u64`/`i64`/`i128` (bigint literals `42n`), `bool`,
   `Address`, `Symbol`, `string` (string literals `"text"` are allowed), `Map<K, V>` (only as
-  `@persistent` state, scalar key), `Vec<T>` (literals `[1, 2]`, methods `len`, `isEmpty`,
+  `@persistent` state; the key is a scalar or a struct of scalars), `MuxedAddress` (method
+  parameters only: `to.address()`, `to.id()`), `Vec<T>` (literals `[1, 2]`, methods `len`, `isEmpty`,
   `get(i) ?? default`, `push`, `set`; state Vec push/set is read-modify-write), structs
   (`interface`), user enums (`enum Status { Created, Paid }`, unit variants, values referenced as
   `Status.Paid`, `==`/`!=` allowed), and payload enums (`@union interface Command { Pause: void;
@@ -109,7 +110,8 @@ export class Vault {
   and the MCP tools deny warnings by default (`--allow-warnings` overrides on deploy).
 - **Errors:** one `@error enum` named `Error` with explicit values from 1; `throw Error.X;` turns
   the method into `Result<T, ContractError>`.
-- **Events:** `emit(Event, { field: value })`; every event field is required.
+- **Events:** `emit(Event, { field: value })`; every event field is required unless it is declared `name?: type`
+  (numbers, `bool` and `string` only).
 - **Structs:** read fields with `value.field` (read-only, cloned); build literals only where the
   struct type is known (`let x: T = { ... }`, `return { ... }`, `Map.set(k, { ... })`, `??`
   default). There is no `value.field = x`; build a new value and `set` it.
@@ -121,6 +123,7 @@ export class Vault {
   `throw`. No `try`, `?.`, ternaries, arrow functions, imports, labelled loops. `break`/`continue`
   only inside loops (`TSB020`); a `for` header needs an assignment update like `i = i + 1`.
 - **Builtins:** `emit`, `tokenTransfer(token, from, to, amount)`, `contractAddress()`, `now()`,
+  `ledgerSequence()`,
   `tryCall(handle.method(args...))` (returns `Result<T>`; `T` = method return type or `void`).
   Declare `const res: Result<void> = tryCall(...)` / `Result<i128>` and `switch` it: `case
   Result.Ok:` (or `Result.Ok(value)`), `case Result.Err(err):` then `switch (err) { case

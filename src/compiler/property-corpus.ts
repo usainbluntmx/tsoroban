@@ -881,4 +881,50 @@ export class Vault {
 }
 `,
   },
+  {
+    name: "composite-keys-and-muxed",
+    source: `interface Pair { owner: Address; spender: Address }
+interface Slot { round: u32; open: bool; label: Symbol }
+interface Entry { amount: i128; until: u32 }
+
+@event
+export interface Moved { from: Address; to: Address; amount: i128; to_muxed_id?: u64; memo?: string; seq?: u32; ok?: bool }
+
+@contract
+export class Keys {
+  @persistent allowances: Map<Pair, Entry>;
+  @persistent slots: Map<Slot, i128>;
+  @instance last: u32;
+
+  @public
+  move_(from: Address, to: MuxedAddress, amount: i128, note: string): i128 {
+    from.requireAuth();
+    const receiver: Address = to.address();
+    const key: Pair = { owner: from, spender: receiver };
+    const old: Entry = this.allowances.get(key) ?? { amount: 0n, until: 0 };
+    this.allowances.set(key, { amount: old.amount + amount, until: ledgerSequence() + 10 });
+    this.allowances.set({ owner: to.address(), spender: from }, old);
+    this.slots.set({ round: old.until, open: true, label: "a" }, amount);
+    const tag: u64 = to.id() ?? 7n;
+    this.last = ledgerSequence();
+    emit(Moved, { from: from, to: receiver, amount: amount, to_muxed_id: to.id(), memo: note });
+    emit(Moved, { from: from, to: to.address(), amount: amount, to_muxed_id: tag, seq: this.last, ok: true });
+    emit(Moved, { from: from, to: receiver, amount: amount });
+    return this.slots.get({ round: old.until, open: true, label: "a" }) ?? 0n;
+  }
+
+  @view
+  has(owner: Address, spender: Address): bool {
+    return this.allowances.has({ owner: owner, spender: spender });
+  }
+
+  @view
+  expired(owner: Address, spender: Address): bool {
+    const none: Entry = { amount: 0n, until: 0 };
+    const e: Entry = this.allowances.get({ owner: owner, spender: spender }) ?? none;
+    return e.until < ledgerSequence();
+  }
+}
+`,
+  },
 ];

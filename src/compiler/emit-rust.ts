@@ -125,7 +125,7 @@ class Emitter {
       if (!type) return;
       if (type.name === "Vec") types.add("Vec");
       const name = rustType(type);
-      if (["Address", "String", "Symbol"].includes(name)) types.add(name);
+      if (["Address", "MuxedAddress", "String", "Symbol"].includes(name)) types.add(name);
       for (const arg of type.args) visit(arg);
     };
     for (const field of this.ir.state) visit(field.type);
@@ -153,7 +153,7 @@ class Emitter {
         },
       });
     }
-    for (const typeName of ["Address", "String", "Symbol", "Vec"]) {
+    for (const typeName of ["Address", "MuxedAddress", "String", "Symbol", "Vec"]) {
       if (types.has(typeName)) items.add(typeName);
     }
     return [...items].sort((a, b) => {
@@ -305,7 +305,8 @@ class Emitter {
       for (const field of event.fields) {
         const isTopic = field.type.name === "Address" || field.type.name === "Symbol";
         if (isTopic) this.push("    #[topic]");
-        this.push(`    pub ${field.name}: ${rustType(field.type)},`);
+        const type = rustType(field.type);
+        this.push(`    pub ${field.name}: ${field.optional === true ? `Option<${type}>` : type},`);
       }
       this.push("}");
       this.push("");
@@ -971,10 +972,17 @@ class Emitter {
         case "emit": {
           const eventArg = expr.args[0] as Extract<Expr, { kind: "ident" }>;
           const object = expr.args[1] as Extract<Expr, { kind: "object" }>;
-          const fields = object.props
-            .map((prop) => `${prop.name}: ${this.emitExpr(prop.value)}`)
-            .join(", ");
-          return `${eventArg.name} { ${fields} }.publish(&env)`;
+          const fields = object.props.map((prop) => {
+            const value = this.emitExpr(prop.value);
+            return `${prop.name}: ${prop.wrapSome === true ? `Some(${value})` : value}`;
+          });
+          // Optional fields left out of the literal are published as None (void).
+          const event = this.ir.events.find((candidate) => candidate.name === eventArg.name);
+          for (const field of event?.fields ?? []) {
+            if (field.optional !== true) continue;
+            if (!object.props.some((prop) => prop.name === field.name)) fields.push(`${field.name}: None`);
+          }
+          return `${eventArg.name} { ${fields.join(", ")} }.publish(&env)`;
         }
         case "tokenTransfer": {
           const [token, from, to, amount] = expr.args as Expr[];
@@ -999,12 +1007,17 @@ class Emitter {
         }
         case "now":
           return "env.ledger().timestamp()";
+        case "ledgerSequence":
+          return "env.ledger().sequence()";
         default:
           throw new Error(`unknown function '${callee.name}'`);
       }
     }
 
     if (callee.kind === "prop") {
+      if (expr.muxedPart !== undefined) {
+        return `${this.emitBorrowed(callee.object)}.${expr.muxedPart}()`;
+      }
       if (callee.object.kind === "ident") {
         const handleName = resolvedLocalName(callee.object, "client handle");
         if (this.clientHandles.has(handleName)) {

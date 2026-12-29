@@ -389,6 +389,8 @@ h2 {
 }
 
 @media (max-width: 480px) {
+  .tabs { gap: 0; }
+  .tabs .tab { padding-inline: 6px; }
   .hero .actions { width: 100%; flex-wrap: nowrap; gap: 10px; }
   .hero .btn { flex: 1 1 0; min-width: 0; min-height: 48px; padding: 0 14px; font-size: 15.5px; white-space: nowrap; }
 }

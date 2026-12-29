@@ -684,6 +684,8 @@ class Simulator {
     // unwrapCall may return Err from the method.
     if (callee.kind === "ident" && callee.name === "unwrapCall") this.mayTrap = true;
     if (callee.kind !== "prop") return undefined;
+    // The parts of a MuxedAddress argument are unknown here, but reading them cannot trap.
+    if (expr.muxedPart !== undefined) return undefined;
     const fieldName = callee.object.kind === "prop" && callee.object.object.kind === "this" ? callee.object.name : undefined;
     if (fieldName !== undefined) {
       const field = this.ir.state.find((candidate) => candidate.name === fieldName);

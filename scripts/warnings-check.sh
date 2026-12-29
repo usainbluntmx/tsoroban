@@ -10,7 +10,7 @@ STELLAR_VERSION="$(stellar --version | head -1 | awk '{print $2}')"
 
 npm run build >/dev/null
 
-for example in counter token escrow registry order vault notes board staking; do
+for example in counter token escrow registry order vault notes board staking sep41; do
   echo "== $example (warnings)"
   node dist/src/cli.js build "examples/$example/$example.ts" --out "$OUT" >/dev/null
   (

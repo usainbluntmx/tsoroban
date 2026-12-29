@@ -179,11 +179,12 @@ and what a reviewer still has to check. Read this before deploying, especially o
 
 | Check | Command |
 |---|---|
-| Subset + typing diagnostics | `npm test` (682 tests, no network) |
+| Subset + typing diagnostics | `npm test` (699 tests, no network) |
 | Golden Rust output + line map | `npm test` (`tests/expected/*.rs`) |
 | Examples compile with the official toolchain | `bash scripts/verify-examples.sh` |
 | Generated Rust compiles with **zero warnings** (`-D warnings`) | `bash scripts/warnings-check.sh` |
-| Generated Rust host tests (`cargo test`, 157 tests incl. missing-auth rejections and deterministic error/value assertions for default and generated argument cases) | `bash scripts/rust-tests.sh` |
+| Generated Rust host tests (`cargo test`, 188 tests incl. missing-auth rejections and deterministic error/value assertions for default and generated argument cases) | `bash scripts/rust-tests.sh` |
+| The SEP-41 example answers `soroban-sdk`'s `TokenClient` (ten methods, events, expired and missing allowances, overspending, wrong signer) | `node scripts/sep41-check.mjs` |
 | Crash resistance of the front end | `npm test` (`tests/robustness.test.ts`, seeded fuzz) |
 | Semantics match a JS reference model on random contracts | `node scripts/differential-fuzz.mjs` (CI, 240 functions / 720 host calls across u32, i64, i128 and Address contracts: 259 traps + 461 values, 0 differences; seed configurable) |
 | Compile property: accepted corpus compiles | `node scripts/property-check.mjs` (CI, 19 contracts incl. `vec-empty-isempty`, `fallback-laziness`, `chained-nullish`, `vault-withdraw` and a `language-surface` contract using every documented method) |

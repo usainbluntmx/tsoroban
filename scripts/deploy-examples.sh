@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the nine examples to a Stellar network with `tsoroban deploy` and runs a smoke test
+# Deploys the ten examples to a Stellar network with `tsoroban deploy` and runs a smoke test
 # on each one. Requires: npm deps, Rust stable with wasm32v1-none, and the stellar CLI on PATH.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,17 +25,38 @@ ensure_key "$SELLER"
 DEPLOYER_ADDR=$(stellar keys address "$DEPLOYER")
 SELLER_ADDR=$(stellar keys address "$SELLER")
 
+# The public RPC sometimes rejects a simulation with "preflight queue full". That happens before the
+# rejected transaction is sent, so running the same command again is safe. Nothing else is retried.
+retry() {
+  local out err rc attempt
+  err=$(mktemp)
+  for attempt in 1 2 3 4 5; do
+    rc=0
+    out=$("$@" 2>"$err") || rc=$?
+    if [ "$rc" -ne 0 ] && [ "$attempt" -lt 5 ] && grep -q "preflight queue full" <<<"$out$(cat "$err")"; then
+      echo "RPC busy, retrying ($attempt/4)" >&2
+      sleep $((attempt * 3))
+      continue
+    fi
+    break
+  done
+  cat "$err" >&2
+  rm -f "$err"
+  printf '%s\n' "$out"
+  return "$rc"
+}
+
 deploy() {
   local file="$1" alias="$2"
   shift 2
-  node dist/src/cli.js deploy "$file" --out "$OUT" --network "$NETWORK" --source "$DEPLOYER" --alias "$alias" -- "$@" \
+  retry node dist/src/cli.js deploy "$file" --out "$OUT" --network "$NETWORK" --source "$DEPLOYER" --alias "$alias" -- "$@" \
     | sed -n 's/^contract: //p'
 }
 
 invoke() {
   local id="$1"
   shift
-  stellar contract invoke --id "$id" --network "$NETWORK" --source "$DEPLOYER" "$@"
+  retry stellar contract invoke --id "$id" --network "$NETWORK" --source "$DEPLOYER" "$@"
 }
 
 echo "== counter"
@@ -189,15 +210,34 @@ EARLY=$(invoke tso-staking --send=yes -- claim --who "$DEPLOYER_ADDR" 2>&1 | gre
 echo "staking early claim rejected with TooEarly (#3): $EARLY"
 test "$EARLY" -ge 1
 
+echo "== sep41 (complete SEP-41 token)"
+SEP41_ID=$(deploy examples/sep41/sep41.ts tso-sep41 \
+  --admin "$DEPLOYER_ADDR" --decimals 7 --name "Orbit Dollar" --symbol ORB)
+echo "sep41: $SEP41_ID"
+invoke tso-sep41 --send=yes -- mint --to "$DEPLOYER_ADDR" --amount 1000 >/dev/null
+LIVE_UNTIL=$(($(retry stellar ledger latest --network "$NETWORK" | sed -n 's/^Sequence: //p') + 1000))
+invoke tso-sep41 --send=yes -- approve --from "$DEPLOYER_ADDR" --spender "$SELLER_ADDR" --amount 500 --live_until_ledger "$LIVE_UNTIL" >/dev/null
+# The seller signs: it spends 200 of the allowance.
+retry stellar contract invoke --id tso-sep41 --network "$NETWORK" --source "$SELLER" --send=yes -- \
+  transfer_from --spender "$SELLER_ADDR" --from "$DEPLOYER_ADDR" --to "$SELLER_ADDR" --amount 200 >/dev/null
+ALLOWANCE=$(invoke tso-sep41 -- allowance --from "$DEPLOYER_ADDR" --spender "$SELLER_ADDR" | tail -1 | tr -d '"')
+echo "sep41 allowance left: $ALLOWANCE"
+test "$ALLOWANCE" = "300"
+invoke tso-sep41 --send=yes -- transfer --from "$DEPLOYER_ADDR" --to "$SELLER_ADDR" --amount 100 >/dev/null
+invoke tso-sep41 --send=yes -- burn --from "$DEPLOYER_ADDR" --amount 50 >/dev/null
+SEP41_BALANCES="$(invoke tso-sep41 -- balance --id "$DEPLOYER_ADDR" | tail -1 | tr -d '"') $(invoke tso-sep41 -- balance --id "$SELLER_ADDR" | tail -1 | tr -d '"')"
+echo "sep41 balances after transfer_from, transfer and burn: $SEP41_BALANCES"
+test "$SEP41_BALANCES" = "650 300"
+
 echo "== extend contract lifetimes (instances and wasm entries, ~58 days)"
 # An instance is archived about 7 days after its last use. Extend every instance and wasm entry
 # so the contracts stay live for judges and readers long after the deploy.
 EXTEND_LEDGERS="${EXTEND_LEDGERS:-1000000}"
-for id in "$COUNTER_ID" "$TOKEN_ID" "$ESCROW_ID" "$REGISTRY_ID" "$ORDER_ID" "$VAULT_ID" "$NOTES_ID" "$BOARD_ID" "$STAKING_ID"; do
-  hash=$(stellar contract info hash --contract-id "$id" --network "$NETWORK")
-  stellar contract extend --id "$id" --source "$DEPLOYER" --network "$NETWORK" --durability persistent --ledgers-to-extend "$EXTEND_LEDGERS" >/dev/null
-  stellar contract extend --wasm-hash "$hash" --source "$DEPLOYER" --network "$NETWORK" --durability persistent --ledgers-to-extend "$EXTEND_LEDGERS" >/dev/null
+for id in "$COUNTER_ID" "$TOKEN_ID" "$ESCROW_ID" "$REGISTRY_ID" "$ORDER_ID" "$VAULT_ID" "$NOTES_ID" "$BOARD_ID" "$STAKING_ID" "$SEP41_ID"; do
+  hash=$(retry stellar contract info hash --contract-id "$id" --network "$NETWORK")
+  retry stellar contract extend --id "$id" --source "$DEPLOYER" --network "$NETWORK" --durability persistent --ledgers-to-extend "$EXTEND_LEDGERS" >/dev/null
+  retry stellar contract extend --wasm-hash "$hash" --source "$DEPLOYER" --network "$NETWORK" --durability persistent --ledgers-to-extend "$EXTEND_LEDGERS" >/dev/null
   echo "extended: $id"
 done
 
-echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID vault=$VAULT_ID notes=$NOTES_ID board=$BOARD_ID staking=$STAKING_ID"
+echo "deployed and verified: counter=$COUNTER_ID token=$TOKEN_ID escrow=$ESCROW_ID registry=$REGISTRY_ID order=$ORDER_ID vault=$VAULT_ID notes=$NOTES_ID board=$BOARD_ID staking=$STAKING_ID sep41=$SEP41_ID"
