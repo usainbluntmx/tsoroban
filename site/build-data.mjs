@@ -42,7 +42,7 @@ if (contracts.length < 9 || contracts.length !== readmeRows) {
 }
 
 const payload = {
-  version: "0.3.4",
+  version: "0.3.5",
   examples,
   contracts,
   counts: { compilerTests: 705, rustTests: 188 },
