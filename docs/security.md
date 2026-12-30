@@ -95,8 +95,13 @@ and what a reviewer still has to check. Read this before deploying, especially o
   a `@public register()` that writes the caller into a whitelist used by a payout behaves like
   `setOwner`. The written value is not related to the balance read either: a `set` with a constant
   (`this.bal.set(who, 1000000n)`) still counts as a debit, so the amount is only as honest as the
-  check next to it. A debit that runs after the payout warns even though the transaction is atomic
-  (move the debit before the transfer, or opt out with `// @allow TSB103: reason`). And the
+  check next to it. The credit of a balance-plus-payment local follows copies, sums, subtracting a
+  constant, multiplying a credited local by an integer constant of at least one and dividing it by
+  one; it does not follow a credited expression wrapped in another operation (`(nb + 0n) * 2n`,
+  `nb * 3n + 1n` pass without a warning), division by more than one, multiplication by zero or by a
+  non-constant, or a value returned by a call. A debit that runs after the payout warns even though
+  the transaction is atomic (move the debit before the transfer, or opt out with
+  `// @allow TSB103: reason`). And the
   analysis checks the signer's stored balance, not the contract's solvency: a method that credits
   a reward into a stored position must debit a reward pool of its own (see `examples/staking`:
   `fundRewards` fills `this.rewards` and `claim` refuses with `RewardsExhausted`), or the first

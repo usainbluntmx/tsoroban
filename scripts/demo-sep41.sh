@@ -74,11 +74,15 @@ echo "project: $WORK/sep41-demo (sep41 template)"
 node dist/src/cli.js check "$SOURCE"
 
 echo "== deploy $NAME ($SYMBOL, $DECIMALS decimals)"
-TOKEN_ID=$(retry node dist/src/cli.js deploy "$SOURCE" --out "$OUT" --network "$NETWORK" \
+DEPLOY=$(retry node dist/src/cli.js deploy "$SOURCE" --out "$OUT" --network "$NETWORK" \
   --source "$ADMIN_ALIAS" --alias "$TOKEN_ALIAS" \
-  -- --admin "$ADMIN" --decimals "$DECIMALS" --name "$NAME" --symbol "$SYMBOL" \
-  | sed -n 's/^contract: //p')
+  -- --admin "$ADMIN" --decimals "$DECIMALS" --name "$NAME" --symbol "$SYMBOL")
+TOKEN_ID=$(printf '%s\n' "$DEPLOY" | sed -n 's/^contract: //p')
+DEPLOY_TX=$(printf '%s\n' "$DEPLOY" | sed -n 's/^tx: //p')
 echo "token: $TOKEN_ID (alias $TOKEN_ALIAS)"
+if [ -n "$DEPLOY_TX" ]; then
+  echo "  deploy tx $DEPLOY_TX"
+fi
 
 send() {
   local source="$1"

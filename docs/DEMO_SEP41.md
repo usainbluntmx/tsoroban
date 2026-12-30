@@ -22,7 +22,7 @@ doctor` prints what is missing). Takes about a minute on a warm cargo cache.
 3. Scaffolds a project with `tsoroban init sep41-demo --template sep41` in a temporary directory
    and runs `tsoroban check` on the generated `sep41-demo.ts`.
 4. Deploys it with `tsoroban deploy ... --alias tso-sep41-<timestamp> -- --admin <admin> --decimals 7
-   --name "Judge SEP-41" --symbol J41`, and prints the contract id.
+   --name "Judge SEP-41" --symbol J41`, and prints the contract id and the deploy `tx` hash.
 5. Calls the contract through `tsoroban invoke` (simulated reads, and `--send` for the writes):
    - `mint` 1000 to admin and 500 to user
    - `approve` admin → user for 200, `live_until_ledger` = current ledger + 2000
